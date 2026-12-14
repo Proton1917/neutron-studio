@@ -1637,6 +1637,7 @@
   "message.citation": "การอ้างอิง {{count}} รายการ",
   "message.citation_source": "แหล่งอ้างอิง {{number}}",
   "message.citations": "เอกสารอ้างอิง",
+  "message.continue_generation": "สร้างคำตอบต่อ",
   "message.conversation_reset": "ไม่พบประวัติการสนทนาก่อนหน้า — ดำเนินการต่อในการสนทนาใหม่",
   "message.copied": "คัดลอกแล้ว!",
   "message.copy.failed": "คัดลอกไม่สำเร็จ",

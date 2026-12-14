@@ -1,4 +1,5 @@
 export type MessageMenuBarButtonId =
+  | 'assistant-continue'
   | 'user-edit'
   | 'copy'
   | 'read-aloud'
@@ -9,6 +10,7 @@ export type MessageMenuBarButtonId =
   | 'more-menu'
 
 export const DEFAULT_MESSAGE_MENUBAR_BUTTON_IDS: MessageMenuBarButtonId[] = [
+  'assistant-continue',
   'copy',
   'read-aloud',
   'user-edit',
@@ -20,6 +22,7 @@ export const DEFAULT_MESSAGE_MENUBAR_BUTTON_IDS: MessageMenuBarButtonId[] = [
 ]
 
 export const STREAMING_DISABLED_BUTTON_IDS: ReadonlySet<MessageMenuBarButtonId> = new Set([
+  'assistant-continue',
   'user-edit',
   'read-aloud',
   'delete',

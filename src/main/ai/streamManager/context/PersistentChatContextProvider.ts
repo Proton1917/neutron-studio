@@ -30,6 +30,7 @@ import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { canContinueReply } from '@shared/ai/chatProgress'
 import { compactionAnchorChunkId, type CompactionAnchorData, type CompactionSink } from '@shared/ai/compaction'
 import { aiStreamAdmissionReasons, applyApprovalDecisions } from '@shared/ai/transport'
 import type { Assistant } from '@shared/data/types/assistant'
@@ -214,6 +215,7 @@ function toReservedUIMessage(message: SharedMessage): CherryUIMessage {
       messageSnapshot: message.messageSnapshot ?? undefined,
       status: message.status,
       turnOptions: message.data.turnOptions,
+      ...(message.data.persistentCheckpoint && { hasPersistentCheckpoint: true }),
       proMode: message.data.proMode,
       proGeneratedImageFileIds: message.data.proGeneratedImageFileIds,
       thinkingTokens: message.data.thinkingTokens,
@@ -250,10 +252,28 @@ export class PersistentChatContextProvider implements ChatContextProvider {
 
     // 1. Resolve context
     const topic = topicService.getById(req.topicId)
-    // A failed assistant retry is identity-preserving: reset and rerun the exact row so its
-    // sibling position, descendants, and the topic's active branch remain untouched.
+    let recovered: ReturnType<typeof chatCheckpoint>
     if (req.trigger === 'regenerate-message' && req.retryMessageId) {
-      return this.prepareAssistantRetry(subscriber, req, topic?.assistantId, topic?.modelId)
+      const target = messageService.getById(req.retryMessageId)
+      const parts = target.data.parts ?? []
+      if (target.status !== 'success' || parts.length === 0) {
+        return this.prepareAssistantRetry(subscriber, req, target, topic?.assistantId, topic?.modelId)
+      }
+      // 旧版误标成功的回复在新分支续接，保留旧记录。重新生成始终从用户消息开始。
+      if (
+        target.role !== 'assistant' ||
+        target.topicId !== req.topicId ||
+        target.parentId !== req.parentAnchorId ||
+        !target.modelId ||
+        req.mentionedModelIds?.length !== 1 ||
+        req.mentionedModelIds[0] !== target.modelId ||
+        req.proModeModelId ||
+        target.data.proMode ||
+        !canContinueReply(target.status, parts)
+      ) {
+        throw new AiStreamAdmissionError(aiStreamAdmissionReasons.EXECUTION_CHANGED)
+      }
+      recovered = chatCheckpoint(parts)
     }
 
     // continue-conversation reuses the existing assistant anchor — no new placeholder, no multi-model.
@@ -392,32 +412,6 @@ export class PersistentChatContextProvider implements ChatContextProvider {
           }
         : undefined
     const assistantIdentity = resolveAssistantIdentity(assistantId)
-
-    // 旧版把工具调用后只收到思考的异常结束记为成功。同模型重试时沿用结果，保留原分支。
-    let recovered: ReturnType<typeof chatCheckpoint>
-    if (
-      isRegenerate &&
-      !ctx.hasLiveStream &&
-      req.appendToLiveGroupMessageId &&
-      models.length === 1 &&
-      !turnOptions.proModeModelId
-    ) {
-      const previous = messageService.getById(req.appendToLiveGroupMessageId)
-      const parts = previous.data.parts ?? []
-      if (
-        previous.role === 'assistant' &&
-        previous.parentId === req.parentAnchorId &&
-        previous.topicId === req.topicId &&
-        previous.modelId === models[0].id &&
-        previous.status === 'success' &&
-        !previous.data.proMode &&
-        parts.at(-1)?.type === 'reasoning' &&
-        !parts.some((part) => part.type === 'text' && part.text.trim())
-      ) {
-        const checkpoint = chatCheckpoint(parts)
-        if (checkpoint?.toolRounds) recovered = checkpoint
-      }
-    }
 
     // User message + N placeholders in one tx — SQLite rolls back on any failure.
     const userMessageInput =
@@ -564,10 +558,10 @@ export class PersistentChatContextProvider implements ChatContextProvider {
   private async prepareAssistantRetry(
     subscriber: StreamListener,
     req: Extract<MainDispatchRequest, { trigger: 'regenerate-message' }>,
+    target: SharedMessage,
     assistantId: string | undefined,
     topicModelId: UniqueModelId | undefined
   ): Promise<PreparedDispatch> {
-    const target = messageService.getById(req.retryMessageId as string)
     if (target.role !== 'assistant') {
       throw new Error(`'retryMessageId' must identify an assistant message (got '${target.role}')`)
     }

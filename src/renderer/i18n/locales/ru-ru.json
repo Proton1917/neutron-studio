@@ -1653,6 +1653,7 @@
   "message.citation": "{{count}} цитат",
   "message.citation_source": "Источник цитирования {{number}}",
   "message.citations": "Содержание цитат",
+  "message.continue_generation": "Продолжить генерацию",
   "message.conversation_reset": "История предыдущего разговора не найдена — продолжаем новый разговор",
   "message.copied": "Скопировано!",
   "message.copy.failed": "Не удалось скопировать",

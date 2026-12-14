@@ -233,6 +233,7 @@ export interface CherryUIMessageMetadata {
   status?: MessageStatus
   /** Main-authoritative request controls frozen with the persisted assistant row. */
   turnOptions?: AssistantTurnOptions
+  hasPersistentCheckpoint?: boolean
   proMode?: MessageData['proMode']
   proGeneratedImageFileIds?: MessageData['proGeneratedImageFileIds']
   localTurnUsage?: LocalAgentTurnUsage

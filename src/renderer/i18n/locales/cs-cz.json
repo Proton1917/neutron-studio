@@ -1640,6 +1640,7 @@
   "message.citation": "{{count}} citací",
   "message.citation_source": "Zdroj citace {{number}}",
   "message.citations": "Odkazy",
+  "message.continue_generation": "Pokračovat v generování",
   "message.conversation_reset": "Historii předchozí konverzace se nepodařilo najít – pokračuje se v nové konverzaci",
   "message.copied": "Zkopírováno!",
   "message.copy.failed": "Kopírování se nezdařilo",

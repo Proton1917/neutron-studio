@@ -1637,6 +1637,7 @@
   "message.citation": "{{count}} trích dẫn",
   "message.citation_source": "Nguồn trích dẫn {{number}}",
   "message.citations": "Tài liệu tham khảo",
+  "message.continue_generation": "Tiếp tục tạo",
   "message.conversation_reset": "Không tìm thấy lịch sử cuộc trò chuyện trước đó — tiếp tục trong cuộc trò chuyện mới",
   "message.copied": "Đã sao chép!",
   "message.copy.failed": "Sao chép thất bại",

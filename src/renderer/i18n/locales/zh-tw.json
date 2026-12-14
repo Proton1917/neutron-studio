@@ -1637,6 +1637,7 @@
   "message.citation": "{{count}} 個引用內容",
   "message.citation_source": "引用來源 {{number}}",
   "message.citations": "引用內容",
+  "message.continue_generation": "繼續生成",
   "message.conversation_reset": "找不到先前的對話紀錄 — 將在新的對話中繼續",
   "message.copied": "已複製！",
   "message.copy.failed": "複製失敗",

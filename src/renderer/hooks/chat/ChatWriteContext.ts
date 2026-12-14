@@ -40,6 +40,7 @@ export interface ChatWriteActions {
   canStartNewContext: boolean
   /** Create a context boundary at the active leaf, or remove it when it is already the active leaf. */
   startNewContext: () => Promise<void>
+  continueGeneration: (messageId: string) => Promise<void>
   regenerate: (messageId?: string, options?: RegenerateOptions) => Promise<void>
   resend: (messageId?: string) => Promise<void>
   getMessageDeleteAvailability: (id: string) => MessageDeleteAvailability

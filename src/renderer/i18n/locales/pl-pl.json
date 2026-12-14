@@ -1653,6 +1653,7 @@
   "message.citation": "Liczba cytowań: {{count}}",
   "message.citation_source": "Źródło cytowania {{number}}",
   "message.citations": "Bibliografia",
+  "message.continue_generation": "Kontynuuj generowanie",
   "message.conversation_reset": "Nie odnaleziono poprzedniej historii rozmowy — kontynuowanie w nowej rozmowie",
   "message.copied": "Skopiowano!",
   "message.copy.failed": "Kopiowanie nie powiodło się",

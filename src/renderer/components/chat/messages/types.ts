@@ -251,6 +251,7 @@ export interface MessageListItem {
   localTurnUsage?: LocalAgentTurnUsage
   stats?: MessageStats
   proMode?: boolean
+  hasPersistentCheckpoint?: boolean
   thinkingTokens?: CherryUIMessageMetadata['thinkingTokens']
   delivery?: AgentSessionDelivery
   waitingForModel?: boolean
@@ -508,6 +509,7 @@ export interface MessageListActions {
   setActiveBranch?: (messageId: string) => void | Promise<void>
   deleteMessageGroup?: (messageIds: readonly string[]) => void | Promise<void>
   deleteMessageGroupWithConfirm?: (messageIds: readonly string[]) => void | Promise<void>
+  continueGeneration?: (messageId: string) => void | Promise<void>
   regenerateMessage?: (messageId: string) => void | Promise<void>
   /** Regenerate a specific reply with an explicit model (per-reply retry identity). */
   regenerateMessageUsingModel?: (messageId: string, modelId: UniqueModelId) => void | Promise<void>

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ConfirmDialog, Tooltip } from '@cherrystudio/ui'
+import { Button, ConfirmDialog, Tooltip } from '@cherrystudio/ui'
 import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
 import { type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
 
@@ -272,6 +272,23 @@ const useMenuTooltipState = (onOpenChange?: (open: boolean) => void) => {
       onBlur: releaseTooltipSuppression
     }
   }
+}
+
+export function renderContinueToolbarAction({ action, executeAction }: MessageMenuBarToolbarRenderContext) {
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="h-6.5 gap-1 rounded-full px-2.5 text-xs"
+      disabled={!action.availability.enabled}
+      onClick={(event) => {
+        event.stopPropagation()
+        void executeAction(action)
+      }}>
+      {action.icon}
+      {action.label}
+    </Button>
+  )
 }
 
 export function renderDefaultToolbarAction({ action, executeAction, softHoverBg }: MessageMenuBarToolbarRenderContext) {

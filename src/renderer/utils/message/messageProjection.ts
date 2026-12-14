@@ -19,6 +19,7 @@ export function sharedMessageToUIMessage(shared: SharedMessage): CherryUIMessage
       messageSnapshot: shared.messageSnapshot ?? undefined,
       status: shared.status,
       turnOptions: shared.data.turnOptions,
+      ...(shared.data.persistentCheckpoint && { hasPersistentCheckpoint: true }),
       proMode: shared.data.proMode,
       thinkingTokens: shared.data.thinkingTokens,
       createdAt: shared.createdAt,

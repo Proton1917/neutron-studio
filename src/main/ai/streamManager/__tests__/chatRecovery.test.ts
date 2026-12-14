@@ -6,6 +6,7 @@ import { expect, it } from 'vitest'
 import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
 import { createFsReadToolEntry, executeFsRead } from '@main/ai/tools/adapters/aiSdk/builtin/FsReadTool'
+import { canContinueReply } from '@shared/ai/chatProgress'
 
 import { getProviderFinishError, isInterruptedGeneration } from '../../runtime/aiSdk/failureFacts'
 import { wrapToolsWithExecutionHooks } from '../../runtime/aiSdk/loop/hookRunner'
@@ -36,6 +37,8 @@ it('reopens a completed tool step after interruption and reuses the exact call w
   ])
   messageService.markMessagesError([assistant.id])
   const saved = messageService.getById(assistant.id)
+  expect(canContinueReply(saved.status, saved.data.parts!)).toBe(true)
+  expect(canContinueReply('success', saved.data.parts!)).toBe(false)
   const checkpoint = chatCheckpoint(saved.data.parts!)!
   expect(checkpoint.toolRounds).toBe(1)
   const resumed = messageService.resetAssistantForRetry(assistant.id, checkpoint.parts)
@@ -60,6 +63,7 @@ it('keeps the public counting reply in a single Markdown block across a dropped 
     ', 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140'
   const checkpoint = chatCheckpoint([{ type: 'step-start' }, { type: 'text', text: prefix, state: 'streaming' }])!
   expect(checkpoint.continueText).toBe(true)
+  expect(canContinueReply('paused', checkpoint.parts)).toBe(true)
   const joined = joinResumedText(
     {
       id: crypto.randomUUID(),
@@ -71,4 +75,5 @@ it('keeps the public counting reply in a single Markdown block across a dropped 
   expect(joined.parts.filter((part) => part.type === 'text').map((part) => part.text)).toEqual([
     Array.from({ length: 40 }, (_, i) => i + 101).join(', ')
   ])
+  expect(canContinueReply('success', joined.parts)).toBe(false)
 })

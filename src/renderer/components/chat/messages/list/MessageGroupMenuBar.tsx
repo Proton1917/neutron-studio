@@ -93,7 +93,7 @@ const MessageGroupMenuBar: FC<Props> = ({
   }
 
   const hasFailedMessages =
-    !!(actions.regenerateMessage || actions.regenerateMessageUsingModel) &&
+    !!(actions.continueGeneration || actions.regenerateMessage || actions.regenerateMessageUsingModel) &&
     messages.some((m) => isFailedMessage(m) && m.status !== 'pending')
 
   const handleRetryAll = async () => {
@@ -108,7 +108,9 @@ const MessageGroupMenuBar: FC<Props> = ({
         // attempt keeps that reply's identity instead of collapsing every model onto the
         // composer's current selection.
         const modelId = resolveUniqueModelId(msg.modelId, msg.model ?? msg.messageSnapshot?.model)
-        if (modelId && actions.regenerateMessageUsingModel) {
+        if (modelId && actions.continueGeneration) {
+          await actions.continueGeneration(msg.id)
+        } else if (modelId && actions.regenerateMessageUsingModel) {
           await actions.regenerateMessageUsingModel(msg.id, modelId)
         } else {
           await actions.regenerateMessage?.(msg.id)

@@ -215,9 +215,9 @@ artifactBuildCompleted: scripts/packaging/artifact-build-completed.js
 releaseInfo:
   releaseNotes: |
     <!--LANG:en-->
-    Neutron Studio 2.3.2
-    - Resume interrupted chat replies from completed tool results and partial text. Automatic recovery follows the chat retry settings.
+    Neutron Studio 2.3.3
+    - Continue an interrupted reply with its original model or regenerate from the question in a new branch.
     <!--LANG:zh-CN-->
-    Neutron Studio 2.3.2
-    - 对话中断后，沿用已完成的工具结果和已收到的正文继续生成。自动恢复遵循对话重试设置。
+    Neutron Studio 2.3.3
+    - “继续生成”沿用原模型、已有正文和工具结果。“重新生成”从原问题新建回答分支。
     <!--LANG:END-->

@@ -1637,6 +1637,7 @@
   "message.citation": "{{count}} αναφορές",
   "message.citation_source": "Πηγή παραπομπής {{number}}",
   "message.citations": "Περιεχόμενα αναφοράς",
+  "message.continue_generation": "Συνέχεια δημιουργίας",
   "message.conversation_reset": "Δεν ήταν δυνατή η εύρεση του ιστορικού προηγούμενης συνομιλίας — συνέχεια σε νέα συνομιλία",
   "message.copied": "Αντιγράφηκε",
   "message.copy.failed": "Η αντιγραφή απέτυχε",

@@ -530,7 +530,7 @@ describe('useChatWriteActions — regenerate', () => {
     })
     const { actions, regenerate, seedReservedMessages } = renderActions([uiMsg('u1', 'user', 'vroot'), failedAssistant])
 
-    await actions.regenerate('a1')
+    await actions.continueGeneration('a1')
 
     expect(regenerate).not.toHaveBeenCalled()
     expect(streamOpen).toHaveBeenCalledWith({
@@ -599,7 +599,7 @@ describe('useChatWriteActions — regenerate', () => {
     }
   )
 
-  it('retries in place when the composer still selects the failed model', async () => {
+  it('regenerates in a new branch even when the composer still selects the failed model', async () => {
     const assistantMessage = uiMsg('a1', 'assistant', 'u1', false, 'error')
     assistantMessage.metadata.modelId = 'provider-a::model-x'
     streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
@@ -612,7 +612,7 @@ describe('useChatWriteActions — regenerate', () => {
       trigger: 'regenerate-message',
       topicId: 't1',
       parentAnchorId: 'u1',
-      retryMessageId: 'a1',
+      appendToLiveGroupMessageId: 'a1',
       mentionedModelIds: ['provider-a::model-x']
     })
   })
@@ -750,9 +750,10 @@ describe('useChatWriteActions — regenerate', () => {
     replyB.metadata.modelId = 'provider::model-b'
     replyB.parts = [{ type: 'text', text: 'answer b' }]
     streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
-    const { actions, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), failedReplyA, replyB])
+    const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), failedReplyA, replyB])
+    rerender({ composerModelId: 'provider::model-b' })
 
-    await actions.regenerate('a1')
+    await result.current.actions.continueGeneration('a1')
 
     expect(regenerate).not.toHaveBeenCalled()
     expect(streamOpen).toHaveBeenCalledWith({

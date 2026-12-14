@@ -1637,6 +1637,7 @@
   "message.citation": "인용 {{count}}개",
   "message.citation_source": "인용 출처 {{number}}",
   "message.citations": "참고 자료",
+  "message.continue_generation": "계속 생성",
   "message.conversation_reset": "이전 대화 기록을 찾을 수 없어 새 대화에서 계속합니다",
   "message.copied": "복사했습니다!",
   "message.copy.failed": "복사 실패",

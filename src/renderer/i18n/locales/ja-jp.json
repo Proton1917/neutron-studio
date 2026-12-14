@@ -1637,6 +1637,7 @@
   "message.citation": "{{count}}個の引用内容",
   "message.citation_source": "引用元 {{number}}",
   "message.citations": "引用内容",
+  "message.continue_generation": "生成を続ける",
   "message.conversation_reset": "以前の会話履歴が見つかりませんでした — 新しい会話を続行します",
   "message.copied": "コピーしました！",
   "message.copy.failed": "コピーに失敗しました",

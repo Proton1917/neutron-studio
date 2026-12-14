@@ -1637,6 +1637,7 @@
   "message.citation": "{{count}} conteúdo(s) citado(s)",
   "message.citation_source": "Fonte de citação {{number}}",
   "message.citations": "Citações",
+  "message.continue_generation": "Continuar a gerar",
   "message.conversation_reset": "Histórico de conversa anterior não foi encontrado ; a continuar numa nova conversa",
   "message.copied": "Copiado",
   "message.copy.failed": "Cópia falhou",

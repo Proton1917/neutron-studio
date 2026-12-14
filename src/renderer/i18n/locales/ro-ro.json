@@ -1640,6 +1640,7 @@
   "message.citation": "{{count}} citări",
   "message.citation_source": "Sursă citare {{number}}",
   "message.citations": "Referințe",
+  "message.continue_generation": "Continuă generarea",
   "message.conversation_reset": "Istoricul conversației anterioare nu a putut fi găsit — se continuă într-o conversație nouă",
   "message.copied": "Copiat!",
   "message.copy.failed": "Copiere eșuată",

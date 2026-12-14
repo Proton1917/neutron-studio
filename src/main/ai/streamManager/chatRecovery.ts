@@ -1,37 +1,17 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { isToolUIPart } from 'ai'
-
 import { application } from '@application'
 import { collectPersistedOutputPaths } from '@main/ai/messages/persistedOutputRendering'
+import { chatProgress } from '@shared/ai/chatProgress'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import type { AiStreamRequest } from '../types'
 
-export function completedTool(part: Extract<CherryMessagePart, { toolCallId: string }>) {
-  return (
-    (part.state === 'output-available' && !part.preliminary) ||
-    part.state === 'output-error' ||
-    part.state === 'output-denied'
-  )
-}
-
 /** 完整的工具轮次保留原始签名和调用 ID。末轮只保留用户已看到的正文。 */
 export function chatCheckpoint(parts: CherryMessagePart[]) {
-  let toolRounds = 0
-  let stepHasTool = false
-  let boundary = 0
-  for (const [index, part] of parts.entries()) {
-    if (part.type === 'file' || part.type === 'data-video') return undefined
-    if (part.type === 'step-start') {
-      stepHasTool = false
-    } else if (isToolUIPart(part)) {
-      if (!completedTool(part)) return undefined
-      if (!stepHasTool) toolRounds++
-      stepHasTool = true
-      boundary = index + 1
-    }
-  }
+  const progress = chatProgress(parts)
+  if (!progress) return undefined
+  const { toolRounds, boundary } = progress
   const text = parts
     .slice(boundary)
     .flatMap((part) => (part.type === 'text' ? [part.text] : []))

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
-import type { ChatWriteActions } from '@renderer/hooks/chat/ChatWriteContext'
+import type { ChatWriteActions, RegenerateOptions } from '@renderer/hooks/chat/ChatWriteContext'
 import { ipcApi } from '@renderer/ipc'
 import { getStreamBlockedMessage } from '@renderer/services/aiTransport'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
@@ -290,58 +290,58 @@ export function useChatWriteActions(params: Params): Result {
 
   const composerServiceTier = assistant ? (assistant.settings.service_tier ?? 'standard') : undefined
 
-  /** Regenerate with capability body + target-driven anchor/model. */
+  const resumeReply = useCallback(
+    async (message: CherryUIMessage, modelId: UniqueModelId) => {
+      const parentAnchorId = message.metadata?.parentId
+      if (message.role !== 'assistant' || !parentAnchorId) throw new Error(t('error.user_message_not_found'))
+      const ack = await ipcApi.request('ai.stream.open', {
+        trigger: 'regenerate-message',
+        topicId: topic.id,
+        parentAnchorId,
+        retryMessageId: message.id,
+        mentionedModelIds: [modelId],
+        ...turnOptionsRequestFields(message.metadata?.turnOptions)
+      })
+      if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
+      await seedReservedMessages(ack.reservedMessages ?? [], {
+        activeExecutions: ack.activeExecutions,
+        preserveActiveNode: ack.preserveActiveNode
+      })
+    },
+    [seedReservedMessages, t, topic.id]
+  )
+
+  const continueGeneration = useCallback(
+    async (messageId: string) => {
+      const target = uiMessages.find((message) => message.id === messageId)
+      const modelId = resolveUniqueModelId(target?.metadata?.modelId, target?.metadata?.messageSnapshot?.model)
+      if (!target || !modelId) throw new Error(t('message.error.operation_unavailable'))
+      await resumeReply(target, modelId)
+    },
+    [resumeReply, t, uiMessages]
+  )
+
   const regenerateWithCapabilities = useCallback(
-    async (
-      messageId?: string,
-      options?: { modelId?: UniqueModelId; turnOptions?: AssistantTurnOptions; sourceMessage?: CherryUIMessage }
-    ) => {
-      const target = options?.sourceMessage ?? (messageId ? uiMessages.find((m) => m.id === messageId) : undefined)
+    async (messageId?: string, options?: RegenerateOptions) => {
+      const target = messageId ? uiMessages.find((m) => m.id === messageId) : undefined
       const parentAnchorId = target
         ? target.role === 'user'
           ? target.id
           : (target.metadata?.parentId ?? undefined)
         : undefined
       const targetStatus = target?.metadata?.status
-      const isFailedAssistant =
-        target?.role === 'assistant' &&
-        targetStatus !== 'pending' &&
-        (targetStatus === 'error' || targetStatus === 'paused' || (target.parts?.length ?? 0) === 0)
       // Pending replies are not a regeneration target; otherwise use the current composer selection.
       const regenerateModelId = options?.modelId ?? (targetStatus === 'pending' ? undefined : composerModelId)
-      const retryModelId =
-        target?.role === 'assistant'
-          ? (regenerateModelId ?? (target.metadata?.modelId as UniqueModelId | undefined))
-          : regenerateModelId
       // Only a persisted explicit selection pins the model; sibling history cannot establish intent.
       const effectiveRegenerateModelId =
-        target?.metadata?.modelSelection === 'explicit' ? retryModelId : regenerateModelId
+        regenerateModelId ??
+        (target?.metadata?.modelSelection === 'explicit'
+          ? resolveUniqueModelId(target.metadata.modelId, target.metadata.messageSnapshot?.model)
+          : undefined)
       const turnOptions = turnOptionsRequestFields(
         options?.turnOptions ?? getInheritedTurnOptions(uiMessages, target),
         options?.turnOptions?.serviceTier ?? composerServiceTier
       )
-      const canRetryInPlace =
-        isFailedAssistant &&
-        parentAnchorId !== undefined &&
-        retryModelId !== undefined &&
-        (regenerateModelId === undefined || regenerateModelId === target.metadata?.modelId)
-
-      if (canRetryInPlace) {
-        const ack = await ipcApi.request('ai.stream.open', {
-          trigger: 'regenerate-message',
-          topicId: topic.id,
-          parentAnchorId,
-          retryMessageId: target.id,
-          mentionedModelIds: [retryModelId],
-          ...turnOptions
-        })
-        if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
-        await seedReservedMessages(ack.reservedMessages ?? [], {
-          activeExecutions: ack.activeExecutions,
-          preserveActiveNode: ack.preserveActiveNode
-        })
-        return
-      }
 
       // Main decides atomically whether the chosen model can join a still-live reply group.
       if (target?.role === 'assistant' && parentAnchorId && effectiveRegenerateModelId) {
@@ -532,7 +532,8 @@ export function useChatWriteActions(params: Params): Result {
     () => ({
       canStartNewContext,
       startNewContext: handleStartNewContext,
-      regenerate: async (messageId, options) => regenerateWithCapabilities(messageId, options),
+      continueGeneration,
+      regenerate: regenerateWithCapabilities,
       resend: handleResend,
       getMessageDeleteAvailability,
       deleteMessage: handleDeleteMessage,
@@ -546,6 +547,7 @@ export function useChatWriteActions(params: Params): Result {
     }),
     [
       canStartNewContext,
+      continueGeneration,
       regenerateWithCapabilities,
       handleStartNewContext,
       handleResend,
@@ -561,14 +563,5 @@ export function useChatWriteActions(params: Params): Result {
     ]
   )
 
-  const retryFailedMessage = useCallback(
-    (message: CherryUIMessage, modelId: UniqueModelId) =>
-      regenerateWithCapabilities(message.id, {
-        modelId,
-        sourceMessage: { ...message, metadata: { ...message.metadata, status: 'error' } }
-      }),
-    [regenerateWithCapabilities]
-  )
-
-  return { actions, capabilityBody, retryFailedMessage }
+  return { actions, capabilityBody, retryFailedMessage: resumeReply }
 }

@@ -145,7 +145,7 @@ export interface TopicStatusSnapshotEntry {
 }
 
 type AiStreamRegenerateTarget =
-  /** Reset and retry one failed assistant row in place. */
+  /** 续接指定回复的断点。失败和暂停的消息原位恢复，旧版误标成功的回复保留原分支。 */
   | { retryMessageId: string; appendToLiveGroupMessageId?: never }
   /** Append one model response to the selected live reply group. */
   | { retryMessageId?: never; appendToLiveGroupMessageId: string }

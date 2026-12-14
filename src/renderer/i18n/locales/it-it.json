@@ -1637,6 +1637,7 @@
   "message.citation": "{{count}} citazioni",
   "message.citation_source": "Fonte della citazione {{number}}",
   "message.citations": "Riferimenti",
+  "message.continue_generation": "Continua a generare",
   "message.conversation_reset": "Impossibile trovare la cronologia precedente — si prosegue in una nuova conversazione",
   "message.copied": "Copiato!",
   "message.copy.failed": "Copia non riuscita",

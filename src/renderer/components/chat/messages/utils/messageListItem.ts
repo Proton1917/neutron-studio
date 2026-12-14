@@ -65,6 +65,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     siblingsGroupId: metadata.siblingsGroupId,
     isActiveBranch: metadata.isActiveBranch,
     stats: statsFromMetadata(message.metadata),
+    hasPersistentCheckpoint: metadata.hasPersistentCheckpoint,
     proMode: message.role === 'assistant' ? isProReasoningMessage(message, ctx.parent) : undefined,
     thinkingTokens: message.role === 'assistant' ? metadata.thinkingTokens : undefined,
     localTurnUsage: metadata.localTurnUsage,

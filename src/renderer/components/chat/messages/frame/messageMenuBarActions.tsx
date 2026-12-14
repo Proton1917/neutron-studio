@@ -7,6 +7,7 @@ import {
   FilePenLine,
   ListChecks,
   Menu,
+  Play,
   Save,
   Split,
   ThumbsUp,
@@ -36,6 +37,7 @@ import { removeTrailingDoubleSpaces } from '@renderer/utils/markdownLight'
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import { getTranslationFromParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
+import { canContinueReply } from '@shared/ai/chatProgress'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
@@ -46,6 +48,7 @@ import type { MessageListActions, MessageListItem, MessageListSelectionState } f
 import type { MessageMenuConfig } from '../types'
 import { getMessageListItemModelName } from '../utils/messageListItem'
 import {
+  renderContinueToolbarAction,
   renderDeleteToolbarAction,
   renderModelPickerToolbarAction,
   renderMoreMenuToolbarAction
@@ -270,6 +273,10 @@ registerCommand('message.edit', ({ message, startEditingMessage }) => {
   startEditingMessage?.(message.id)
 })
 
+registerCommand('message.continue', async ({ actions, message }) => {
+  await actions.continueGeneration?.(message.id)
+})
+
 registerCommand('message.regenerate', async ({ actions, message }) => {
   await actions.regenerateMessage?.(message.id)
 })
@@ -424,6 +431,27 @@ registerToolbarAction({
       isAssistantMessage && message.status === 'success' && !isProcessing && hasTextParts(readLiveParts(messageParts))
     return { visible, enabled: visible }
   }
+})
+
+registerToolbarAction({
+  id: 'assistant-continue',
+  commandId: 'message.continue',
+  label: ({ t }) => t('message.continue_generation'),
+  icon: <Play aria-hidden className="size-3.5" />,
+  renderToolbar: renderContinueToolbarAction,
+  availability: toolbarAvailability('assistant-continue', ({ actions, message, messageParts, isAssistantMessage }) => {
+    if (
+      !isAssistantMessage ||
+      !actions.continueGeneration ||
+      !message.parentId ||
+      !message.modelId ||
+      message.isImportedHistory ||
+      message.status === 'pending'
+    )
+      return false
+    if (message.hasPersistentCheckpoint) return message.status === 'error' || message.status === 'paused'
+    return !message.proMode && canContinueReply(message.status, readLiveParts(messageParts))
+  })
 })
 
 registerToolbarAction({
