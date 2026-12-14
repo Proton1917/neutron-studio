@@ -113,7 +113,6 @@ export function buildContextOptions(scope: RequestScope, toolTokens = 0): Contex
         resolveRequestedMaxOutputTokens(
           scope.request.callOverrides?.maxOutputTokens,
           undefined,
-          scope.assistant,
           scope.model,
           scope.endpointType
         )
@@ -151,7 +150,6 @@ export function buildContextOptions(scope: RequestScope, toolTokens = 0): Contex
       resolveRequestedMaxOutputTokens(
         scope.request.callOverrides?.maxOutputTokens,
         undefined,
-        scope.assistant,
         scope.model,
         scope.endpointType
       )

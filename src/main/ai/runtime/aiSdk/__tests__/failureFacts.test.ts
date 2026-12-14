@@ -6,10 +6,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { customFetch } from '@main/ai/utils/customFetch'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { classifyAiSdkFailure } from '../failureFacts'
+import { classifyAiSdkFailure, getProviderFinishError } from '../failureFacts'
 import { createRetryableWrap } from '../retry/createRetryableWrap'
 
 describe('AI SDK failure classification', () => {
+  it('rejects the OpenRouter Flash 1214 error even when the SDK classifies it as other', () => {
+    expect(getProviderFinishError({ finishReason: 'other', rawFinishReason: 'error' })).toMatchObject({
+      finishReason: 'error',
+      providerErrorCategory: 'server',
+      i18nKey: 'provider_generation_failed'
+    })
+  })
+
   it.each([401, 402, 403, 404, 413, 429, 503])('keeps provider HTTP %i failures local after retries', (statusCode) => {
     const error = new RetryError({
       message: 'Retries exhausted',

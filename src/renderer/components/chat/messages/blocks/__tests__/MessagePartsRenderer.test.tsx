@@ -3061,7 +3061,7 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'error')
     })
 
-    it('keeps terminal reasoning alongside the process error', () => {
+    it('shows the terminal error while the preceding reasoning is collapsed', () => {
       renderParts([
         { type: 'text', text: 'partial answer' },
         { type: 'reasoning', text: 'Investigating', state: 'done' },
@@ -3070,11 +3070,11 @@ describe('MessagePartsRenderer', () => {
 
       const historyTrigger = screen.getByRole('button', { name: 'Error' })
       expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
-      expect(screen.queryByTestId('mock-error-block')).toBeNull()
+      expect(screen.getByTestId('mock-error-block')).toHaveAttribute('data-error-message', 'failed after reasoning')
       fireEvent.click(historyTrigger)
       expectNodeBefore(screen.getByText('partial answer'), screen.getByTestId('mock-thinking-block'))
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Investigating')
-      expect(screen.getByTestId('mock-error-block')).toHaveAttribute('data-error-message', 'failed after reasoning')
+      expectNodeBefore(screen.getByTestId('mock-thinking-block'), screen.getByTestId('mock-error-block'))
     })
 
     it('keeps prose between tools inside their expandable history when intermediate text is off', () => {

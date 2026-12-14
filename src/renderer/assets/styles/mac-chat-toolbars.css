@@ -1,4 +1,4 @@
-body[os='mac'] :is(.mac-glass-chat-controls, .mac-glass-chat-actions, .mac-glass-composer-tools) {
+body[os='mac'] :is(.mac-glass-chat-actions, .mac-glass-composer-tools) {
   margin-inline-end: 0;
   padding-inline: 0;
 }
@@ -23,14 +23,12 @@ body[os='mac'] [data-composer-toolbar]:has(.mac-glass-composer-tools) {
 }
 
 body[os='mac']
-  :is(.mac-glass-chat-controls, .mac-glass-chat-actions, .mac-glass-composer-tools)
+  :is(.mac-glass-chat-actions, .mac-glass-composer-tools)
   button:is([aria-pressed='true'], [data-active='true']) {
   background-color: var(--accent);
 }
 
-body[os='mac']
-  :is(.mac-glass-chat-controls, .mac-glass-chat-actions, .mac-glass-composer-tools)
-  button:is(:disabled, [aria-disabled='true']) {
+body[os='mac'] :is(.mac-glass-chat-actions, .mac-glass-composer-tools) button:is(:disabled, [aria-disabled='true']) {
   background-color: transparent;
   color: var(--foreground-disabled);
 }

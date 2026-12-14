@@ -1,5 +1,6 @@
 import {
   APICallError,
+  type FinishReason,
   InvalidResponseDataError,
   InvalidToolInputError,
   JSONParseError,
@@ -18,6 +19,21 @@ import { isCancellation } from '@shared/utils/errorReporting'
 import { ToolLoopTerminalError } from './loop/toolLoopTermination'
 
 const MISSING_FINISH_REASON_MESSAGE = 'Response stream ended without a finish reason.'
+
+export function getProviderFinishError(step: { finishReason: FinishReason; rawFinishReason?: string } | undefined) {
+  // OpenRouter SDK 会把原始 error 归为 other。记录用量后再决定能否提交成功状态。
+  if (step?.rawFinishReason === 'error' || step?.finishReason === 'error') {
+    return Object.assign(
+      new InvalidResponseDataError({ message: 'Provider ended generation with finish_reason=error.', data: undefined }),
+      {
+        finishReason: step.rawFinishReason ?? step.finishReason,
+        providerErrorCategory: 'server',
+        i18nKey: 'provider_generation_failed'
+      }
+    )
+  }
+  return undefined
+}
 
 export class MissingFinishReasonError extends Error {
   readonly i18nKey = 'missing_finish_reason'

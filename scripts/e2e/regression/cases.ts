@@ -508,21 +508,6 @@ export const REGRESSION_CASES = [
     capabilities: ['desktopAutomation']
   },
   {
-    id: 'MP-122',
-    title: 'Open and navigate web pages in the built-in browser',
-    tasks: ['browser'],
-    phase: 'browser',
-    capabilities: []
-  },
-  { id: 'MP-123', title: 'Annotate web pages', tasks: ['browser'], phase: 'browser', capabilities: [] },
-  {
-    id: 'MP-125',
-    title: 'Page load failures and local service disconnections',
-    tasks: ['browser', 'browser-recovery'],
-    phase: 'browser',
-    capabilities: []
-  },
-  {
     id: 'MP-131',
     title: 'Detach Settings and return to the main window',
     tasks: ['system-integration'],

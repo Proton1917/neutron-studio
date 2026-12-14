@@ -66,10 +66,6 @@ export const AssistantSettingsSchema = z.object({
   enableTemperature: z.boolean(),
   topP: z.number().min(0).max(1),
   enableTopP: z.boolean(),
-  /** from DEFAULT_MAX_TOKENS */
-  maxTokens: z.number().int().positive(),
-  /** disabled = use model's own default */
-  enableMaxTokens: z.boolean(),
   /** streaming provides better UX */
   streamOutput: z.boolean(),
   /** Canonical reasoning selection; endpoint profiles own provider-specific wire values. */
@@ -80,7 +76,6 @@ export const AssistantSettingsSchema = z.object({
   service_tier: ServiceTierSelectionSchema.optional(),
   // -- Tool use --
   mcpMode: McpModeSchema,
-  enableBrowser: z.boolean().optional(),
   maxToolCalls: z.number().int().positive(),
   enableMaxToolCalls: z.boolean(),
 
@@ -121,8 +116,6 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   enableTemperature: false,
   topP: 1,
   enableTopP: false,
-  maxTokens: 4096,
-  enableMaxTokens: false,
   streamOutput: true,
   reasoning_effort: 'default',
   mcpMode: DEFAULT_MCP_MODE,

@@ -28,7 +28,7 @@ const assistant = {
   name: 'Writing Assistant',
   emoji: '✍️',
   knowledgeBaseIds: [],
-  settings: { enableBrowser: true }
+  settings: {}
 } as unknown as Assistant
 
 const output = (patch: Partial<ArtifactEntity> & Pick<ArtifactEntity, 'id' | 'title' | 'kind'>): ArtifactEntity => ({

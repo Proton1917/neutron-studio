@@ -18,8 +18,8 @@
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import type { CallOverrides } from '@main/ai/types'
-import { type GatedSampling, getTemperature, getTopP } from '@main/ai/utils/modelParameters'
+import type { CallOverrides, SamplingSettings } from '@main/ai/types'
+import { getTemperature, getTopP } from '@main/ai/utils/modelParameters'
 import {
   normalizeRequestedSelection,
   type ResolvedReasoningKind,
@@ -159,7 +159,7 @@ export class TranslateService {
       enableTemperature: preferenceService.get('feature.translate.enable_temperature'),
       topP: preferenceService.get('feature.translate.top_p'),
       enableTopP: preferenceService.get('feature.translate.enable_top_p')
-    } satisfies GatedSampling
+    } satisfies SamplingSettings
 
     const reasoning = { kind: reasoningKindFor(reasoningEffort, model) }
     const temperature = getTemperature(settings, model, reasoning)

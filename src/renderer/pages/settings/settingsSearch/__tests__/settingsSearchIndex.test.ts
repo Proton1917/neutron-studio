@@ -127,16 +127,6 @@ describe('settings search index', () => {
   })
 
   it.each([
-    { locale: enUS, language: 'en-US' },
-    { locale: zhCN, language: 'zh-CN' }
-  ])('finds the browser start page row by its translated title in $language', ({ locale }) => {
-    const t = (key: string) => String(lookup(locale, key) ?? key)
-    expect(rankEntries(t('settings.browser.startPage'), settingsSearchSections, t)).toContainEqual(
-      expect.objectContaining({ route: '/settings/browser', focusId: 'setting-browser-start-page' })
-    )
-  })
-
-  it.each([
     { locale: enUS, language: 'en-US', query: 'Scroll to the latest message on send' },
     { locale: zhCN, language: 'zh-CN', query: '发送后滚动到最新消息' }
   ])('finds the send-scroll setting in $language', ({ locale, query }) => {

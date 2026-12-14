@@ -1,7 +1,6 @@
 import { type ReactNode, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Switch } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { type ModelSelectorFilter, ModelSelector } from '@renderer/components/ModelSelector'
 import { DialogModelTrigger } from '@renderer/components/resourceCatalog/dialogs/components/DialogFormFields'
@@ -41,7 +40,6 @@ function useSaveWithToast() {
   )
 }
 
-/** The Assistant's model, browser and reply language, changed in place. */
 export function AssistantProfileSettings({ assistant }: { assistant: Assistant }) {
   const { t } = useTranslation()
   const { model, setModel, updateAssistant } = useAssistant(assistant.id)
@@ -55,7 +53,6 @@ export function AssistantProfileSettings({ assistant }: { assistant: Assistant }
   }
 
   const modelLabel = t('common.model')
-  const browserLabel = t('settings.browser.title')
 
   return (
     <ProfileSettingsSection onOpenAll={() => openResourceEditDialog({ kind: 'assistant', id: assistant.id })}>
@@ -69,14 +66,6 @@ export function AssistantProfileSettings({ assistant }: { assistant: Assistant }
             const update = setModel(next)
             if (update) saveWithToast(update, context)
           }}
-        />
-      </ProfileSettingsRow>
-      <ProfileSettingsRow label={browserLabel}>
-        <Switch
-          size="sm"
-          aria-label={browserLabel}
-          checked={baseline.enableBrowser}
-          onCheckedChange={(enableBrowser) => saveSettings({ enableBrowser })}
         />
       </ProfileSettingsRow>
       <ReplyLanguageRow

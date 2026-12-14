@@ -26,9 +26,6 @@ import type { ResolvedReasoningInvocation } from './reasoningSerializers'
 
 const logger = loggerService.withContext('modelParameters')
 
-/** The two sampling fields these gates read; `maxTokens` has no gate of its own. */
-export type GatedSampling = Pick<SamplingSettings, 'temperature' | 'enableTemperature' | 'topP' | 'enableTopP'>
-
 /** Registry support plus the existing family policies for omitting explicit sampling. */
 function modelAcceptsSamplingParam(model: Model, key: 'temperature' | 'topP'): boolean {
   if (isGemini3Model(model) || isClaudeFixedSamplingModel(model)) return false
@@ -118,7 +115,7 @@ export function stripUnsupportedModelParams(params: SamplingParams, model: Model
 
 /** `undefined` falls back to the provider default. */
 export function getTemperature(
-  settings: GatedSampling,
+  settings: SamplingSettings,
   model: Model,
   reasoning: Pick<ResolvedReasoningInvocation, 'kind'>
 ): number | undefined {
@@ -160,7 +157,7 @@ export function getTemperature(
 
 /** Temperature wins when both are enabled on mutually-exclusive models. */
 export function getTopP(
-  settings: GatedSampling,
+  settings: SamplingSettings,
   model: Model,
   reasoning: Pick<ResolvedReasoningInvocation, 'kind'>
 ): number | undefined {

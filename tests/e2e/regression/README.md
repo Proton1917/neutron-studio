@@ -1,7 +1,7 @@
 # Critical-path desktop regression
 
 These scenarios run against one controller-owned Electron instance per platform. The [controller](../../../scripts/e2e/regression/README.md) installs and launches either the requested development checkout or release installer.
-The separate [Playwright config](../../../playwright.regression.config.ts) uses CDP rather than the per-test launch fixture used by the older E2E smoke suite.
+The [Playwright config](../../../config/playwright.regression.config.ts) connects to the running app through CDP.
 
 ## File organization
 
@@ -22,7 +22,7 @@ The separate [Playwright config](../../../playwright.regression.config.ts) uses 
 The application process and configured service providers are shared within a run. Provider configuration comes from the same run environment and is not changed between scenarios.
 Custom assistants and knowledge bases are named with their case ID. Agent work directories are case-scoped; file tasks remove their own previous output before asserting newly produced content.
 M-02 creates a case-owned assistant with no custom prompt and an empty setup topic so it appears in the conversation list, restores sidebar visibility after reloading, sends its provider-verification message through a new UI-created chat, and removes that assistant and its topics after the persistence check.
-`custom-provider-chat,polish-prompts,browser-recovery` selects only M-02, MP-16 and MP-125 for combined provider, polishing and local-service recovery checks.
+`custom-provider-chat,polish-prompts` selects M-02 and MP-16 for provider and prompt polishing checks.
 Each non-startup scenario begins on Chat with quick/selection assistants disabled. Persistence assertions restart the application inside the same scenario without repeating setup, so initialization cannot hide lost persisted state.
 The built-in assistant's tests start new tasks and clear skill tokens where required. A scenario that mutates a shared resource must restore its intended state explicitly before relying on it.
 
@@ -60,7 +60,7 @@ module task also includes the implemented knowledge case-library scenarios.
 3. Establish its preconditions in the scenario or domain helper. Keep selectors scoped to the relevant product surface.
 4. Run manifest tests, typechecking, and Playwright enumeration. Add a workflow step only when introducing a new phase.
 
-Select `suite=regression` to run just the desktop regression. Use the task IDs from the manifest in the workflow's string `task` input (`all` selects every case). Combine modules or focused tasks with commas, for example `chat-core,browser,settings`; overlapping cases execute once in manifest order. Within an initialized run, execute a phase through the same controller as CI:
+Select `suite=regression` to run the desktop regression. The workflow's `task` input accepts `all` or comma-separated task IDs such as `chat-core,settings`. Overlapping cases execute once in manifest order. The following command runs a phase in an initialized run using the CI controller.
 
 ```sh
 pnpm exec tsx scripts/e2e/regression/cli.ts run-phase \

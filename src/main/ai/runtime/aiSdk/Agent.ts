@@ -25,7 +25,12 @@ import { toModelMessages } from '../../messages/messageRules'
 import type { AppProviderSettingsMap } from '../../types'
 import { getTerminalModelError } from '../../utils/retryError'
 import { serializeError } from '../../utils/serializeError'
-import { classifyAiSdkFailure, isMissingFinishReason, MissingFinishReasonError } from './failureFacts'
+import {
+  classifyAiSdkFailure,
+  getProviderFinishError,
+  isMissingFinishReason,
+  MissingFinishReasonError
+} from './failureFacts'
 import { logger, safeCall, wrapForwardedHook, wrapToolsWithExecutionHooks } from './loop/hookRunner'
 import { resolveToolLoopTerminalError } from './loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentLoopParams } from './loop/types'
@@ -226,6 +231,8 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         return { text, usage, finishReason, rawFinishReason, steps }
       })()
       signal?.throwIfAborted()
+      const providerError = getProviderFinishError(result)
+      if (providerError) throw providerError
       const terminalError =
         this.params.contextOwner === 'caller'
           ? undefined
@@ -476,6 +483,12 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       if (signal.aborted) {
         await safeCall('onAbort', hooks.onAbort)
         return
+      }
+      const providerError = getProviderFinishError(steps?.at(-1))
+      if (providerError) {
+        const thinking = ownThinkingTokens?.finish()
+        if (thinking) await writer.write({ type: 'message-metadata', messageMetadata: { thinkingTokens: thinking } })
+        throw providerError
       }
       const terminalError =
         this.params.contextOwner === 'caller'

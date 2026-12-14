@@ -320,12 +320,6 @@ describe('topic browser ownership and cancellation', () => {
     expect(() => service.topicBrowser.getCursor(topicId, tabId, 'other')).toThrow()
     const control = topicControl()
     expect(await listTabs(control)).toEqual([expect.objectContaining({ tabId })])
-    dbh.db
-      .update(assistantTable)
-      .set({ settings: { ...DEFAULT_ASSISTANT_SETTINGS, enableBrowser: false } })
-      .where(eq(assistantTable.id, assistantId))
-      .run()
-    await expect(listTabs(control)).rejects.toThrow(new BrowserSessionError('not_allowed'))
     const newOwner = '44444444-4444-4444-8444-444444444444'
     dbh.db
       .insert(assistantTable)

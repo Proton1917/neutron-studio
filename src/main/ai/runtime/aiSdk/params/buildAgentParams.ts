@@ -4,7 +4,6 @@ import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
-import { assistantDataService } from '@data/services/AssistantService'
 import { messageService } from '@data/services/MessageService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { topicService } from '@data/services/TopicService'
@@ -227,8 +226,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
       : await resolveRequestWebToolRoutes(model, provider, assistant, {
           endpointType: resolvedEndpoint.endpointType,
           hasFunctionToolSignals: toolSignals
-            ? toolSignals.browserEnabled === true ||
-              toolSignals.computerUseEnabled === true ||
+            ? toolSignals.computerUseEnabled === true ||
               toolSignals.mcpToolIds.size > 0 ||
               // Same `applies` gate the mcp_resource_* tools use, so a resource-only assistant is not
               // mistaken for a request that loads no function tool.
@@ -287,7 +285,6 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,
     customParameters.standardParams.maxOutputTokens,
-    assistant,
     model,
     endpointType
   )
@@ -310,7 +307,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const automationAbort = new AbortController()
   let automationFinished = false
   const getAutomationRun =
-    assistant && request.conversation.topicId && (toolSignals?.browserEnabled || toolSignals?.computerUseEnabled)
+    assistant && request.conversation.topicId && toolSignals?.computerUseEnabled
       ? () => {
           if (automationFinished) throw new Error('Automation request has finished')
           const topicId = request.conversation.topicId!
@@ -325,13 +322,9 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
             () => {
               if (topicService.getById(topicId).assistantId !== assistant.id)
                 throw new Error('Conversation owner changed')
-              const settings = assistantDataService.getById(assistant.id).settings
               return {
                 computerApproval: { bypass: false, windowId: request.interactionWindowId },
-                browser:
-                  toolSignals?.browserEnabled === true &&
-                  settings.enableBrowser !== false &&
-                  application.get('PreferenceService').get('app.browser.agent_control.enabled'),
+                browser: false,
                 computer:
                   toolSignals?.computerUseEnabled === true &&
                   application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
@@ -531,7 +524,6 @@ async function resolveRequestToolSignals(
   mcpToolIds: ReadonlySet<string>
   mcpResourceServerIds: ReadonlySet<string>
   hasAnyKnowledgeBase: boolean
-  browserEnabled?: boolean
   computerUseEnabled?: boolean
 }> {
   let mcpIdList = request.mcpToolIds
@@ -541,12 +533,6 @@ async function resolveRequestToolSignals(
   return {
     mcpToolIds: new Set(mcpIdList ?? []),
     mcpResourceServerIds: new Set(resolveMcpResourceServers(assistant).map((server) => server.id)),
-    browserEnabled: Boolean(
-      request.conversation.topicId &&
-      assistant &&
-      assistant.settings.enableBrowser !== false &&
-      application.get('PreferenceService').get('app.browser.agent_control.enabled')
-    ),
     computerUseEnabled: Boolean(
       request.conversation.topicId &&
       assistant &&
@@ -580,7 +566,7 @@ export async function resolveTools(
   mcpResourceServerIds: ReadonlySet<string>
   mcpServerIds: ReadonlySet<string>
 }> {
-  const { mcpToolIds, mcpResourceServerIds, hasAnyKnowledgeBase, browserEnabled, computerUseEnabled } =
+  const { mcpToolIds, mcpResourceServerIds, hasAnyKnowledgeBase, computerUseEnabled } =
     signals ?? (await resolveRequestToolSignals(request, assistant))
   if (mcpToolIds.size) {
     // Reconcile selected tool ids against every active server's cache-only catalog,
@@ -592,7 +578,6 @@ export async function resolveTools(
   const selected = registry.selectActive({
     assistant,
     paintingModel: paintingModel ?? undefined,
-    browserEnabled,
     computerUseEnabled,
     mcpToolIds,
     mcpResourceServerIds,

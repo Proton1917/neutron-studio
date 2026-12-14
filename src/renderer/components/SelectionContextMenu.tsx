@@ -6,11 +6,10 @@ import { loggerService } from '@logger'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import { createQuoteToken } from '@renderer/components/composer/variants/shared/composerQuote'
 import { useCurrentTabId } from '@renderer/hooks/tab'
-import { ipcApi } from '@renderer/ipc'
 import { composerReplyDraftService } from '@renderer/services/ComposerReplyDraftService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsite } from '@renderer/services/website'
 import { isMac } from '@renderer/utils/platform'
 import { isHttpUrl } from '@shared/utils/url'
 
@@ -24,7 +23,6 @@ const NATIVE_SELECTION_EXCLUDED_SELECTOR = `a[href], img, audio, video, button, 
 
 interface SelectionContextMenuProps {
   children: React.ReactNode
-  openBrowserUrl?: (url: string) => void
   quoteTopicId?: string
   messageBody?: boolean
 }
@@ -121,12 +119,7 @@ function extractSelectedText(selection: Selection, mathOptions?: { singleDollar:
 /**
  * Context menu and automatic toolbar actions for selected conversation content.
  */
-const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
-  children,
-  openBrowserUrl,
-  quoteTopicId,
-  messageBody = false
-}) => {
+const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({ children, quoteTopicId, messageBody = false }) => {
   const { t } = useTranslation()
   const tabId = useCurrentTabId()
   const getReplyDestination = useCallback(
@@ -222,19 +215,10 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
         const linkItems: CommandContextMenuExtraItem[] = [
           {
             type: 'item',
-            id: 'link.openBrowser',
-            label: t('common.link.open_browser'),
-            onSelect: () => {
-              if (openBrowserUrl) openBrowserUrl(link)
-              else openRoute('/app/browser', { url: link })
-            }
-          },
-          {
-            type: 'item',
             id: 'link.openExternal',
             label: t('webview.navigation.open_external'),
             onSelect: () => {
-              void ipcApi.request('system.shell.open_external_website', link).catch((error) => {
+              void openExternalWebsite(link).catch((error) => {
                 logger.error('Failed to open external website', error as Error)
                 toast.error(t('chat.artifacts.preview.openExternal.error.content'))
               })
@@ -253,7 +237,7 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
 
       return contentItems
     },
-    [getMenuItems, handleCopy, mathEnableSingleDollar, messageBody, openBrowserUrl, t]
+    [getMenuItems, handleCopy, mathEnableSingleDollar, messageBody, t]
   )
 
   const getNativeItems = (event: React.MouseEvent) => {

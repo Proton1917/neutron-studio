@@ -14,10 +14,10 @@ vi.unmock('@cherrystudio/ui')
 
 const href = 'https://example.com/page?q=a%20b&lang=zh#section'
 
-function renderContent(mode: 'cherry' | 'native' = 'cherry', url = href, openBrowserUrl?: (url: string) => void) {
+function renderContent(mode: 'cherry' | 'native' = 'cherry', url = href) {
   return render(
     <CommandSharedPreferencesContext value={{ menuPresentationMode: mode, shortcutPreferences: {} }}>
-      <SelectionContextMenu openBrowserUrl={openBrowserUrl}>
+      <SelectionContextMenu>
         <div>
           <a href={url}>
             <span>Example website</span>
@@ -40,15 +40,6 @@ describe('conversation link context menu', () => {
     })
   })
 
-  it('opens the host browser pane instead of a top-level browser tab when available', async () => {
-    const openBrowserUrl = vi.fn()
-    renderContent('cherry', href, openBrowserUrl)
-    fireEvent.contextMenu(screen.getByText('Example website'))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'common.link.open_browser' }))
-    await waitFor(() => expect(openBrowserUrl).toHaveBeenCalledWith(href))
-    expect(ipcApi.request).not.toHaveBeenCalled()
-  })
-
   it('opens the menu on a sent user-message link token and copies its complete address', async () => {
     render(
       <CommandSharedPreferencesContext value={{ menuPresentationMode: 'cherry', shortcutPreferences: {} }}>
@@ -63,7 +54,7 @@ describe('conversation link context menu', () => {
       </CommandSharedPreferencesContext>
     )
     fireEvent.contextMenu(screen.getByRole('link', { name: href }))
-    expect(screen.getAllByRole('menuitem')).toHaveLength(3)
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2)
     fireEvent.click(screen.getByRole('menuitem', { name: 'common.link.copy' }))
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(href))
   })
@@ -72,7 +63,6 @@ describe('conversation link context menu', () => {
     renderContent()
     fireEvent.contextMenu(screen.getByText('Example website'))
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'common.link.open_browser',
       'webview.navigation.open_external',
       'common.link.copy'
     ])
@@ -81,20 +71,16 @@ describe('conversation link context menu', () => {
     expect(ipcApi.request).not.toHaveBeenCalled()
   })
 
-  it.each([
-    [
-      'common.link.open_browser',
-      'navigation.open_route_in_main',
-      { path: `/app/browser?${new URLSearchParams({ url: href })}` }
-    ],
-    ['webview.navigation.open_external', 'system.shell.open_external_website', href]
-  ])('honors the explicit destination: %s', async (label, route, input) => {
-    renderContent()
-    fireEvent.contextMenu(screen.getByText('Example website'))
-    fireEvent.click(screen.getByRole('menuitem', { name: label }))
-    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith(route, input))
-    expect(ipcApi.request).toHaveBeenCalledTimes(1)
-  })
+  it.each([['webview.navigation.open_external', 'system.shell.open_external_website', href]])(
+    'honors the explicit destination: %s',
+    async (label, route, input) => {
+      renderContent()
+      fireEvent.contextMenu(screen.getByText('Example website'))
+      fireEvent.click(screen.getByRole('menuitem', { name: label }))
+      await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith(route, input))
+      expect(ipcApi.request).toHaveBeenCalledTimes(1)
+    }
+  )
 
   it('keeps the native menu actions and separator in the same order', async () => {
     const popup = vi
@@ -106,7 +92,6 @@ describe('conversation link context menu', () => {
     await waitFor(() => expect(popup).toHaveBeenCalledTimes(1))
     const model = popup.mock.calls[0][0]
     expect(model.items.map((item) => (item.type === 'custom' ? item.id : item.type))).toEqual([
-      'link.openBrowser',
       'link.openExternal',
       'separator',
       'link.copy'
@@ -119,7 +104,7 @@ describe('conversation link context menu', () => {
     (url) => {
       renderContent('cherry', url)
       fireEvent.contextMenu(screen.getByText('Example website'))
-      expect(screen.queryByRole('menuitem', { name: 'common.link.open_browser' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('menuitem', { name: 'webview.navigation.open_external' })).not.toBeInTheDocument()
     }
   )
 
@@ -153,7 +138,7 @@ describe('conversation link context menu', () => {
     range.selectNodeContents(screen.getByText('Plain text'))
     window.getSelection()?.addRange(range)
     fireEvent.contextMenu(screen.getByText('Example website'))
-    expect(screen.getAllByRole('menuitem')).toHaveLength(3)
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2)
     expect(screen.queryByRole('menuitem', { name: 'chat.message.quote' })).not.toBeInTheDocument()
   })
 

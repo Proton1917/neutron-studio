@@ -194,56 +194,6 @@ describe('Browser session ownership', () => {
   })
 })
 
-describe('Ordinary browser popup lifecycle', () => {
-  it.each([
-    ['file:///tmp/private.html', false],
-    ['javascript:alert(1)', false],
-    ['data:text/html,hello', false],
-    ['http://192.168.1.2/page', true],
-    ['http://localhost:3000/preview', true]
-  ])('validates the page-controlled popup destination %s', (url, allowed) => {
-    const { guest, mock } = createGuest(500)
-    let handler!: Parameters<Electron.WebContents['setWindowOpenHandler']>[0]
-    Object.assign(mock, {
-      getType: () => 'webview',
-      session: session.fromPartition('persist:agent-browser'),
-      isLoadingMainFrame: () => true,
-      setWindowOpenHandler: (next: typeof handler) => {
-        handler = next
-      }
-    })
-    events.emit('web-contents-created', {}, guest)
-    const openTab = vi.mocked(application.get('MainWindowService').openBrowserTab)
-    openTab.mockClear()
-    expect(handler({ url } as Electron.HandlerDetails)).toEqual({ action: 'deny' })
-    expect(openTab.mock.calls.map(([target]) => target)).toEqual(allowed ? [url] : [])
-  })
-
-  it('handles guests from any host and stops opening tabs after service shutdown', async () => {
-    const { guest, mock } = createGuest(500)
-    let handler!: Parameters<Electron.WebContents['setWindowOpenHandler']>[0]
-    Object.assign(mock, {
-      getType: () => 'webview',
-      session: session.fromPartition('persist:agent-browser'),
-      isLoadingMainFrame: () => true,
-      setWindowOpenHandler: (next: typeof handler) => {
-        handler = next
-      }
-    })
-    events.emit('web-contents-created', {}, guest)
-    const url = 'https://www.bilibili.com/video/BV1Satr6zETw/?p=2#part'
-    const openTab = vi.mocked(application.get('MainWindowService').openBrowserTab)
-    openTab.mockClear()
-    expect(handler({ url } as Electron.HandlerDetails)).toEqual({ action: 'deny' })
-    expect(openTab).toHaveBeenCalledWith(url)
-    openTab.mockClear()
-    await service._doStop()
-    expect(handler({ url } as Electron.HandlerDetails)).toEqual({ action: 'deny' })
-    expect(openTab).not.toHaveBeenCalled()
-    expect(mock.isDestroyed()).toBe(false)
-  })
-})
-
 describe('Browser data cleanup', () => {
   setupTestDatabase()
 

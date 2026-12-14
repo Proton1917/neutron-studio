@@ -20,8 +20,6 @@ function makeAssistant(overrides: Partial<Assistant> = {}): Assistant {
       enableTemperature: false,
       topP: 1,
       enableTopP: false,
-      maxTokens: 4096,
-      enableMaxTokens: false,
       streamOutput: true,
       reasoning_effort: 'default',
       mcpMode: 'auto',

@@ -832,10 +832,7 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
           scopeRef={messageListScopeRef}
         />
       )}
-      <SelectionContextMenu
-        messageBody
-        openBrowserUrl={actions.openBrowserUrl}
-        quoteTopicId={actions.locateMessage ? topic.id : undefined}>
+      <SelectionContextMenu messageBody quoteTopicId={actions.locateMessage ? topic.id : undefined}>
         <div ref={messageListScopeRef} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
           <MessageVirtualList
             handleRef={messageListRef}

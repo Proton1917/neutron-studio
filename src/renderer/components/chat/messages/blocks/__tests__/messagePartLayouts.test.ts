@@ -49,20 +49,6 @@ function entriesWithSpecialParts(): PartEntry[] {
     { type: 'dynamic-tool', toolCallId: 'edit', toolName: 'Edit', state: 'output-available' },
     { type: 'dynamic-tool', toolCallId: 'ask', toolName: 'AskUserQuestion', state: 'output-available' },
     generateImagePart('generate_image', { output: [{ id: 'file-1', name: 'sunset.png' }] }),
-    {
-      type: 'dynamic-tool',
-      toolCallId: 'channel-auth',
-      toolName: 'mcp__cherry-tools__config',
-      state: 'output-available',
-      input: { action: 'add_channel', type: 'wechat', auth_mode: 'qr' },
-      output: {
-        content: [
-          { type: 'text', text: 'Scan this QR code' },
-          { type: 'image', data: 'BASE64', mimeType: 'image/png' }
-        ],
-        metadata: { type: 'mcp', serverId: 'cherry-tools', serverName: 'cherry-tools' }
-      }
-    },
     { type: 'file', mediaType: 'image/png', url: 'file:///result.png' },
     { type: 'data-video', data: { filePath: '/tmp/result.mp4' } },
     { type: 'data-error', data: { message: 'Error' } },
@@ -95,10 +81,11 @@ describe('projectLiveMessageParts', () => {
     expect(directIndexes(after)).toContain(9)
     expect(directIndexes(after)).toContain(10)
     expect(directIndexes(after)).toContain(11)
-    expect(directIndexes(after)).toContain(15)
+    expect(directIndexes(after)).toContain(13)
+    expect(directIndexes(after)).toContain(14)
     expect(
       after.filter((item) => item.kind === 'part' && item.entry.part.type === 'text').map((item) => item.key)
-    ).toEqual([0, 16])
+    ).toEqual([0, 15])
   })
 
   it('keeps prose between successive tools in the response lane when enabled', () => {
@@ -331,12 +318,13 @@ describe('projectCompletedMessageParts', () => {
     expect(indexes(historyEntries(after.items))).toContain(6)
     expect(indexes(inlineEntries(after.items))).toContain(10)
     expect(indexes(inlineEntries(after.items))).toContain(11)
-    expect(indexes(after.reportEntries)).toEqual([15])
+    expect(indexes(inlineEntries(after.items))).toContain(13)
+    expect(indexes(after.reportEntries)).toEqual([14])
     expect(
       inlineEntries(after.items)
         .filter((entry) => entry.part.type === 'text')
         .map((entry) => entry.index)
-    ).toEqual([0, 16])
+    ).toEqual([0, 15])
   })
 
   it('keeps prose between successive tools in the response lane when enabled', () => {

@@ -10,7 +10,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { cacheService } from '@data/CacheService'
 import en from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
-import { BrowserSettings } from '@renderer/pages/settings/BrowserSettings'
 import type { BrowserImportResult } from '@shared/ipc/schemas/browserImport'
 
 import { WebviewImportBanner } from '../WebviewImportBanner'
@@ -28,11 +27,10 @@ const emptyResult: BrowserImportResult = {
   cookies: { imported: 0, skipped: 0, failed: 0, unsupported: false },
   localStorage: { imported: 0, skipped: 0, failed: 0, unsupported: false }
 }
-const renderBanner = (settings = false) =>
+const renderBanner = () =>
   render(
     <I18nextProvider i18n={i18n}>
       <WebviewImportBanner />
-      {settings && <BrowserSettings />}
     </I18nextProvider>
   )
 
@@ -84,30 +82,27 @@ describe('Browser import prompt', () => {
     expect(cacheService.getPersist('ui.browser.import_prompt_hidden')).toBe(false)
   })
 
-  it.each([false, true])(
-    'hides the prompt after importing via settings=%s while keeping the results open',
-    async (settings) => {
-      const user = userEvent.setup()
-      const view = renderBanner(settings)
-      await user.click(
-        screen.getByRole('button', {
-          name: settings ? 'Import Import browser data' : 'Import browser data'
-        })
-      )
-      const dialog = await screen.findByRole('dialog', { name: 'Import browser data' })
-      await within(dialog).findByRole('combobox', { name: 'Browser' })
-      vi.mocked(ipcApi.request).mockResolvedValueOnce({
-        ...emptyResult,
-        cookies: { imported: 2, failed: 1, skipped: 0, unsupported: false }
+  it('hides the prompt after importing while keeping the results open', async () => {
+    const user = userEvent.setup()
+    const view = renderBanner()
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Import browser data'
       })
-      await user.click(within(dialog).getByRole('button', { name: 'Import' }))
-      expect(await within(dialog).findByText(en['settings.browser.importPartial'])).toBeVisible()
-      expect(screen.queryByText(en['webview.browser.import_hint'])).not.toBeInTheDocument()
-      expect(cacheService.getPersist('ui.browser.import_prompt_hidden')).toBe(true)
-      await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).at(-1)!)
-      view.unmount()
-      renderBanner()
-      expect(screen.queryByRole('button', { name: 'Import browser data' })).not.toBeInTheDocument()
-    }
-  )
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Import browser data' })
+    await within(dialog).findByRole('combobox', { name: 'Browser' })
+    vi.mocked(ipcApi.request).mockResolvedValueOnce({
+      ...emptyResult,
+      cookies: { imported: 2, failed: 1, skipped: 0, unsupported: false }
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Import' }))
+    expect(await within(dialog).findByText(en['settings.browser.importPartial'])).toBeVisible()
+    expect(screen.queryByText(en['webview.browser.import_hint'])).not.toBeInTheDocument()
+    expect(cacheService.getPersist('ui.browser.import_prompt_hidden')).toBe(true)
+    await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).at(-1)!)
+    view.unmount()
+    renderBanner()
+    expect(screen.queryByRole('button', { name: 'Import browser data' })).not.toBeInTheDocument()
+  })
 })

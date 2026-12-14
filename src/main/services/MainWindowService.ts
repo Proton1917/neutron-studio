@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import path from 'path'
 
 import { optimizer } from '@electron-toolkit/utils'
@@ -17,7 +16,7 @@ import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
 import { openRequestPath } from '@main/services/file'
 import { fitMainWindowBounds, resolveMainWindowOptions } from '@main/services/mainWindowBounds'
-import { openTabInMainWindow, resetMainRendererTabAttachDelivery } from '@main/services/mainWindowNavigation'
+import { resetMainRendererTabAttachDelivery } from '@main/services/mainWindowNavigation'
 import {
   AgentDevPreviewRequestPolicy,
   AgentHtmlArtifactRequestPolicy,
@@ -28,7 +27,7 @@ import { isAllowedHtmlArtifactRequest } from '@main/utils/htmlArtifactRequest'
 import { getWindowsBackgroundMaterial, replaceDevtoolsFont } from '@main/utils/windowUtil'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
-import { normalizeBrowserEntryUrl, normalizeBrowserUrl } from '@shared/utils/browserUrl'
+import { normalizeBrowserUrl } from '@shared/utils/browserUrl'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import { HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX, HTML_ARTIFACT_PREVIEW_PARTITION } from '@shared/utils/htmlArtifact'
 import {
@@ -512,7 +511,7 @@ export class MainWindowService extends BaseService {
   private setupWindowEvents(mainWindow: BrowserWindow) {
     mainWindow.once('show', () => {
       void this.showArchitectureWarning(mainWindow).catch((error) => {
-        logger.error('Failed to show architecture warning or open download page', error)
+        logger.error('Failed to show architecture warning', error)
       })
     })
 
@@ -544,21 +543,13 @@ export class MainWindowService extends BaseService {
     }
   }
 
-  async openWebsite(url: string, external = false, options?: Electron.OpenExternalOptions): Promise<void> {
+  async openWebsite(url: string, options?: Electron.OpenExternalOptions): Promise<void> {
     const resolved = resolveSafeExternalUrl(url)
     if (!resolved) {
       logger.warn('Blocked website URL with an unsupported scheme')
       return
     }
     const { url: destination, protocol, requiresConfirmation } = resolved
-    if (
-      !external &&
-      ['http:', 'https:'].includes(protocol) &&
-      application.get('PreferenceService').get('app.browser.open_links_in_browser')
-    ) {
-      this.openBrowserTab(url)
-      return
-    }
     if (requiresConfirmation) {
       const { response } = await dialog.showMessageBox({
         type: 'warning',
@@ -575,16 +566,6 @@ export class MainWindowService extends BaseService {
       }
     }
     await shell.openExternal(destination, options)
-  }
-
-  openBrowserTab(url: string): void {
-    const normalized = normalizeBrowserEntryUrl(url)
-    openTabInMainWindow({
-      id: randomUUID(),
-      type: 'route',
-      url: `/app/browser?${new URLSearchParams({ url: normalized })}`,
-      title: new URL(normalized).hostname
-    })
   }
 
   private setupExternalWebsiteHandlers(window: BrowserWindow) {

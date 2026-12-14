@@ -215,11 +215,11 @@ artifactBuildCompleted: scripts/packaging/artifact-build-completed.js
 releaseInfo:
   releaseNotes: |
     <!--LANG:en-->
-    Neutron Studio 2.3.0
-    - GPT-6.3 Astra is available in the OpenAI and OpenRouter catalogs.
-    - On GPT-6.3 Astra, Pro requests persistent reasoning through the Responses API. Provider support for the clock tool and persistent reasoning is required.
+    Neutron Studio 2.3.1
+    - Show upstream generation failures and keep partial results.
+    - Use the DeepSeek model output limit, remove assistant output and browser controls, and separate the assistant name from the model selector.
     <!--LANG:zh-CN-->
-    Neutron Studio 2.3.0
-    - 在 OpenAI 和 OpenRouter 模型目录中加入 GPT-6.3 Astra。
-    - GPT-6.3 Astra 沿用 Pro 档位，通过 Responses API 请求持续推理。服务商需支持持续推理及托管时钟。
+    Neutron Studio 2.3.1
+    - 显示供应商返回的生成错误，保留已有结果。
+    - DeepSeek 按模型上限请求输出。移除助手输出限额和浏览器控件，将助手名称与模型选择框分开显示。
     <!--LANG:END-->

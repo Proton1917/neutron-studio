@@ -218,7 +218,6 @@ export const inLoopCompactionFeature: RequestFeature = {
       resolveRequestedMaxOutputTokens(
         scope.request.callOverrides?.maxOutputTokens,
         undefined,
-        scope.assistant,
         scope.model,
         scope.endpointType
       )

@@ -7,15 +7,7 @@ const NOTE =
   'This automation tool result could not be read back from the conversation history. Ignore it and observe the current state again before acting.'
 
 const entries = createAutomationReplToolEntries()
-const repl = entries.find((entry) => entry.name === 'automation_repl')!
-const variants = [
-  ...entries.map((entry) => ({ label: entry.name, name: entry.name, tool: entry.tool })),
-  {
-    label: 'request-materialized automation_repl',
-    name: repl.name,
-    tool: repl.buildTool!({ browserEnabled: true, computerUseEnabled: false, mcpToolIds: new Set() })
-  }
-]
+const variants = entries.map((entry) => ({ label: entry.name, name: entry.name, tool: entry.tool }))
 
 describe.each(variants)('$label output projection', ({ name, tool }) => {
   const format = (output: unknown) =>

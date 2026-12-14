@@ -104,7 +104,7 @@ describe('assistantHandlers', () => {
         assistantHandlers['/assistants'].POST({
           body: {
             name: 'New Assistant',
-            settings: { maxTokens: 8192 }
+            settings: { maxToolCalls: 10 }
           }
         } as never)
       ).rejects.toHaveProperty('name', 'ZodError')
@@ -205,22 +205,11 @@ describe('assistantHandlers', () => {
       await expect(
         assistantHandlers['/assistants/:id'].PATCH({
           params: { id: ASSISTANT_ID },
-          body: { settings: { maxTokens: 8192 } }
+          body: { settings: { maxToolCalls: 10 } }
         })
       ).resolves.toMatchObject({ id: ASSISTANT_ID })
 
-      expect(updateMock).toHaveBeenCalledWith(ASSISTANT_ID, { settings: { maxTokens: 8192 } })
-    })
-
-    it('should reject unsafe max tokens before calling the service', async () => {
-      await expect(
-        assistantHandlers['/assistants/:id'].PATCH({
-          params: { id: ASSISTANT_ID },
-          body: { settings: { maxTokens: Number.MAX_SAFE_INTEGER + 1 } }
-        })
-      ).rejects.toHaveProperty('name', 'ZodError')
-
-      expect(updateMock).not.toHaveBeenCalled()
+      expect(updateMock).toHaveBeenCalledWith(ASSISTANT_ID, { settings: { maxToolCalls: 10 } })
     })
 
     it('should reject an invalid group id before calling the service', async () => {

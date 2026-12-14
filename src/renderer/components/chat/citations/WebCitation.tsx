@@ -49,7 +49,7 @@ export const WebCitationCard: React.FC<{
   const titleContent = displayTitle || citation.hostname || citation.content || citation.url
 
   return (
-    <SelectionContextMenu openBrowserUrl={actions?.openBrowserUrl ?? providerActions?.openBrowserUrl}>
+    <SelectionContextMenu>
       <div className="group relative flex w-full flex-col py-3 transition-all duration-300">
         <div className="relative mb-1.5 flex w-full flex-row items-center gap-2">
           {citation.showFavicon && getCitationHostname(citation) && (

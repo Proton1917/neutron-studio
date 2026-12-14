@@ -40,7 +40,7 @@ describe('browser capability upgrade', () => {
       .run()
     const upgrade = new BrowserCapabilityUpgradeSeeder()
     upgrade.run(db)
-    expect(db.select().from(assistantTable).get()?.settings.enableBrowser).toBe(false)
+    expect(db.select().from(assistantTable).get()?.settings).toEqual(DEFAULT_ASSISTANT_SETTINGS)
     expect(db.select().from(agentTable).get()?.disabledTools).toEqual(['Bash', 'mcp__browser'])
     expect(
       db
@@ -57,14 +57,10 @@ describe('browser capability upgrade', () => {
         .map((row) => row.mcpServerId)
     ).toEqual(['remote'])
     expect(db.select().from(mcpServerTable).where(eq(mcpServerTable.id, 'remote')).get()?.isActive).toBe(true)
-    db.update(assistantTable)
-      .set({ settings: { ...DEFAULT_ASSISTANT_SETTINGS, enableBrowser: true } })
-      .run()
     db.update(agentTable)
       .set({ disabledTools: ['Bash'] })
       .run()
     upgrade.run(db)
-    expect(db.select().from(assistantTable).get()?.settings.enableBrowser).toBe(true)
     expect(db.select().from(agentTable).get()?.disabledTools).toEqual(['Bash'])
   })
 })

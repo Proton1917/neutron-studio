@@ -3,12 +3,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import { tool } from 'ai'
 
 import { loggerService } from '@logger'
-import {
-  automationReplDescription,
-  automationReplInput,
-  automationReplResetInput,
-  buildAutomationReplDescription
-} from '@main/ai/tools/automationRepl'
+import { automationReplDescription, automationReplInput, automationReplResetInput } from '@main/ai/tools/automationRepl'
 
 import { getToolCallContext } from '../context'
 import type { ToolEntry } from '../types'
@@ -80,17 +75,8 @@ export function createAutomationReplToolEntries(): ToolEntry[] {
         : "Execute standard JavaScript in the persistent automation REPL, with only this request's enabled capabilities.",
       defer: 'never',
       truncatable: false,
-      applies: (scope) => scope.browserEnabled === true || scope.computerUseEnabled === true,
-      tool: fallbackTool,
-      ...(!reset && {
-        buildTool: (scope) => ({
-          ...fallbackTool,
-          description: buildAutomationReplDescription({
-            browser: scope.browserEnabled === true,
-            computer: scope.computerUseEnabled === true
-          })
-        })
-      })
+      applies: (scope) => scope.computerUseEnabled === true,
+      tool: fallbackTool
     }
   })
 }

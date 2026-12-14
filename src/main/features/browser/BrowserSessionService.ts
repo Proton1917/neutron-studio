@@ -6,7 +6,6 @@ import { browserHistoryService } from '@data/services/BrowserHistoryService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
-import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { BrowserImportOptions, BrowserImportResult } from '@shared/ipc/schemas/browserImport'
 import { getWebviewPartition, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
@@ -72,13 +71,7 @@ export class BrowserSessionService extends BaseService {
       )
         return
       guest.setWindowOpenHandler((details) => {
-        if (!this.topicBrowser.handlePopup(guest, details) && guest.session === ordinary && !details.postBody) {
-          try {
-            application.get('MainWindowService').openBrowserTab(sanitizeRemoteUrl(details.url, undefined, true))
-          } catch (error) {
-            logger.warn('Blocked unsupported browser popup', { error })
-          }
-        }
+        this.topicBrowser.handlePopup(guest, details)
         return { action: 'deny' }
       })
       const release =
@@ -161,11 +154,8 @@ export class BrowserSessionService extends BaseService {
     if (this.shutdown.signal.aborted || !application.get('PreferenceService').get('app.browser.agent_control.enabled'))
       throw new BrowserSessionError('not_allowed')
     try {
-      if (
-        topicService.getById(topicId).assistantId !== assistantId ||
-        assistantDataService.getById(assistantId).settings.enableBrowser === false
-      )
-        throw new BrowserSessionError('not_allowed')
+      if (topicService.getById(topicId).assistantId !== assistantId) throw new BrowserSessionError('not_allowed')
+      assistantDataService.getById(assistantId)
     } catch (error) {
       if (isDataApiNotFoundError(error)) throw new BrowserSessionError('not_allowed')
       throw error

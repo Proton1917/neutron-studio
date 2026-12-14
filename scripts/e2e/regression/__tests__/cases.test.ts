@@ -220,13 +220,13 @@ it.each([
   'conversation-export',
   'knowledge',
   'native-recovery',
-  'custom-provider-chat,polish-prompts,browser-recovery',
+  'custom-provider-chat,polish-prompts',
   'conversation-export,startup-smoke,conversation-export'
 ] as const)('discovers the selected %s cases through Playwright without matching another task prefix', (task) => {
   const directory = mkdtempSync(join(tmpdir(), 'cherry-regression-enumeration-'))
   try {
     const cli = createRequire(import.meta.url).resolve('@playwright/test/cli')
-    const args = [cli, 'test', '--config', 'playwright.regression.config.ts', '--list', '--reporter=json']
+    const args = [cli, 'test', '--config', 'config/playwright.regression.config.ts', '--list', '--reporter=json']
     const selection = parseTaskSelection(task)
     const grep = caseGrep(selection)
     if (grep) args.push('--grep', grep)

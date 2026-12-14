@@ -148,7 +148,7 @@ and match `tests/e2e/regression/phases/<phaseId>.test.ts`. Their first occurrenc
 the manifest determines execution order; workflow steps must follow that order.
 
 The workflow's string `task` input accepts comma-separated module or focused task IDs,
-such as `chat-core,browser,settings`. Whitespace and duplicate IDs are normalized;
+such as `chat-core,settings`. Whitespace and duplicate IDs are normalized;
 overlapping cases execute once in manifest order. Unknown or empty entries and mixing
 `all` with other IDs fail before desktop runners are allocated. `all` remains the full
 regression default. Reports retain the normalized comma-separated selection; existing

@@ -248,14 +248,7 @@ const ChatContentInner: FC<InnerProps> = ({
   const assistantContextRevision = useMemo(
     () =>
       assistant
-        ? ([
-            assistant.id,
-            assistant.prompt,
-            assistant.mcpServerIds,
-            assistant.settings?.mcpMode,
-            assistant.settings?.enableMaxTokens,
-            assistant.settings?.maxTokens
-          ] as const)
+        ? ([assistant.id, assistant.prompt, assistant.mcpServerIds, assistant.settings?.mcpMode] as const)
         : null,
     [assistant]
   )

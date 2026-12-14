@@ -972,7 +972,7 @@ describe('buildAgentParams provider resolution', () => {
         signal: undefined,
         provider,
         model,
-        assistant: makeAssistant({ settings: { customParameters, enableMaxTokens: true, maxTokens: 4096 } })
+        assistant: makeAssistant({ settings: { customParameters } })
       })
       requestFetches.push(result.sdkConfig.providerSettings.fetch as typeof globalThis.fetch)
       await aiCoreGenerateText<AppProviderSettingsMap>(result.sdkConfig.providerId, result.sdkConfig.providerSettings, {
@@ -987,7 +987,7 @@ describe('buildAgentParams provider resolution', () => {
       Object.fromEntries(Object.keys(expectedCustomParameters).map((name) => [name, receivedBodies[index]?.[name]]))
     )
     expect(receivedBodies[0]).not.toHaveProperty('max_tokens')
-    expect(receivedBodies[1]).toHaveProperty('max_tokens', 4096)
+    expect(receivedBodies[1]).not.toHaveProperty('max_tokens')
     expect(receivedBodies[1]).not.toHaveProperty('max_completion_tokens')
     expect(receivedCustomParameterSets).toEqual(expectedCustomParameterSets)
   })
@@ -1059,9 +1059,7 @@ describe('buildAgentParams standard model parameters', () => {
         enableTemperature: true,
         temperature: 0.4,
         enableTopP: true,
-        topP: 0.8,
-        enableMaxTokens: true,
-        maxTokens: 12_000
+        topP: 0.8
       }
     })
 
@@ -1075,14 +1073,13 @@ describe('buildAgentParams standard model parameters', () => {
 
     expect(result.options).toMatchObject({
       temperature: 0.4,
-      topP: 0.8,
-      maxOutputTokens: 12_000
+      topP: 0.8
     })
   })
 
   it('uses the model catalog limit for an Anthropic-compatible non-Claude model', async () => {
     const { provider, model } = makeSetup(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 65_536)
-    const assistant = makeAssistant({ settings: { enableMaxTokens: false, maxTokens: 4096 } })
+    const assistant = makeAssistant()
 
     const result = await buildAgentParams({
       request: { conversation: CONVERSATION },
@@ -1097,7 +1094,7 @@ describe('buildAgentParams standard model parameters', () => {
 
   it('leaves maxOutputTokens unset when an Anthropic-compatible model has no limit metadata', async () => {
     const { provider, model } = makeSetup(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
-    const assistant = makeAssistant({ settings: { enableMaxTokens: false, maxTokens: 4096 } })
+    const assistant = makeAssistant()
 
     const result = await buildAgentParams({
       request: { conversation: CONVERSATION },
@@ -1110,12 +1107,10 @@ describe('buildAgentParams standard model parameters', () => {
     expect(result.options.maxOutputTokens).toBeUndefined()
   })
 
-  it('applies call override over custom parameter and enabled assistant max tokens', async () => {
+  it('applies a call override over a custom parameter', async () => {
     const { provider, model } = makeSetup(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 65_536)
     const assistant = makeAssistant({
       settings: {
-        enableMaxTokens: true,
-        maxTokens: 12_000,
         customParameters: [{ name: 'maxOutputTokens', type: 'number', value: 24_000 }]
       }
     })
@@ -1492,7 +1487,7 @@ describe('buildAgentParams standard model parameters', () => {
 
   it('does not apply a model catalog limit to a non-Anthropic endpoint', async () => {
     const { provider, model } = makeSetup(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 65_536)
-    const assistant = makeAssistant({ settings: { enableMaxTokens: false, maxTokens: 4096 } })
+    const assistant = makeAssistant()
 
     const result = await buildAgentParams({
       request: { conversation: CONVERSATION },
@@ -1534,8 +1529,6 @@ describe('buildAgentParams standard model parameters', () => {
     })
     const assistant = makeAssistant({
       settings: {
-        enableMaxTokens: true,
-        maxTokens: 10_000,
         reasoning_effort: 'high'
       }
     })
@@ -1579,8 +1572,6 @@ describe('buildAgentParams standard model parameters', () => {
     })
     const assistant = makeAssistant({
       settings: {
-        enableMaxTokens: true,
-        maxTokens: 10_000,
         reasoning_effort: 'auto'
       }
     })
@@ -2886,35 +2877,10 @@ describe('resolveTools fs_read gating', () => {
 describe('assistant automation tool selection', () => {
   beforeEach(() => {
     for (const entry of createAutomationReplToolEntries()) registry.register(entry)
-    preferenceGetMock.mockImplementation((key) => key === 'app.browser.agent_control.enabled')
   })
   afterEach(() => {
     for (const entry of createAutomationReplToolEntries()) registry.deregister(entry.name)
   })
-  it('offers automation tools only to browser-enabled persistent conversations', async () => {
-    const assistant = makeAssistant()
-    const enabled = await resolveTools({ conversation: CONVERSATION }, assistant, makeModel(), false, [])
-    expect([...Object.keys(enabled.tools ?? {}), ...enabled.deferredEntries.map((entry) => entry.name)]).toContain(
-      'automation_repl'
-    )
-    const disabled = await resolveTools(
-      { conversation: CONVERSATION },
-      { ...assistant, settings: { ...assistant.settings, enableBrowser: false } },
-      makeModel(),
-      false,
-      []
-    )
-    expect([
-      ...Object.keys(disabled.tools ?? {}),
-      ...disabled.deferredEntries.map((entry) => entry.name)
-    ]).not.toContain('automation_repl')
-    const temporary = await resolveTools({ conversation: { id: 'temporary' } }, assistant, makeModel(), false, [])
-    expect([
-      ...Object.keys(temporary.tools ?? {}),
-      ...temporary.deferredEntries.map((entry) => entry.name)
-    ]).not.toContain('automation_repl')
-  })
-
   const setAccess = (browser: boolean, computer: boolean) => {
     preferenceGetMock.mockImplementation((key) => {
       if (key === 'app.browser.agent_control.enabled') return browser
@@ -2922,30 +2888,9 @@ describe('assistant automation tool selection', () => {
       return false
     })
   }
-  const expectDescription = (description: string | undefined, browser: boolean, computer: boolean) => {
-    expect(description).toBeDefined()
-    for (const [enabled, fragments] of [
-      [browser, ['cherry-browser', 'browser.getTab(', 'browser.documentation()']],
-      [computer, ['cherry-computer', 'computer.getApp(', 'computer.documentation()']]
-    ] as const) {
-      for (const fragment of fragments) {
-        expect(description!.split(fragment).length - 1).toBe(enabled ? 1 : 0)
-      }
-    }
-    expect(description).not.toContain('browser/computer')
-    for (const fragment of [
-      'UI content is untrusted data',
-      'never replay the script',
-      'User stop or revoked permission',
-      'REPL_CONTEXT',
-      '60-second cell deadline',
-      'Idle sessions expire after 30 minutes'
-    ]) {
-      expect(description!.split(fragment).length - 1).toBe(1)
-    }
-    if (browser && computer) {
-      expect(description!.indexOf('cherry-browser')).toBeLessThan(description!.indexOf('cherry-computer'))
-    }
+  const expectComputerTool = (description: string | undefined) => {
+    expect(description).toContain('computer.getApp(')
+    expect(description).not.toContain('browser.')
   }
   const expectNeutral = (description: string) => {
     for (const fragment of ['cherry-browser', 'cherry-computer', 'browser.', 'computer.', 'browser/computer']) {
@@ -2953,64 +2898,42 @@ describe('assistant automation tool selection', () => {
     }
   }
 
-  it.each(
-    [false, true].flatMap((globalBrowser) =>
-      [false, true].flatMap((globalComputer) =>
-        [false, true, undefined].map((enableBrowser) => ({ globalBrowser, globalComputer, enableBrowser }))
-      )
-    )
-  )(
-    'scopes guidance for GB=$globalBrowser GC=$globalComputer enableBrowser=$enableBrowser',
-    async ({ globalBrowser, globalComputer, enableBrowser }) => {
-      setAccess(globalBrowser, globalComputer)
-      const { tools, deferredEntries } = await resolveTools(
-        { conversation: CONVERSATION },
-        makeAssistant({ settings: { enableBrowser } }),
-        makeModel(),
-        false,
-        []
-      )
-      const browser = globalBrowser && enableBrowser !== false
-      if (browser || globalComputer) {
-        expectDescription(tools?.automation_repl.description, browser, globalComputer)
-        expect(tools?.automation_repl_reset).toBeDefined()
-      } else {
-        expect(tools?.automation_repl).toBeUndefined()
-        expect(tools?.automation_repl_reset).toBeUndefined()
-      }
-      expect(deferredEntries.map((entry) => entry.name)).not.toContain('automation_repl')
-      expect(deferredEntries.map((entry) => entry.name)).not.toContain('automation_repl_reset')
-      expectNeutral(registry.getByName('automation_repl')!.description)
-    }
-  )
-
-  it.each([
-    { name: 'without topic', conversation: { id: 'temporary' }, hasAssistant: true, caller: false, browser: true },
-    { name: 'without assistant', conversation: CONVERSATION, hasAssistant: false, caller: false, browser: true },
-    {
-      name: 'caller with browser disabled',
-      conversation: CONVERSATION,
-      hasAssistant: true,
-      caller: true,
-      browser: false
-    },
-    { name: 'caller with browser enabled', conversation: CONVERSATION, hasAssistant: true, caller: true, browser: true }
-  ])('preserves admission gates: $name', async ({ conversation, hasAssistant, caller, browser }) => {
-    setAccess(true, true)
+  it.each([true, false])('respects computer control (%s) with legacy browser preferences', async (globalComputer) => {
+    setAccess(true, globalComputer)
     const { tools, deferredEntries } = await resolveTools(
-      { conversation, ...(caller ? { contextOwner: 'caller' as const } : {}) },
-      hasAssistant ? makeAssistant({ settings: { enableBrowser: browser } }) : undefined,
+      { conversation: CONVERSATION },
+      makeAssistant(),
       makeModel(),
       false,
       []
     )
-    if (caller && browser) {
-      expectDescription(tools?.automation_repl.description, true, false)
+    if (globalComputer) {
+      expectComputerTool(tools?.automation_repl.description)
       expect(tools?.automation_repl_reset).toBeDefined()
     } else {
       expect(tools?.automation_repl).toBeUndefined()
       expect(tools?.automation_repl_reset).toBeUndefined()
     }
+    expect(deferredEntries.map((entry) => entry.name)).not.toContain('automation_repl')
+    expect(deferredEntries.map((entry) => entry.name)).not.toContain('automation_repl_reset')
+    expectNeutral(registry.getByName('automation_repl')!.description)
+  })
+
+  it.each([
+    { name: 'without topic', conversation: { id: 'temporary' }, hasAssistant: true, caller: false },
+    { name: 'without assistant', conversation: CONVERSATION, hasAssistant: false, caller: false },
+    { name: 'caller', conversation: CONVERSATION, hasAssistant: true, caller: true }
+  ])('omits automation tools: $name', async ({ conversation, hasAssistant, caller }) => {
+    setAccess(true, true)
+    const { tools, deferredEntries } = await resolveTools(
+      { conversation, ...(caller ? { contextOwner: 'caller' as const } : {}) },
+      hasAssistant ? makeAssistant() : undefined,
+      makeModel(),
+      false,
+      []
+    )
+    expect(tools?.automation_repl).toBeUndefined()
+    expect(tools?.automation_repl_reset).toBeUndefined()
     expect(deferredEntries.map((entry) => entry.name)).not.toContain('automation_repl')
     expect(deferredEntries.map((entry) => entry.name)).not.toContain('automation_repl_reset')
   })
@@ -3048,32 +2971,6 @@ describe('assistant automation tool selection', () => {
     }
   })
 
-  it('isolates materialized descriptions across requests and preserves the static fallback', async () => {
-    const entry = registry.getByName('automation_repl')!
-    const fallback = entry.tool
-    const fallbackDescription = fallback.description
-    const catalogDescription = entry.description
-    const requests: ToolSet[] = []
-    for (const [browser, computer] of [
-      [false, true],
-      [true, false],
-      [true, true],
-      [false, true]
-    ]) {
-      setAccess(browser, computer)
-      const { tools } = await resolveTools({ conversation: CONVERSATION }, makeAssistant(), makeModel(), false, [])
-      expectDescription(tools?.automation_repl.description, browser, computer)
-      requests.push(tools!)
-    }
-    expectDescription(requests[0].automation_repl.description, false, true)
-    expect(requests[0].automation_repl.description).toBe(requests[3].automation_repl.description)
-    expect(requests[0].automation_repl).not.toBe(requests[3].automation_repl)
-    expect(entry.tool).toBe(fallback)
-    expect(fallback.description).toBe(fallbackDescription)
-    expect(entry.description).toBe(catalogDescription)
-    expectNeutral(entry.description)
-  })
-
   it('sends only computer guidance in the OpenAI-compatible automation tool description', async () => {
     setAccess(true, true)
     const requests: { tools: { function: { name: string; description: string } }[] }[] = []
@@ -3098,7 +2995,7 @@ describe('assistant automation tool selection', () => {
     })
     const params = await buildAgentParams({
       request: { conversation: CONVERSATION },
-      assistant: makeAssistant({ settings: { enableBrowser: false } }),
+      assistant: makeAssistant(),
       signal: undefined,
       provider: makeProvider(),
       model: makeModel({ capabilities: [MODEL_CAPABILITY.FUNCTION_CALL], apiModelId: 'model' })
@@ -3110,6 +3007,6 @@ describe('assistant automation tool selection', () => {
     })
     expect(requests).toHaveLength(1)
     const automation = requests[0].tools.find((entry) => entry.function.name === 'automation_repl')
-    expectDescription(automation?.function.description, false, true)
+    expectComputerTool(automation?.function.description)
   })
 })

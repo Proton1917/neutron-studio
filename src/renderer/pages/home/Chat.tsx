@@ -4,11 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
-import {
-  ResourcePaneCountButton,
-  type ResourcePaneCountButtonProps,
-  useRightPanelActions
-} from '@renderer/components/chat/panes/Shell'
+import { ResourcePaneCountButton, type ResourcePaneCountButtonProps } from '@renderer/components/chat/panes/Shell'
 import ConversationCenterState from '@renderer/components/chat/shell/ConversationCenterState'
 import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { useConversationTopBarPortalLayout } from '@renderer/components/chat/shell/ConversationTopBarPortal'
@@ -25,7 +21,6 @@ import { useIsActiveTab } from '@renderer/hooks/tab'
 import { useAssistant } from '@renderer/hooks/useAssistant'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { useTopicMutations } from '@renderer/hooks/useTopic'
-import { topicBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -54,13 +49,7 @@ type ChatTopBarControlsProps = Omit<ChatConversationControlsProps, 'iconOnly' | 
 function ChatTopBarControls(props: ChatTopBarControlsProps) {
   const { iconOnly } = useConversationTopBarPortalLayout()
 
-  const controls = <ChatConversationControls {...props} side="bottom" iconOnly={iconOnly} />
-
-  return isMac ? (
-    <div className="mac-glass-toolbar mac-glass-chat-controls flex min-w-0 items-center gap-1.5">{controls}</div>
-  ) : (
-    controls
-  )
+  return <ChatConversationControls {...props} side="bottom" iconOnly={iconOnly} />
 }
 
 interface Props {
@@ -100,7 +89,6 @@ const Chat: FC<Props> = (props) => {
   const [shouldMountCitationsPanel, setShouldMountCitationsPanel] = useState(false)
   const [branchLocateMessageId, setBranchLocateMessageId] = useState<string | undefined>()
   const setTopicBranchLiveState = useTopicBranchLiveStateSetter()
-  const rightPanelActions = useRightPanelActions()
 
   const mainRef = React.useRef<HTMLDivElement>(null)
   const activeTopic = props.activeTopic
@@ -195,16 +183,6 @@ const Chat: FC<Props> = (props) => {
   )
 
   const citationsPanelOpen = citationPanelCitations !== null
-  const openCitationInBrowser = useCallback(
-    (url: string) => {
-      if (!activeTopicId) return
-      topicBrowserRuntimeService.openPage(activeTopicId, url)
-      rightPanelActions.tryOpen('browser', { userInitiated: true })
-      setCitationPanelState(null)
-    },
-    [activeTopicId, rightPanelActions]
-  )
-
   const handleOpenCitationsPanel = useCallback(
     ({ citations }: { citations: Citation[] }) => {
       if (!activeTopicId) return
@@ -265,9 +243,7 @@ const Chat: FC<Props> = (props) => {
   const conversationActions = (
     <>
       {props.resourcePaneCount && <ResourcePaneCountButton {...props.resourcePaneCount} />}
-      <TopicRightPane.Shortcuts
-        browserEnabled={!!assistantContext.assistant && assistantContext.assistant.settings.enableBrowser !== false}
-      />
+      <TopicRightPane.Shortcuts />
     </>
   )
 
@@ -350,7 +326,6 @@ const Chat: FC<Props> = (props) => {
         showConversation && shouldMountCitationsPanel ? (
           <React.Suspense fallback={null}>
             <CitationsPanel
-              openBrowserUrl={openCitationInBrowser}
               open={citationsPanelOpen}
               onClose={() => setCitationPanelState(null)}
               citations={citationPanelCitations ?? []}

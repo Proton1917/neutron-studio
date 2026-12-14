@@ -420,7 +420,6 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.basic.field.top_p.hint': 'Controls nucleus sampling.',
           'library.config.basic.creative': 'Creative',
           'library.config.basic.json_invalid': 'Invalid JSON',
-          'library.config.basic.max_tokens': 'Max tokens',
           'library.config.basic.max_tool_calls': 'Max tool call rounds',
           'library.config.basic.max_tool_calls_default': 'Default (100 rounds)',
           'library.config.basic.model_clear': 'Clear',
@@ -554,8 +553,6 @@ const ASSISTANT: Assistant = {
     enableTemperature: false,
     topP: 1,
     enableTopP: false,
-    maxTokens: 4096,
-    enableMaxTokens: false,
     streamOutput: true,
     reasoning_effort: 'default',
     mcpMode: 'auto',
@@ -1350,60 +1347,6 @@ describe('edit dialogs', () => {
     fireEvent.change(input, { target: { value: '5' } })
     fireEvent.blur(input)
     expect(input).toHaveValue('5')
-  })
-
-  it('repairs invalid legacy max tokens when enabling the limit', async () => {
-    render(
-      <AssistantEditDialog
-        open
-        resource={{
-          ...ASSISTANT,
-          settings: { ...ASSISTANT.settings, maxTokens: 0, enableMaxTokens: false }
-        }}
-        onOpenChange={vi.fn()}
-        initialTab="advanced"
-      />
-    )
-
-    fireEvent.click(await screen.findByRole('switch', { name: 'Max tokens' }))
-
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: {
-          settings: {
-            maxTokens: 4096,
-            enableMaxTokens: true
-          }
-        }
-      })
-    )
-  })
-
-  it('normalizes unsafe max tokens before auto-save persistence', async () => {
-    render(
-      <AssistantEditDialog
-        open
-        resource={{
-          ...ASSISTANT,
-          settings: { ...ASSISTANT.settings, enableMaxTokens: true }
-        }}
-        onOpenChange={vi.fn()}
-        initialTab="advanced"
-      />
-    )
-
-    const maxTokensInput = await screen.findByRole('spinbutton', { name: 'Max tokens value' })
-
-    fireEvent.focus(maxTokensInput)
-    fireEvent.change(maxTokensInput, { target: { value: String(Number.MAX_SAFE_INTEGER + 1) } })
-    fireEvent.blur(maxTokensInput)
-
-    expect(maxTokensInput).toHaveValue(String(Number.MAX_SAFE_INTEGER))
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: { settings: { maxTokens: Number.MAX_SAFE_INTEGER } }
-      })
-    )
   })
 
   it('shows the default tool-call cap and clamps custom rounds at 1000', async () => {

@@ -172,7 +172,7 @@ function projectOrderedMessageParts(
     const associated = inlineValue && isAssociatedResultPart(part)
     inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
     if (
-      (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
+      position > lastProcessIndex ||
       associated ||
       isInlineLayoutPart(part) ||
       (keepIntermediateAssistantText && part.type === 'text')

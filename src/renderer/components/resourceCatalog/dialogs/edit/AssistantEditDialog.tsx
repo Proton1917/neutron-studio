@@ -91,13 +91,10 @@ type AssistantEditFormValues = {
   enableTemperature: boolean
   topP: number
   enableTopP: boolean
-  maxTokens: number
-  enableMaxTokens: boolean
   streamOutput: boolean
   maxToolCalls: number
   enableMaxToolCalls: boolean
   customParameters: AssistantFormState['customParameters']
-  enableBrowser: boolean
   mcpMode: AssistantFormState['mcpMode']
   languageMode: AssistantFormState['languageMode']
   languageCustom: string
@@ -116,7 +113,6 @@ type CustomParameterType = CustomParameter['type']
 type AssistantTab = 'basic' | 'advanced' | 'prompt' | 'tools.knowledge' | 'tools.mcp'
 
 const logger = loggerService.withContext('AssistantEditDialog')
-const UI_DEFAULT_MAX_TOKENS = 4096
 
 function resolveAssistantTab(tab?: string): AssistantTab {
   switch (tab) {
@@ -142,13 +138,10 @@ function defaultValuesForAssistant(resource: AssistantEditDialogResource): Assis
     enableTemperature: form.enableTemperature,
     topP: form.topP,
     enableTopP: form.enableTopP,
-    maxTokens: form.maxTokens,
-    enableMaxTokens: form.enableMaxTokens,
     streamOutput: form.streamOutput,
     maxToolCalls: form.maxToolCalls,
     enableMaxToolCalls: form.enableMaxToolCalls,
     customParameters: form.customParameters.map((parameter) => ({ ...parameter })),
-    enableBrowser: form.enableBrowser,
     mcpMode: form.mcpMode,
     languageMode: form.languageMode,
     languageCustom: form.languageCustom,
@@ -184,13 +177,10 @@ function buildAssistantFormState(baseline: AssistantFormState, values: Assistant
     enableTemperature: values.enableTemperature,
     topP: values.topP,
     enableTopP: values.enableTopP,
-    maxTokens: values.maxTokens,
-    enableMaxTokens: values.enableMaxTokens,
     streamOutput: values.streamOutput,
     maxToolCalls: values.maxToolCalls,
     enableMaxToolCalls: values.enableMaxToolCalls,
     customParameters: values.customParameters,
-    enableBrowser: values.enableBrowser,
     mcpMode: values.mcpMode,
     languageMode: values.languageMode,
     languageCustom: values.languageCustom,
@@ -612,7 +602,6 @@ function AssistantMcpFields({
   const { t } = useTranslation()
   const mcpMode = form.watch('mcpMode')
   const mcpServerIds = form.watch('mcpServerIds')
-  const browserLabel = t('settings.browser.title')
   const mcpModeLabel = t('library.config.basic.mcp_mode')
 
   return (
@@ -626,19 +615,6 @@ function AssistantMcpFields({
           value={mcpMode}
           onValueChange={(value) => form.setValue('mcpMode', value, { shouldDirty: true })}
           options={MCP_MODE_OPTIONS.map(({ id, labelKey }) => ({ value: id, label: t(labelKey) }))}
-        />
-      </div>
-      <div className="flex items-center justify-between gap-3 border-t border-border-subtle pt-4">
-        <FieldLabelWithHelp
-          label={browserLabel}
-          help={t('library.config.dialogs.edit.browser_hint')}
-          formLabel={false}
-        />
-        <Switch
-          size="sm"
-          aria-label={browserLabel}
-          checked={form.watch('enableBrowser')}
-          onCheckedChange={(checked) => form.setValue('enableBrowser', checked, { shouldDirty: true })}
         />
       </div>
       {mcpMode === 'manual' && (
@@ -666,7 +642,6 @@ function AssistantModelFields({
   const labels = {
     temperature: t('library.config.basic.temperature'),
     topP: t('library.config.basic.top_p'),
-    maxTokens: t('library.config.basic.max_tokens'),
     stream: t('library.config.basic.stream_output'),
     maxToolCalls: t('library.config.basic.max_tool_calls')
   }
@@ -715,24 +690,6 @@ function AssistantModelFields({
           onValueChange={([value]) => set('topP', value)}
         />
       </ToggleFieldGroup>
-      <ToggleFieldGroup
-        label={labels.maxTokens}
-        valueLabel={values.enableMaxTokens ? undefined : modelDefault}
-        description={t('library.config.basic.field.max_tokens.hint')}
-        enabled={values.enableMaxTokens}
-        onEnabledChange={(checked) => set('enableMaxTokens', checked)}
-        control={
-          <InputNumber
-            min={1}
-            max={Number.MAX_SAFE_INTEGER}
-            step={1}
-            aria-label={t('library.config.dialogs.edit.value_label', { name: labels.maxTokens })}
-            className="h-8 w-full rounded-lg px-2.5"
-            value={values.maxTokens}
-            onBlur={(value) => set('maxTokens', typeof value === 'number' && value > 0 ? value : UI_DEFAULT_MAX_TOKENS)}
-          />
-        }
-      />
       <div className="flex items-center justify-between gap-3">
         <FieldLabelWithHelp
           label={labels.stream}

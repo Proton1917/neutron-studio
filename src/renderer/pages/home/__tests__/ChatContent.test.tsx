@@ -513,9 +513,7 @@ describe('ChatContent', () => {
       settings: {
         reasoning_effort: 'max',
         service_tier: 'standard',
-        mcpMode: 'manual',
-        enableMaxTokens: false,
-        maxTokens: 4096
+        mcpMode: 'manual'
       }
     } as never
 

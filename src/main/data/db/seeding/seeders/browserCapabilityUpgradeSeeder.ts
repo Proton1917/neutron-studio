@@ -1,7 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm'
 
 import { agentTable } from '@data/db/schemas/agent'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { agentMcpServerTable, assistantMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
@@ -11,7 +10,7 @@ import type { DbType, ISeeder } from '../../types'
 
 export class BrowserCapabilityUpgradeSeeder implements ISeeder {
   readonly name = 'browserCapabilityUpgrade'
-  readonly description = 'Move legacy browser bindings to conversation browser capabilities'
+  readonly description = 'Retire built-in browser MCP bindings'
   readonly version = '1'
 
   run(db: DbType): void {
@@ -28,25 +27,6 @@ export class BrowserCapabilityUpgradeSeeder implements ISeeder {
         .map((server) => server.id)
     )
     db.transaction((tx) => {
-      const assistantLinks = tx
-        .select()
-        .from(assistantMcpServerTable)
-        .where(inArray(assistantMcpServerTable.mcpServerId, ids))
-        .all()
-      for (const assistant of tx.select().from(assistantTable).all()) {
-        if (assistant.settings.enableBrowser !== undefined) continue
-        const linked = assistantLinks.filter((link) => link.assistantId === assistant.id)
-        if (!linked.length && assistant.settings.mcpMode !== 'auto') continue
-        const enabled =
-          assistant.settings.mcpMode !== 'disabled' &&
-          (assistant.settings.mcpMode === 'auto'
-            ? restricted.size === 0
-            : linked.every((link) => !restricted.has(link.mcpServerId)))
-        tx.update(assistantTable)
-          .set({ settings: { ...assistant.settings, enableBrowser: enabled } })
-          .where(eq(assistantTable.id, assistant.id))
-          .run()
-      }
       const agentLinks = tx
         .select()
         .from(agentMcpServerTable)

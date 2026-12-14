@@ -13,7 +13,6 @@ import { Route as AppRouteImport } from './routes/app'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AppAgentsRouteImport } from './routes/app/agents'
 import { Route as AppApiGatewayRouteImport } from './routes/app/api-gateway'
-import { Route as AppBrowserRouteImport } from './routes/app/browser'
 import { Route as AppChatRouteImport } from './routes/app/chat'
 import { Route as AppCodeRouteImport } from './routes/app/code'
 import { Route as AppFilePreviewRouteImport } from './routes/app/file-preview'
@@ -28,7 +27,6 @@ import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsApiGatewayRouteImport } from './routes/settings/api-gateway'
 import { Route as SettingsAppearanceRouteImport } from './routes/settings/appearance'
 import { Route as SettingsArchiveRouteImport } from './routes/settings/archive'
-import { Route as SettingsBrowserRouteImport } from './routes/settings/browser'
 import { Route as SettingsComputerUseRouteImport } from './routes/settings/computer-use'
 import { Route as SettingsDataRouteImport } from './routes/settings/data'
 import { Route as SettingsDependenciesRouteImport } from './routes/settings/dependencies'
@@ -76,11 +74,6 @@ const AppAgentsRoute = AppAgentsRouteImport.update({
 const AppApiGatewayRoute = AppApiGatewayRouteImport.update({
   id: '/api-gateway',
   path: '/api-gateway',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppBrowserRoute = AppBrowserRouteImport.update({
-  id: '/browser',
-  path: '/browser',
   getParentRoute: () => AppRoute,
 } as any)
 const AppChatRoute = AppChatRouteImport.update({
@@ -151,11 +144,6 @@ const SettingsAppearanceRoute = SettingsAppearanceRouteImport.update({
 const SettingsArchiveRoute = SettingsArchiveRouteImport.update({
   id: '/archive',
   path: '/archive',
-  getParentRoute: () => SettingsRoute,
-} as any)
-const SettingsBrowserRoute = SettingsBrowserRouteImport.update({
-  id: '/browser',
-  path: '/browser',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsComputerUseRoute = SettingsComputerUseRouteImport.update({
@@ -306,7 +294,6 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
-  '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
   '/app/file-preview': typeof AppFilePreviewRoute
@@ -320,7 +307,6 @@ export interface FileRoutesByFullPath {
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/archive': typeof SettingsArchiveRoute
-  '/settings/browser': typeof SettingsBrowserRoute
   '/settings/computer-use': typeof SettingsComputerUseRoute
   '/settings/data': typeof SettingsDataRoute
   '/settings/dependencies': typeof SettingsDependenciesRoute
@@ -355,7 +341,6 @@ export interface FileRoutesByTo {
   '/app': typeof AppRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
-  '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
   '/app/file-preview': typeof AppFilePreviewRoute
@@ -369,7 +354,6 @@ export interface FileRoutesByTo {
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/archive': typeof SettingsArchiveRoute
-  '/settings/browser': typeof SettingsBrowserRoute
   '/settings/computer-use': typeof SettingsComputerUseRoute
   '/settings/data': typeof SettingsDataRoute
   '/settings/dependencies': typeof SettingsDependenciesRoute
@@ -405,7 +389,6 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
-  '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
   '/app/file-preview': typeof AppFilePreviewRoute
@@ -419,7 +402,6 @@ export interface FileRoutesById {
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/archive': typeof SettingsArchiveRoute
-  '/settings/browser': typeof SettingsBrowserRoute
   '/settings/computer-use': typeof SettingsComputerUseRoute
   '/settings/data': typeof SettingsDataRoute
   '/settings/dependencies': typeof SettingsDependenciesRoute
@@ -457,7 +439,6 @@ export interface FileRouteTypes {
     | '/settings'
     | '/app/agents'
     | '/app/api-gateway'
-    | '/app/browser'
     | '/app/chat'
     | '/app/code'
     | '/app/file-preview'
@@ -471,7 +452,6 @@ export interface FileRouteTypes {
     | '/settings/api-gateway'
     | '/settings/appearance'
     | '/settings/archive'
-    | '/settings/browser'
     | '/settings/computer-use'
     | '/settings/data'
     | '/settings/dependencies'
@@ -506,7 +486,6 @@ export interface FileRouteTypes {
     | '/app'
     | '/app/agents'
     | '/app/api-gateway'
-    | '/app/browser'
     | '/app/chat'
     | '/app/code'
     | '/app/file-preview'
@@ -520,7 +499,6 @@ export interface FileRouteTypes {
     | '/settings/api-gateway'
     | '/settings/appearance'
     | '/settings/archive'
-    | '/settings/browser'
     | '/settings/computer-use'
     | '/settings/data'
     | '/settings/dependencies'
@@ -555,7 +533,6 @@ export interface FileRouteTypes {
     | '/settings'
     | '/app/agents'
     | '/app/api-gateway'
-    | '/app/browser'
     | '/app/chat'
     | '/app/code'
     | '/app/file-preview'
@@ -569,7 +546,6 @@ export interface FileRouteTypes {
     | '/settings/api-gateway'
     | '/settings/appearance'
     | '/settings/archive'
-    | '/settings/browser'
     | '/settings/computer-use'
     | '/settings/data'
     | '/settings/dependencies'
@@ -634,13 +610,6 @@ declare module '@tanstack/react-router' {
       path: '/api-gateway'
       fullPath: '/app/api-gateway'
       preLoaderRoute: typeof AppApiGatewayRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/browser': {
-      id: '/app/browser'
-      path: '/browser'
-      fullPath: '/app/browser'
-      preLoaderRoute: typeof AppBrowserRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/chat': {
@@ -739,13 +708,6 @@ declare module '@tanstack/react-router' {
       path: '/archive'
       fullPath: '/settings/archive'
       preLoaderRoute: typeof SettingsArchiveRouteImport
-      parentRoute: typeof SettingsRoute
-    }
-    '/settings/browser': {
-      id: '/settings/browser'
-      path: '/browser'
-      fullPath: '/settings/browser'
-      preLoaderRoute: typeof SettingsBrowserRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/computer-use': {
@@ -950,7 +912,6 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppAgentsRoute: typeof AppAgentsRoute
   AppApiGatewayRoute: typeof AppApiGatewayRoute
-  AppBrowserRoute: typeof AppBrowserRoute
   AppChatRoute: typeof AppChatRoute
   AppCodeRoute: typeof AppCodeRoute
   AppFilePreviewRoute: typeof AppFilePreviewRoute
@@ -968,7 +929,6 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppAgentsRoute: AppAgentsRoute,
   AppApiGatewayRoute: AppApiGatewayRoute,
-  AppBrowserRoute: AppBrowserRoute,
   AppChatRoute: AppChatRoute,
   AppCodeRoute: AppCodeRoute,
   AppFilePreviewRoute: AppFilePreviewRoute,
@@ -1011,7 +971,6 @@ interface SettingsRouteChildren {
   SettingsApiGatewayRoute: typeof SettingsApiGatewayRoute
   SettingsAppearanceRoute: typeof SettingsAppearanceRoute
   SettingsArchiveRoute: typeof SettingsArchiveRoute
-  SettingsBrowserRoute: typeof SettingsBrowserRoute
   SettingsComputerUseRoute: typeof SettingsComputerUseRoute
   SettingsDataRoute: typeof SettingsDataRoute
   SettingsDependenciesRoute: typeof SettingsDependenciesRoute
@@ -1039,7 +998,6 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsApiGatewayRoute: SettingsApiGatewayRoute,
   SettingsAppearanceRoute: SettingsAppearanceRoute,
   SettingsArchiveRoute: SettingsArchiveRoute,
-  SettingsBrowserRoute: SettingsBrowserRoute,
   SettingsComputerUseRoute: SettingsComputerUseRoute,
   SettingsDataRoute: SettingsDataRoute,
   SettingsDependenciesRoute: SettingsDependenciesRoute,

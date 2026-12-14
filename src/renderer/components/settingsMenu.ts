@@ -7,7 +7,6 @@ import {
   Crop,
   FileBox,
   FileCode,
-  Globe,
   HardDrive,
   MonitorSmartphone,
   Package,
@@ -78,12 +77,6 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/prompts',
     titleKey: 'settings.prompts.title',
     icon: createElement(Zap),
-    groupKey: BUILTIN_TOOLS_GROUP_KEY
-  },
-  {
-    route: '/settings/browser',
-    titleKey: 'settings.browser.title',
-    icon: createElement(Globe),
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {

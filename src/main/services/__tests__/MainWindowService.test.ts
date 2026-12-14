@@ -16,7 +16,6 @@ const {
   prefValues,
   prefChangeListeners,
   applicationMock,
-  getEdition,
   windowManagerMock,
   loggerMock,
   previewSessionMock,
@@ -81,15 +80,11 @@ const {
     setSpellCheckerLanguages: vi.fn()
   }
   const prefChangeListeners: Array<() => void> = []
-  const getEdition = vi.fn<() => 'cn' | 'global'>(() => 'global')
   const applicationMock = {
     isQuitting: false,
     quit: vi.fn(),
     forceExit: vi.fn(),
     get: vi.fn((name: string) => {
-      if (name === 'DesktopRegionService') {
-        return { getEdition }
-      }
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => prefValues[key],
@@ -111,7 +106,6 @@ const {
     prefValues,
     prefChangeListeners,
     applicationMock,
-    getEdition,
     windowManagerMock,
     loggerMock,
     previewSessionMock,
@@ -207,7 +201,11 @@ import {
 } from '@shared/utils/webviewSecurity'
 
 import { contextMenu } from '../ContextMenu'
-import { markMainRendererReadyForTabAttach, resetMainRendererTabAttachDelivery } from '../mainWindowNavigation'
+import {
+  markMainRendererReadyForTabAttach,
+  openTabInMainWindow,
+  resetMainRendererTabAttachDelivery
+} from '../mainWindowNavigation'
 import { MainWindowService } from '../MainWindowService'
 
 interface MockBrowserWindow extends EventEmitter {
@@ -408,35 +406,11 @@ describe('MainWindowService', () => {
     beforeEach(() => {
       platformState.isMac = true
       Object.assign(app, { runningUnderARM64Translation: true })
-      prefValues['app.language'] = 'en-US'
-      getEdition.mockReturnValue('global')
       vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1, checkboxChecked: false })
     })
 
     afterEach(() => {
       Object.assign(app, { runningUnderARM64Translation: false })
-      delete prefValues['app.language']
-    })
-
-    it.each([
-      ['cn', 'en-US', 'https://cherryai.com.cn/download'],
-      ['cn', 'zh-CN', 'https://cherryai.com.cn/download'],
-      ['global', 'zh-CN', 'https://cherryai.com/download'],
-      ['global', 'en-US', 'https://cherryai.com/download']
-    ] as const)('opens the %s download page with %s UI only after confirmation', async (edition, language, url) => {
-      getEdition.mockReturnValue(edition)
-      prefValues['app.language'] = language
-      vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 0, checkboxChecked: false })
-      ;(svc as any).setupWindowEvents(win)
-
-      expect(shell.openExternal).not.toHaveBeenCalled()
-      win.emit('show')
-
-      await vi.waitFor(() => expect(shell.openExternal).toHaveBeenCalledWith(url))
-      expect(dialog.showMessageBox).toHaveBeenCalledWith(
-        win,
-        expect.objectContaining({ type: 'warning', cancelId: 1, detail: expect.stringContaining('Apple') })
-      )
     })
 
     it('defers a hidden launch until first show and does not repeat after reopening or rebuilding', async () => {
@@ -494,28 +468,28 @@ describe('MainWindowService', () => {
       ipc.send.mockClear()
       emit('did-start-loading')
       emit('did-start-navigation', {}, 'https://child.test/', false, false)
-      svc.openBrowserTab('https://first.test/')
+      openTabInMainWindow({ id: 'settings', type: 'route', url: '/settings/general', title: 'Settings' })
       expect(ipc.send).toHaveBeenCalledWith(
         'main-ready-test',
         'tab.attached',
         expect.objectContaining({
-          url: '/app/browser?url=https%3A%2F%2Ffirst.test%2F'
+          url: '/settings/general'
         })
       )
       ipc.send.mockClear()
       emit('did-start-navigation', {}, 'http://localhost:5173/#route', true, true)
-      svc.openBrowserTab('https://second.test/')
+      openTabInMainWindow({ id: 'ocr', type: 'route', url: '/settings/ocr', title: 'OCR' })
       expect(ipc.send).toHaveBeenCalledOnce()
       ipc.send.mockClear()
       emit('did-start-navigation', {}, 'http://localhost:5173/', false, true)
-      svc.openBrowserTab('https://queued.test/')
+      openTabInMainWindow({ id: 'data', type: 'route', url: '/settings/data', title: 'Data' })
       expect(ipc.send).not.toHaveBeenCalled()
       markMainRendererReadyForTabAttach('main-ready-test')
       expect(ipc.send).toHaveBeenCalledWith(
         'main-ready-test',
         'tab.attached',
         expect.objectContaining({
-          url: '/app/browser?url=https%3A%2F%2Fqueued.test%2F'
+          url: '/settings/data'
         })
       )
     } finally {
@@ -532,7 +506,7 @@ describe('MainWindowService', () => {
           confirm = resolve
         })
       )
-      const pending = svc.openWebsite('SIYUAN://blocks/old/../Note?flag&x=1&x=2#Case', true, { activate: false })
+      const pending = svc.openWebsite('SIYUAN://blocks/old/../Note?flag&x=1&x=2#Case', { activate: false })
       expect(shell.openExternal).not.toHaveBeenCalled()
       expect(dialog.showMessageBox).toHaveBeenCalledWith({
         type: 'warning',
@@ -592,16 +566,12 @@ describe('MainWindowService', () => {
       vi.mocked(isSafeExternalUrl).mockImplementation(actual.isSafeExternalUrl)
     })
     afterEach(() => vi.mocked(isSafeExternalUrl).mockReturnValue(false))
-    afterEach(() => {
-      delete prefValues['app.browser.open_links_in_browser']
-    })
-    it('routes other windows through the website preference and stops routing on close', async () => {
+    it('opens web links externally and stops routing on close', async () => {
       await (svc as any).onInit()
       const created = windowManagerMock.onWindowCreated.mock.calls[0][0]
       created({ type: WindowType.SubWindow, window: win })
       const popup = win.webContents.setWindowOpenHandler.mock.calls.at(-1)![0]
       const navigate = win.webContents.on.mock.calls.find(([event]) => event === 'will-navigate')![1]
-      prefValues['app.browser.open_links_in_browser'] = false
       expect(popup({ url: 'https://external.test/' })).toEqual({ action: 'deny' })
       expect(shell.openExternal).toHaveBeenCalledWith('https://external.test/', undefined)
       vi.mocked(shell.openExternal).mockClear()
@@ -612,14 +582,8 @@ describe('MainWindowService', () => {
 
       prefValues['app.browser.open_links_in_browser'] = true
       navigate({}, 'https://internal.test/')
-      const navigation = createMockApplication().get('MainWindowService') as MainWindowService
-      expect(navigation.showMainWindow).toHaveBeenCalledWith(
-        expect.objectContaining({
-          kind: 'tab-attach',
-          tab: expect.objectContaining({ url: '/app/browser?url=https%3A%2F%2Finternal.test%2F' })
-        })
-      )
-      expect(shell.openExternal).not.toHaveBeenCalled()
+      expect(shell.openExternal).toHaveBeenCalledWith('https://internal.test/', undefined)
+      vi.mocked(shell.openExternal).mockClear()
       win.emit('closed')
       const closedPopup = win.webContents.setWindowOpenHandler.mock.calls.at(-1)![0]
       expect(closedPopup({ url: 'https://after-close.test/' })).toEqual({ action: 'deny' })
@@ -636,61 +600,15 @@ describe('MainWindowService', () => {
       expect(shell.openExternal).not.toHaveBeenCalled()
     })
 
-    it('opens an encoded shared-browser route when enabled, even with Agent control off', async () => {
-      prefValues['app.browser.open_links_in_browser'] = true
-      const url = 'http://192.168.1.2:8080/page?q=a&lang=zh#part'
-      await svc.openWebsite(url)
-      const navigation = createMockApplication().get('MainWindowService') as MainWindowService
-      expect(navigation.showMainWindow).toHaveBeenCalledWith(
-        expect.objectContaining({
-          kind: 'tab-attach',
-          tab: expect.objectContaining({
-            type: 'route',
-            title: '192.168.1.2',
-            url: `/app/browser?${new URLSearchParams({ url })}`
-          })
-        })
-      )
-      expect(shell.openExternal).not.toHaveBeenCalled()
-    })
     it('preserves explicit external opening and non-website schemes', async () => {
       prefValues['app.browser.open_links_in_browser'] = true
-      await svc.openWebsite('https://example.com', true)
+      await svc.openWebsite('https://example.com')
       await svc.openWebsite('mailto:test@example.com')
       await svc.openWebsite('javascript:alert(1)')
       expect(vi.mocked(shell.openExternal).mock.calls).toEqual([
         ['https://example.com', undefined],
         ['mailto:test@example.com', undefined]
       ])
-    })
-    it('keeps explicit browser-tab navigation internal regardless of the global website preference', () => {
-      prefValues['app.browser.open_links_in_browser'] = false
-      const url = 'https://www.bilibili.com/video/BV1Satr6zETw/?p=2#part'
-      svc.openBrowserTab(url)
-      const navigation = createMockApplication().get('MainWindowService') as MainWindowService
-      expect(navigation.showMainWindow).toHaveBeenCalledWith(
-        expect.objectContaining({
-          kind: 'tab-attach',
-          tab: expect.objectContaining({ url: `/app/browser?${new URLSearchParams({ url })}` })
-        })
-      )
-      expect(shell.openExternal).not.toHaveBeenCalled()
-      vi.mocked(navigation.showMainWindow).mockClear()
-      for (const invalid of ['javascript:alert(1)', 'https://user:pass@example.com'])
-        expect(() => svc.openBrowserTab(invalid)).toThrow('Unsupported browser URL')
-      expect(navigation.showMainWindow).not.toHaveBeenCalled()
-    })
-    it('opens an explicit local HTML URL in a browser tab', () => {
-      const url = 'file:///tmp/local%20page.html'
-      svc.openBrowserTab(url)
-      const navigation = createMockApplication().get('MainWindowService') as MainWindowService
-      expect(navigation.showMainWindow).toHaveBeenCalledWith(
-        expect.objectContaining({
-          kind: 'tab-attach',
-          tab: expect.objectContaining({ url: `/app/browser?${new URLSearchParams({ url })}` })
-        })
-      )
-      expect(shell.openExternal).not.toHaveBeenCalled()
     })
     it('uses the system browser by default', async () => {
       await svc.openWebsite('https://example.com')

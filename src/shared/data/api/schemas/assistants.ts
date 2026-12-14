@@ -82,9 +82,7 @@ export type ImportAssistantDto = z.infer<typeof ImportAssistantSchema>
  *
  * `settings` itself is a deep partial — clients can change a single setting
  * without re-sending (and re-validating) the others. The service layer merges
- * the partial onto the persisted settings object before writing back. This
- * keeps a corrupt-but-historically-tolerated field (e.g. `maxTokens: 0`)
- * from blocking unrelated updates.
+ * the partial onto the persisted settings object before writing back.
  *
  * Relation arrays (`mcpServerIds`, `knowledgeBaseIds`), if provided,
  * replace existing junction table rows. Update picks directly from the entity,

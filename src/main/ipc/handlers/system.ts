@@ -63,7 +63,7 @@ export const systemHandlers: IpcHandlersFor<typeof systemRequestSchemas> = {
   },
   'system.shell.open_external_website': async (input) => {
     const { url, options } = typeof input === 'string' ? { url: input, options: undefined } : input
-    await application.get('MainWindowService').openWebsite(url, true, options)
+    await application.get('MainWindowService').openWebsite(url, options)
   },
   'system.shell.open_website': async (url) => {
     await application.get('MainWindowService').openWebsite(url)

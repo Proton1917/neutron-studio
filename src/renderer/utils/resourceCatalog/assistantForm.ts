@@ -2,7 +2,7 @@ import { normalizeAgentLanguageInput } from '@shared/ai/agentForm'
 import type { AgentLanguageMode } from '@shared/ai/agentForm'
 import type { UpdateAssistantDto } from '@shared/data/api/schemas/assistants'
 import type { Assistant, AssistantReplyLanguage, AssistantSettings } from '@shared/data/types/assistant'
-import { AssistantSettingsSchema, DEFAULT_ASSISTANT_SETTINGS, McpModeSchema } from '@shared/data/types/assistant'
+import { DEFAULT_ASSISTANT_SETTINGS, McpModeSchema } from '@shared/data/types/assistant'
 import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
 
 // ---------------------------------------------------------------------------
@@ -17,7 +17,6 @@ type CustomParameter = AssistantSettings['customParameters'][number]
 // the LLM unless the user explicitly opts in.
 const UI_DEFAULT_TEMPERATURE = 1.0
 const UI_DEFAULT_TOP_P = 1
-const UI_DEFAULT_MAX_TOKENS = 4096
 
 /**
  * Flat form state for the Assistant edit dialog. Every editable field lives
@@ -39,13 +38,10 @@ export interface AssistantFormState {
   enableTemperature: boolean
   topP: number
   enableTopP: boolean
-  maxTokens: number
-  enableMaxTokens: boolean
   streamOutput: boolean
   maxToolCalls: number
   enableMaxToolCalls: boolean
   customParameters: CustomParameter[]
-  enableBrowser: boolean
   mcpMode: AssistantSettings['mcpMode']
   /** `settings.replyLanguage` in the Agent form's shape, so both share the reply language select. */
   languageMode: AgentLanguageMode
@@ -80,7 +76,6 @@ export interface AssistantFormState {
 export function initialAssistantFormState(assistant: Assistant): AssistantFormState {
   const settings = assistant.settings ?? ({} as AssistantSettings)
   const mcpMode = McpModeSchema.safeParse(settings.mcpMode)
-  const maxTokens = AssistantSettingsSchema.shape.maxTokens.safeParse(settings.maxTokens)
   const ctx = settings.contextSettings
   return {
     name: assistant.name,
@@ -92,13 +87,10 @@ export function initialAssistantFormState(assistant: Assistant): AssistantFormSt
     enableTemperature: settings.enableTemperature ?? false,
     topP: settings.topP ?? UI_DEFAULT_TOP_P,
     enableTopP: settings.enableTopP ?? false,
-    maxTokens: maxTokens.success ? maxTokens.data : UI_DEFAULT_MAX_TOKENS,
-    enableMaxTokens: settings.enableMaxTokens ?? false,
     streamOutput: settings.streamOutput ?? true,
     maxToolCalls: settings.maxToolCalls ?? DEFAULT_ASSISTANT_SETTINGS.maxToolCalls,
     enableMaxToolCalls: settings.enableMaxToolCalls ?? true,
     customParameters: settings.customParameters ?? [],
-    enableBrowser: settings.enableBrowser ?? true,
     mcpMode: mcpMode.success ? mcpMode.data : DEFAULT_ASSISTANT_SETTINGS.mcpMode,
     languageMode: settings.replyLanguage?.mode ?? 'off',
     languageCustom: settings.replyLanguage?.mode === 'custom' ? settings.replyLanguage.language : '',
@@ -153,8 +145,6 @@ export function diffAssistantUpdate(
   assistant: Assistant
 ): AssistantDiffResult | null {
   const customParametersChanged = JSON.stringify(baseline.customParameters) !== JSON.stringify(form.customParameters)
-  const maxTokensChanged = baseline.maxTokens !== form.maxTokens
-  const enableMaxTokensChanged = baseline.enableMaxTokens !== form.enableMaxTokens
   const contextSettingsChanged =
     baseline.contextOverrideEnabled !== form.contextOverrideEnabled ||
     // Always compared: the scope control persists whether or not the
@@ -175,12 +165,9 @@ export function diffAssistantUpdate(
     ...(baseline.enableTemperature !== form.enableTemperature ? { enableTemperature: form.enableTemperature } : {}),
     ...(baseline.topP !== form.topP ? { topP: form.topP } : {}),
     ...(baseline.enableTopP !== form.enableTopP ? { enableTopP: form.enableTopP } : {}),
-    ...(maxTokensChanged || (enableMaxTokensChanged && form.enableMaxTokens) ? { maxTokens: form.maxTokens } : {}),
-    ...(enableMaxTokensChanged ? { enableMaxTokens: form.enableMaxTokens } : {}),
     ...(baseline.streamOutput !== form.streamOutput ? { streamOutput: form.streamOutput } : {}),
     ...(baseline.maxToolCalls !== form.maxToolCalls ? { maxToolCalls: form.maxToolCalls } : {}),
     ...(baseline.enableMaxToolCalls !== form.enableMaxToolCalls ? { enableMaxToolCalls: form.enableMaxToolCalls } : {}),
-    ...(baseline.enableBrowser !== form.enableBrowser ? { enableBrowser: form.enableBrowser } : {}),
     ...(baseline.mcpMode !== form.mcpMode ? { mcpMode: form.mcpMode } : {}),
     ...(replyLanguage ? { replyLanguage } : {}),
     ...(customParametersChanged ? { customParameters: form.customParameters } : {}),

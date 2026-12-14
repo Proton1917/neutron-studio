@@ -972,7 +972,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
             tools,
             messages: history,
             mediaCapabilities: capabilities,
-            maxOutputTokens: resolveRequestedMaxOutputTokens(undefined, undefined, assistant, model, endpointType)
+            maxOutputTokens: resolveRequestedMaxOutputTokens(undefined, undefined, model, endpointType)
           })
       })
       if (!prepared) return null
@@ -1048,7 +1048,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     }
     // Against the room the PROMPT actually has: whatever this request declares
     // as max_tokens is billed alongside the input, so it is not history's to use.
-    const inputRoom = resolveInputRoom(minContextWindow, resolveOutputReservation(assistantId, models))
+    const inputRoom = resolveInputRoom(minContextWindow, resolveOutputReservation(models))
     const trigger = Math.floor((inputRoom * contextSettings.compress.thresholdPercent) / 100)
     const assistant = assistantId ? assistantDataService.getById(assistantId) : undefined
     const before = await this.estimateReplay(effective, models[0], assistant).catch((error) => {
