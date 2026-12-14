@@ -173,7 +173,10 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ...requestRepairs,
     ...(options.retryPolicy.enabled ? [retryTransient] : [])
   ]
-  const canSwitchModel = error((_cause, { current }) => !getPendingReplayRoute(current.options.prompt))
+  const canSwitchModel = error(
+    (cause, { current }) =>
+      options.shouldRetryError?.(cause) !== false && !getPendingReplayRoute(current.options.prompt)
+  )
   const crossModelRetries = options.retryPolicy.enabled
     ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
         if (!(await canSwitchModel.evaluate(context))) return

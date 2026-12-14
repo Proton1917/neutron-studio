@@ -1429,6 +1429,17 @@ export class MessageService {
     return message
   }
 
+  /** 复用待生成消息保存断点，保留审批、分支和计费记录。 */
+  saveChatCheckpoint(id: string, parts: CherryMessagePart[]): void {
+    application.get('DbService').withWriteTx((tx) => {
+      const row = this.getAddressableMessageRowTx(tx, id)
+      if (row.role !== 'assistant' || row.status !== 'pending') return
+      const data = { ...row.data, parts: parts.filter((part) => part.type !== 'data-retry') }
+      tx.update(messageTable).set({ data, updatedAt: row.updatedAt }).where(eq(messageTable.id, id)).run()
+      replaceChatMessageFileRefsTx(tx, id, data, row.messageSnapshot)
+    })
+  }
+
   savePersistentCheckpoint(id: string, checkpoint: MessageData['persistentCheckpoint']): void {
     application.get('DbService').withWriteTx((tx) => {
       const row = this.getAddressableMessageRowTx(tx, id)
@@ -1511,7 +1522,7 @@ export class MessageService {
    * descendant compaction/context anchors are cleared so later turns cannot reuse context derived
    * from the failed attempt.
    */
-  resetAssistantForRetry(id: string): Message {
+  resetAssistantForRetry(id: string, retainedParts: CherryMessagePart[] = []): Message {
     const { updated, affectedIds, topicId } = application.get('DbService').withWriteTx((tx) => {
       const row = this.getAddressableMessageRowTx(tx, id)
       if (row.role !== 'assistant') {
@@ -1532,7 +1543,7 @@ export class MessageService {
         delete stats.timeThinkingMs
       }
       const data: MessageData = {
-        parts: [],
+        parts: retainedParts,
         ...(row.data.persistentCheckpoint && { persistentCheckpoint: row.data.persistentCheckpoint }),
         ...(row.data?.modelSelection ? { modelSelection: row.data.modelSelection } : {}),
         ...(row.data?.turnOptions ? { turnOptions: row.data.turnOptions } : {})

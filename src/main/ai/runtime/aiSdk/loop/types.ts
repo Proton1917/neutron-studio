@@ -106,6 +106,7 @@ export interface AgentOptions {
 // ── Params ──────────────────────────────────────────────────────────
 
 export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
+  continueText?: boolean
   contextOwner?: ContextOwner
   endpointType?: EndpointType
   providerId: T

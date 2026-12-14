@@ -10,7 +10,7 @@ import { CHAT_STREAM_IDLE_TIMEOUT_MS } from '@main/ai/constants'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { AcceptedToolResults } from '@main/ai/messages/AcceptedToolResults'
 import { ProjectionSubscriptions } from '@main/ai/messages/ProjectionSubscriptions'
-import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk'
+import { classifyAiSdkFailure, isInterruptedGeneration, readRetryPolicy } from '@main/ai/runtime/aiSdk'
 import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
 import { serializeError } from '@main/ai/utils/serializeError'
 import {
@@ -52,6 +52,7 @@ import type {
   TokenUsageSource
 } from '../types'
 import { AiStreamAdmissionError, type LiveExecutionChangeAdmission, type LiveExecutionChangeIntent } from './admission'
+import { chatCheckpoint, completedTool, joinResumedText, resumeChatRequest, waitForChatRetry } from './chatRecovery'
 import { dispatchStreamRequest, type MainDispatchRequest } from './context/dispatch'
 import { mergeDeltaPayload, splitDeltaPayload } from './deltaSegments'
 import { createChatStreamLifecycle } from './lifecycle/ChatStreamLifecycle'
@@ -79,13 +80,6 @@ import type {
   TransportTimings
 } from './types'
 import { withReasoningTimingMetadata } from './withReasoningTimingMetadata'
-
-function hasToolOutcome(part: CherryUIMessage['parts'][number]) {
-  return (
-    isToolUIPart(part) &&
-    (part.state === 'output-denied' || part.state === 'output-error' || part.state === 'output-available')
-  )
-}
 
 function withResolvedApprovals(message: CherryUIMessage, exec: StreamExecution): CherryUIMessage {
   if (!exec.resolvedToolApprovals?.size) return message
@@ -1965,6 +1959,17 @@ export class AiStreamManager extends BaseService {
   ): Promise<void> {
     const aiService = application.get('AiService')
     const signal = exec.abortController.signal
+    const chatMessageId =
+      !request.runtime &&
+      !request.utilityTask &&
+      request.contextOwner !== 'caller' &&
+      !request.proModeModelId &&
+      !request.usageContext
+        ? request.messageId
+        : undefined
+    const canRecover = chatMessageId && request.requestOptions?.maxRetries !== 0
+    let retries = 0
+    let savedToolId: string | undefined
     const notifyContent = (active: ActiveStream, deliver: (sink: NonNullable<StreamListener['content']>) => void) => {
       for (const [id, listener] of active.listeners) {
         if (!listener.isAlive()) {
@@ -1988,81 +1993,159 @@ export class AiStreamManager extends BaseService {
       this.projections.get(topicId)?.accumulate(modelId, exec.attemptId, current)
       const active = this.activeStreams.get(topicId)
       if (!active || active.executions.get(modelId) !== exec) return
+      const last = current.parts.at(-1)
+      if (
+        chatMessageId &&
+        active.isPersistentConversation &&
+        !source.proMode &&
+        last &&
+        isToolUIPart(last) &&
+        completedTool(last) &&
+        savedToolId !== last.toolCallId &&
+        current.parts.every((part) => !isToolUIPart(part) || completedTool(part))
+      ) {
+        savedToolId = last.toolCallId
+        messageService.saveChatCheckpoint(chatMessageId, current.parts)
+      }
       const hadPending = !!exec.pendingApprovalToolCallIds?.size
-      for (const part of message.parts) if (hasToolOutcome(part)) finishToolApproval(part.toolCallId)
+      for (const part of message.parts)
+        if (isToolUIPart(part) && completedTool(part)) finishToolApproval(part.toolCallId)
       if (hadPending && !exec.pendingApprovalToolCallIds?.size) active.lifecycle.onApprovalPendingChanged(active)
       notifyContent(active, (sink) => sink.snapshot(current, source.kind))
     }
 
     let source: AiStreamSource
-    try {
-      // Pre-stream rejection (model resolution, param build) routes through
-      // the error path with no half-open stream to tear down.
-      // `signal` is injected here because it's not IPC-serialisable.
-      source = await aiService.streamText({
-        ...request,
-        requestOptions: { ...request.requestOptions, signal },
-        retainGeneratedImage: request.manageGeneratedImages
-          ? (fileId) => {
-              if (!signal.aborted && !generatedImages.has(fileId)) {
-                generatedImages.set(fileId, application.get('FileManager').retainTemporaryEntry(fileId))
+    let result: Awaited<ReturnType<typeof pipeStreamLoop>>
+    for (;;) {
+      const attemptController = canRecover ? new AbortController() : exec.abortController
+      const attemptSignal = canRecover ? AbortSignal.any([signal, attemptController.signal]) : signal
+      const lastIncoming = request.messages?.at(-1)
+      const seed = lastIncoming?.role === 'assistant' ? (lastIncoming as CherryUIMessage) : undefined
+      if (request.resume && seed) exec.finalMessage = seed
+      const prefixLength = request.resume?.continueText && seed ? seed.parts.length : 0
+      try {
+        // Pre-stream rejection (model resolution, param build) routes through
+        // the error path with no half-open stream to tear down.
+        // `signal` is injected here because it's not IPC-serialisable.
+        source = await aiService.streamText({
+          ...request,
+          requestOptions: { ...request.requestOptions, signal: attemptSignal },
+          retainGeneratedImage: request.manageGeneratedImages
+            ? (fileId) => {
+                if (!signal.aborted && !generatedImages.has(fileId)) {
+                  generatedImages.set(fileId, application.get('FileManager').retainTemporaryEntry(fileId))
+                }
               }
-            }
-          : undefined,
-        runtimeTimingSink: exec.runtimeTiming.sink,
-        // Compaction runs deep inside param-build / the tool loop, where the
-        // turn's chunk sink isn't reachable; hand it down as a closure (same
-        // shape as runtimeTimingSink) so the UI can show "compacting".
-        compactionSink: (anchorId, data) => {
-          // Broadcast for the live indicator…
-          this.onChunk(topicId, modelId, { type: 'data-compaction-anchor', id: anchorId, data }, exec)
-          // …and record it, because the broadcast branch is NOT the accumulator
-          // branch (pipeStreamLoop tees the stream), so nothing here would
-          // otherwise reach the persisted message.
-          const anchors = (exec.compactionAnchors ??= [])
-          const at = anchors.findIndex((a) => a.id === anchorId)
-          if (at >= 0) anchors[at] = { id: anchorId, data }
-          else anchors.push({ id: anchorId, data })
-          exec.finalMessage = withCompactionAnchors(exec.finalMessage ?? ensureTerminalFinalMessage(exec), exec)
-          this.projections.get(topicId)?.accumulate(modelId, exec.attemptId, exec.finalMessage)
+            : undefined,
+          runtimeTimingSink: exec.runtimeTiming.sink,
+          // Compaction runs deep inside param-build / the tool loop, where the
+          // turn's chunk sink isn't reachable; hand it down as a closure (same
+          // shape as runtimeTimingSink) so the UI can show "compacting".
+          compactionSink: (anchorId, data) => {
+            // Broadcast for the live indicator…
+            this.onChunk(topicId, modelId, { type: 'data-compaction-anchor', id: anchorId, data }, exec)
+            // …and record it, because the broadcast branch is NOT the accumulator
+            // branch (pipeStreamLoop tees the stream), so nothing here would
+            // otherwise reach the persisted message.
+            const anchors = (exec.compactionAnchors ??= [])
+            const at = anchors.findIndex((a) => a.id === anchorId)
+            if (at >= 0) anchors[at] = { id: anchorId, data }
+            else anchors.push({ id: anchorId, data })
+            exec.finalMessage = withCompactionAnchors(exec.finalMessage ?? ensureTerminalFinalMessage(exec), exec)
+            this.projections.get(topicId)?.accumulate(modelId, exec.attemptId, exec.finalMessage)
+          }
+        })
+      } catch (err) {
+        if (signal.aborted && (err === signal.reason || isAbortError(err))) {
+          if (exec.status === 'streaming') exec.status = 'aborted'
+          await this.onExecutionPaused(topicId, modelId, exec)
+          return
         }
+        if (!signal.aborted) {
+          logAiFailure(
+            logger,
+            'streamText failed before stream start',
+            err,
+            'chat.stream.start',
+            classifyAiSdkFailure(err),
+            { topicId, modelId, err: chatErrorContext(err) }
+          )
+        }
+        await this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
+        return
+      }
+
+      exec.sourceKind = source.kind
+
+      // 空闲超时只结束当次请求，用户暂停和退出应用则取消整个回合。
+      const timeoutMs = request.requestOptions?.timeout ?? CHAT_STREAM_IDLE_TIMEOUT_MS
+      const { stream: idleStream, idle } = withIdleTimeout(source.stream, attemptController, timeoutMs)
+      let sdkRetries = 0
+      result = await pipeStreamLoop(withReasoningTimingMetadata(idleStream, source.proMode), attemptSignal, {
+        onChunk: (chunk) => {
+          if (chunk.type === 'data-retry' && (chunk.data as { state: string }).state === 'retrying') sdkRetries++
+          if (chunk.type === 'tool-output-available' || chunk.type === 'tool-output-error') sdkRetries = 0
+          this.onChunk(topicId, modelId, chunk, exec)
+          if (exec.pendingApprovalToolCallIds?.size) idle.reset(this.config.approvalIdleTimeoutMs)
+        },
+        accumulatorSeed: seed,
+        onAccumulatedSnapshot: prefixLength
+          ? (message) => publishMessage(joinResumedText(message, prefixLength))
+          : publishMessage
       })
-    } catch (err) {
-      if (signal.aborted && (err === signal.reason || isAbortError(err))) {
-        if (exec.status === 'streaming') exec.status = 'aborted'
+
+      if (canRecover && attemptSignal.reason instanceof StreamIdleTimeoutError && !signal.aborted) {
+        result.threw = { error: attemptSignal.reason }
+      }
+      if (
+        !canRecover ||
+        source.proMode ||
+        signal.aborted ||
+        result.accumulationError ||
+        !result.threw ||
+        !(result.threw.error instanceof StreamIdleTimeoutError || isInterruptedGeneration(result.threw.error)) ||
+        exec.pendingApprovalToolCallIds?.size
+      )
+        break
+      const policy = readRetryPolicy()
+      retries += sdkRetries
+      if (!policy.enabled || retries >= policy.maxAttempts) break
+      const partial = exec.finalMessage ?? ensureTerminalFinalMessage(exec)
+      const checkpoint = chatCheckpoint(partial.parts)
+      if (!checkpoint) break
+      if (checkpoint.continueText && this.activeStreams.get(topicId)?.isPersistentConversation) {
+        messageService.saveChatCheckpoint(chatMessageId, checkpoint.parts)
+      }
+      const retry = {
+        type: 'data-retry',
+        id: 'retry',
+        data: {
+          state: 'retrying',
+          modelId,
+          attempt: retries + 2,
+          reason: serializeError(result.threw.error).message ?? ''
+        }
+      } as const
+      this.onChunk(topicId, modelId, retry, exec)
+      publishMessage({ ...partial, parts: [...partial.parts.filter((part) => part.type !== 'data-retry'), retry] })
+      const ready = await waitForChatRetry(
+        policy.backoffEnabled ? Math.min(60_000, 1_000 * 2 ** retries) : 1_000,
+        signal
+      )
+      this.onChunk(topicId, modelId, { type: 'data-retry', id: 'retry', data: { state: 'settled' } }, exec)
+      if (signal.aborted) {
         await this.onExecutionPaused(topicId, modelId, exec)
         return
       }
-      if (!signal.aborted) {
-        logAiFailure(
-          logger,
-          'streamText failed before stream start',
-          err,
-          'chat.stream.start',
-          classifyAiSdkFailure(err),
-          { topicId, modelId, err: chatErrorContext(err) }
-        )
-      }
-      await this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
-      return
+      if (!ready) break
+      retries++
+      request = resumeChatRequest(request, partial, checkpoint)
+      // 续接由本轮统一计数，避免 SDK 对每次恢复再启动一组重试。
+      request.requestOptions = { ...request.requestOptions, maxRetries: 0 }
+      exec.finalMessage = { ...partial, parts: checkpoint.parts }
+      exec.buffer.length = 0
+      publishMessage(exec.finalMessage)
     }
-
-    exec.sourceKind = source.kind
-
-    // Idle-chunk timer; on timeout aborts `exec.abortController`, which the
-    // upstream AI SDK request is already wired to. Caller override via
-    // `requestOptions.timeout`; otherwise `CHAT_STREAM_IDLE_TIMEOUT_MS`.
-    const timeoutMs = request.requestOptions?.timeout ?? CHAT_STREAM_IDLE_TIMEOUT_MS
-    const { stream: idleStream, idle } = withIdleTimeout(source.stream, exec.abortController, timeoutMs)
-    const lastIncoming = request.messages?.at(-1)
-    const result = await pipeStreamLoop(withReasoningTimingMetadata(idleStream, source.proMode), signal, {
-      onChunk: (chunk) => {
-        this.onChunk(topicId, modelId, chunk, exec)
-        if (exec.pendingApprovalToolCallIds?.size) idle.reset(this.config.approvalIdleTimeoutMs)
-      },
-      accumulatorSeed: lastIncoming?.role === 'assistant' ? (lastIncoming as CherryUIMessage) : undefined,
-      onAccumulatedSnapshot: publishMessage
-    })
 
     exec.timings.completedAt = result.broadcastCompletedAt
 

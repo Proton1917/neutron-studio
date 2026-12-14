@@ -89,7 +89,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
     return composeHooks(parts)
   }
 
-  private async buildExecution(hooks: AgentLoopHooks) {
+  private async buildExecution(hooks: AgentLoopHooks, checkpoint?: UIMessage) {
     const params = this.params
     const opts = params.options ?? {}
     const settings = {
@@ -139,7 +139,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           executor.generateText({ ...singleStep, ...input }, params.wrapModel)
       }
     }
-    const toolsWithHooks = wrapToolsWithExecutionHooks(params.tools, hooks)
+    const toolsWithHooks = wrapToolsWithExecutionHooks(params.tools, hooks, checkpoint)
     const forwardedPrepareStep = wrapForwardedHook('prepareStep', hooks.prepareStep)
     const prepareStep: AgentLoopHooks['prepareStep'] = async (options) => {
       const routedMessages = routeToolResultMedia(
@@ -387,7 +387,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
     ;(async () => {
       await safeCall('onStart', hooks.onStart)
 
-      const execution = await this.buildExecution(hooks)
+      const execution = await this.buildExecution(hooks, lastMessage?.role === 'assistant' ? lastMessage : undefined)
 
       const messages = initialMessages
       // Shape only the conversion input — keep `messages` (originalMessages for the
@@ -405,6 +405,13 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           })
         }
       )
+      if (params.continueText) {
+        modelMessages.push({
+          role: 'user',
+          content:
+            'Continue the interrupted answer exactly where it ended. Output only the remaining text. Keep the same language and formatting. Use the existing tool results.'
+        })
+      }
       let hasUsedProvidedMessageId = false
 
       const result = await execution.stream({
@@ -484,7 +491,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         await safeCall('onAbort', hooks.onAbort)
         return
       }
-      const providerError = getProviderFinishError(steps?.at(-1))
+      const providerError = getProviderFinishError(steps?.at(-1), params.providerId)
       if (providerError) {
         const thinking = ownThinkingTokens?.finish()
         if (thinking) await writer.write({ type: 'message-metadata', messageMetadata: { thinkingTokens: thinking } })

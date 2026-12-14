@@ -777,6 +777,10 @@ export class AiService extends BaseService {
         primaryReplayRouteId,
         apiKeyFallbacks,
         retryPolicy,
+        shouldRetryError:
+          request.messageId && !request.proModeModelId && !request.utilityTask && !request.usageContext
+            ? (error) => recoverableModelTransportFailure(error) !== 'network-unavailable'
+            : undefined,
         requestRepairRetries,
         diagnosticContext: {
           chatId: request.conversation.topicId,
@@ -887,6 +891,7 @@ export class AiService extends BaseService {
     }
 
     const agent = new Agent({
+      continueText: request.resume?.continueText,
       contextOwner: request.contextOwner,
       endpointType,
       providerId: sdkConfig.providerId,

@@ -90,6 +90,8 @@ export interface AiRequest {
 /** Text generation (streaming or not): a conversation plus everything that shapes a turn. */
 export interface AiChatRequest extends AiRequest {
   conversation: ConversationRef
+  /** 仅供主进程恢复被中断的对话。 */
+  resume?: { toolRounds: number; continueText: boolean }
   mcpToolIds?: string[]
   /** A utility task (naming, translation, diagnosis, prompt helpers) rather than a conversation turn. */
   utilityTask?: boolean

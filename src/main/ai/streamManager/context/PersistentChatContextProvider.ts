@@ -62,6 +62,7 @@ import { estimateModelMessagesSync } from '../../tokens/footprint'
 import { tokenxTokenizer } from '../../tokens/textTokenizer'
 import type { AiStreamRequest } from '../../types'
 import { AiStreamAdmissionError } from '../admission'
+import { chatCheckpoint, resumeChatRequest } from '../chatRecovery'
 import { PersistenceListener } from '../listeners/PersistenceListener'
 import { TraceFlushListener } from '../listeners/TraceFlushListener'
 import { MessageServiceBackend } from '../persistence/backends/MessageServiceBackend'
@@ -392,6 +393,32 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         : undefined
     const assistantIdentity = resolveAssistantIdentity(assistantId)
 
+    // 旧版把工具调用后只收到思考的异常结束记为成功。同模型重试时沿用结果，保留原分支。
+    let recovered: ReturnType<typeof chatCheckpoint>
+    if (
+      isRegenerate &&
+      !ctx.hasLiveStream &&
+      req.appendToLiveGroupMessageId &&
+      models.length === 1 &&
+      !turnOptions.proModeModelId
+    ) {
+      const previous = messageService.getById(req.appendToLiveGroupMessageId)
+      const parts = previous.data.parts ?? []
+      if (
+        previous.role === 'assistant' &&
+        previous.parentId === req.parentAnchorId &&
+        previous.topicId === req.topicId &&
+        previous.modelId === models[0].id &&
+        previous.status === 'success' &&
+        !previous.data.proMode &&
+        parts.at(-1)?.type === 'reasoning' &&
+        !parts.some((part) => part.type === 'text' && part.text.trim())
+      ) {
+        const checkpoint = chatCheckpoint(parts)
+        if (checkpoint?.toolRounds) recovered = checkpoint
+      }
+    }
+
     // User message + N placeholders in one tx — SQLite rolls back on any failure.
     const userMessageInput =
       req.trigger === 'submit-message'
@@ -427,7 +454,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         preserveActiveNode: Boolean(liveGroupSourceAnchorMessageId),
         placeholders: turnRootSpans.map(({ model }) => ({
           role: 'assistant',
-          data: { parts: [], turnOptions, modelSelection },
+          data: { parts: recovered?.parts ?? [], turnOptions, modelSelection },
           status: 'pending',
           modelId: model.id,
           messageSnapshot: buildAssistantMessageSnapshot(model, assistantIdentity)
@@ -491,9 +518,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         )
       )
       const knowledgeBaseIds = getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? [])
-      const models_ = assistantPlaceholders.map(({ model, placeholder, rootSpan }) => ({
-        modelId: model.id,
-        request: this.buildStreamRequest(
+      const models_ = assistantPlaceholders.map(({ model, placeholder, rootSpan }) => {
+        const request = this.buildStreamRequest(
           req.topicId,
           assistantId,
           model.id,
@@ -502,9 +528,13 @@ export class PersistentChatContextProvider implements ChatContextProvider {
           knowledgeBaseIds,
           turnOptions,
           retainedContext
-        ),
-        rootSpan
-      }))
+        )
+        return {
+          modelId: model.id,
+          request: recovered ? resumeChatRequest(request, toReservedUIMessage(placeholder), recovered) : request,
+          rootSpan
+        }
+      })
       // Author the turn span's input attributes here, where the built request payload is available.
       for (const { modelId, request, rootSpan } of models_) {
         if (rootSpan) {
@@ -618,7 +648,14 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // Reset only after all async context preparation and the final admission succeed. This atomic
       // update deliberately does not write topic.activeNodeId, so retrying an off-path branch cannot
       // activate it.
-      const resetMessage = messageService.resetAssistantForRetry(target.id)
+      const checkpoint =
+        target.data.persistentCheckpoint || target.data.proMode || turnOptions.proModeModelId
+          ? undefined
+          : chatCheckpoint(target.data.parts ?? [])
+      const resetMessage = messageService.resetAssistantForRetry(target.id, checkpoint?.parts)
+      const resumed = checkpoint?.parts.length
+        ? resumeChatRequest(request, toReservedUIMessage(resetMessage), checkpoint)
+        : undefined
       const listeners: StreamListener[] = [
         subscriber,
         new PersistenceListener({
@@ -637,7 +674,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
 
       return {
         topicId: req.topicId,
-        models: [{ modelId: model.id, request, seedFromEmpty: true, rootSpan }],
+        models: [{ modelId: model.id, request: resumed ?? request, seedFromEmpty: !resumed, rootSpan }],
         listeners,
         reservedMessages: [toReservedUIMessage(resetMessage)],
         siblingsGroupId: target.siblingsGroupId || undefined,

@@ -1,6 +1,7 @@
 export { Agent } from './Agent'
 export {
   classifyAiSdkFailure,
+  isInterruptedGeneration,
   type RecoverableModelTransportFailure,
   recoverableModelTransportFailure
 } from './failureFacts'

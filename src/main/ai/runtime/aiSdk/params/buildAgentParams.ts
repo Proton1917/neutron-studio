@@ -210,18 +210,19 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const hasPersistedOutputs = retained.persistedOutputPaths.size > 0
   // A marker minted on the last permitted tool step can never be read back —
   // the producing tool consumes that step and the loop ends.
-  const hasReadBackStep = resolveToolCallLimit(assistant) > 1
+  const remainingRounds = resolveToolCallLimit(assistant) - (request.resume?.toolRounds ?? 0)
+  const hasReadBackStep = remainingRounds > 1
   // Every condition a <persisted-output> marker needs to appear this request;
   // `resolveTruncateStorage` reuses the result rather than re-querying the row.
   const canOffloadToolOutputs =
     contextSettings.enabled && request.contextOwner !== 'caller' && hasAnchorRow(request.messageId) && hasReadBackStep
   const knowledgeBaseIds = resolveKnowledgeBaseScope(assistant?.knowledgeBaseIds, request.knowledgeBaseIds)
   const toolSignals =
-    request.contextOwner !== 'caller' && !request.disableTools && canModelConsumeTools(model)
+    request.contextOwner !== 'caller' && !request.disableTools && remainingRounds > 0 && canModelConsumeTools(model)
       ? await resolveRequestToolSignals(request, assistant)
       : undefined
   const webToolRoutes =
-    request.contextOwner === 'caller'
+    request.contextOwner === 'caller' || remainingRounds <= 0
       ? NO_WEB_TOOL_ROUTES
       : await resolveRequestWebToolRoutes(model, provider, assistant, {
           endpointType: resolvedEndpoint.endpointType,
@@ -413,6 +414,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     contributions,
     customParameters,
     requestedMaxOutputTokens,
+    remainingRounds,
     input.getRepairUsagePlugins
   )
   if (request.contextOwner !== 'caller') {
@@ -710,6 +712,7 @@ function buildAgentOptions(
   contributions: FeatureContributions,
   customParameters: ReturnType<typeof extractAiSdkStandardParams>,
   requestedMaxOutputTokens: number | undefined,
+  remainingRounds: number,
   getRepairUsagePlugins?: () => AiPlugin[]
 ): AgentOptions {
   const {
@@ -885,8 +888,7 @@ function buildAgentOptions(
   const headers = sdkConfig.conversationHeader
     ? mergeHeaders({ [sdkConfig.conversationHeader]: request.conversation.id }, callerHeaders)
     : callerHeaders
-  const toolCallLimit = resolveToolCallLimit(assistant)
-  const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)
+  const baseStopWhen = createToolCallLimitStopCondition(Math.max(1, remainingRounds))
   const stopWhen =
     request.contextOwner === 'caller' ? undefined : composeStopWhen(baseStopWhen, contributions.stopConditions)
   const telemetry = buildTelemetry(scope)

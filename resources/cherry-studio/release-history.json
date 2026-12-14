@@ -1,5 +1,9 @@
 [
   {
+    "version": "2.3.2",
+    "releaseNotes": "<!--LANG:en-->\nNeutron Studio 2.3.2\n- Resume interrupted chat replies from completed tool results and partial text. Automatic recovery follows the chat retry settings.\n<!--LANG:zh-CN-->\nNeutron Studio 2.3.2\n- 对话中断后，沿用已完成的工具结果和已收到的正文继续生成。自动恢复遵循对话重试设置。\n<!--LANG:END-->"
+  },
+  {
     "version": "2.3.1",
     "releaseNotes": "<!--LANG:en-->\nNeutron Studio 2.3.1\n- Show upstream generation failures and keep partial results.\n- Use the DeepSeek model output limit, remove assistant output and browser controls, and separate the assistant name from the model selector.\n<!--LANG:zh-CN-->\nNeutron Studio 2.3.1\n- 显示供应商返回的生成错误，保留已有结果。\n- DeepSeek 按模型上限请求输出。移除助手输出限额和浏览器控件，将助手名称与模型选择框分开显示。\n<!--LANG:END-->"
   },

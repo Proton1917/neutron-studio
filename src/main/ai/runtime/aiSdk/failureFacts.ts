@@ -12,6 +12,7 @@ import {
 
 import { providerFailureFacts } from '@main/ai/errorReporting'
 import { ProviderTransportError } from '@main/ai/utils/customFetch'
+import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { isCancellation } from '@shared/utils/errorReporting'
@@ -20,7 +21,14 @@ import { ToolLoopTerminalError } from './loop/toolLoopTermination'
 
 const MISSING_FINISH_REASON_MESSAGE = 'Response stream ended without a finish reason.'
 
-export function getProviderFinishError(step: { finishReason: FinishReason; rawFinishReason?: string } | undefined) {
+export function getProviderFinishError(
+  step: { finishReason: FinishReason; rawFinishReason?: string } | undefined,
+  providerId?: string
+) {
+  // OpenRouter 在缺失结束帧时也返回 other，保留显式的供应商扩展原因。
+  if (providerId === 'openrouter' && step?.finishReason === 'other' && !step.rawFinishReason) {
+    return new InvalidResponseDataError({ message: MISSING_FINISH_REASON_MESSAGE, data: undefined })
+  }
   // OpenRouter SDK 会把原始 error 归为 other。记录用量后再决定能否提交成功状态。
   if (step?.rawFinishReason === 'error' || step?.finishReason === 'error') {
     return Object.assign(
@@ -59,9 +67,10 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
     if (APICallError.isInstance(current) && current.statusCode !== undefined && current.statusCode >= 400)
       return undefined
     if (isCancellation(current)) return undefined
+    if (current instanceof ProviderTransportError && current.reason === 'stream') return 'interrupted'
     if (current instanceof MissingFinishReasonError || isMissingFinishReason(current)) return 'interrupted'
     const code = 'code' in current && typeof current.code === 'string' ? current.code : undefined
-    const chromiumCode = /^net::(ERR_[A-Z_]+)$/.exec(current.message)?.[1]
+    const chromiumCode = /^net::(ERR_[A-Z0-9_]+)$/.exec(current.message)?.[1]
     switch (code ?? chromiumCode) {
       case 'ERR_INTERNET_DISCONNECTED':
       case 'ERR_NETWORK_IO_SUSPENDED':
@@ -71,6 +80,13 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
       case 'ERR_CONNECTION_RESET':
       case 'ERR_CONNECTION_CLOSED':
       case 'ERR_CONNECTION_ABORTED':
+      case 'ERR_INCOMPLETE_CHUNKED_ENCODING':
+      case 'ERR_HTTP2_PROTOCOL_ERROR':
+      case 'ERR_TIMED_OUT':
+      case 'ERR_CONNECTION_TIMED_OUT':
+      case 'ETIMEDOUT':
+      case 'EPIPE':
+      case 'UND_ERR_BODY_TIMEOUT':
       case 'ECONNRESET':
       case 'ECONNABORTED':
       case 'UND_ERR_SOCKET':
@@ -79,6 +95,15 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
     current = RetryError.isInstance(current) ? current.lastError : current.cause
   }
   return undefined
+}
+
+export function isInterruptedGeneration(cause: unknown) {
+  const error = getTerminalModelError(cause)
+  if (error instanceof Error && 'finishReason' in error && error.finishReason === 'error') return true
+  if (APICallError.isInstance(error) && error.statusCode !== undefined) {
+    return error.isRetryable && error.statusCode >= 500
+  }
+  return recoverableModelTransportFailure(error) !== undefined
 }
 
 export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {

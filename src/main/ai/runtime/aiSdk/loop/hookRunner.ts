@@ -1,4 +1,6 @@
-import type { ToolSet } from 'ai'
+import { isDeepStrictEqual } from 'node:util'
+
+import { getToolName, isToolUIPart, type ToolSet, type UIMessage } from 'ai'
 
 import { loggerService } from '@logger'
 import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
@@ -37,9 +39,19 @@ export function wrapForwardedHook<F extends (...args: never[]) => unknown>(
  * excludes hook latency, matching v7's `executeToolCall`. Errors
  * propagate after the end hook runs.
  */
-export function wrapToolsWithExecutionHooks(tools: ToolSet | undefined, hooks: AgentLoopHooks): ToolSet | undefined {
+export function wrapToolsWithExecutionHooks(
+  tools: ToolSet | undefined,
+  hooks: AgentLoopHooks,
+  checkpoint?: UIMessage
+): ToolSet | undefined {
   if (!tools) return tools
 
+  const completed = new Map(
+    checkpoint?.parts
+      .filter(isToolUIPart)
+      .filter((part) => !part.providerExecuted && part.state === 'output-available' && !part.preliminary)
+      .map((part) => [part.toolCallId, part])
+  )
   const wrapped: ToolSet = {}
   for (const [name, tool] of Object.entries(tools)) {
     const originalExecute = tool.execute
@@ -50,6 +62,13 @@ export function wrapToolsWithExecutionHooks(tools: ToolSet | undefined, hooks: A
     wrapped[name] = {
       ...tool,
       execute: async (input: unknown, options) => {
+        const previous = completed.get(options.toolCallId)
+        if (previous) {
+          if (getToolName(previous) !== name || !isDeepStrictEqual(previous.input, input)) {
+            throw new Error('A completed tool call ID was reused for a different operation.')
+          }
+          return previous.output
+        }
         const startEvent: ToolExecutionStartEvent = {
           callId: options.toolCallId,
           toolName: name,
