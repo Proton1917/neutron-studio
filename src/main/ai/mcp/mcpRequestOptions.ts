@@ -1,7 +1,9 @@
 import type { RequestOptions } from '@modelcontextprotocol/client'
 
-import { PYTHON_IPC_GRACE_MS, pythonTimeoutMs } from '@shared/python'
+import { pythonTimeoutMs } from '@shared/python'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+
+const PYTHON_TRANSPORT_GRACE_MS = 4_000
 
 /** The slice of per-server config that governs tool-call timeouts. */
 export interface McpCallPolicy {
@@ -30,8 +32,8 @@ export function resolveMcpRequestOptions(
     tool === 'python_execute'
   ) {
     const timeout = args && typeof args === 'object' && 'timeout' in args ? args.timeout : undefined
-    // 脚本、主进程和 MCP 依次超时，给每层留出取消和回传错误的时间。
-    return { timeout: pythonTimeoutMs(timeout) + 2 * PYTHON_IPC_GRACE_MS, resetTimeoutOnProgress: false }
+    // Rust 统一计时，MCP 额外留出终止 Worker 和回传错误的时间。
+    return { timeout: pythonTimeoutMs(timeout) + PYTHON_TRANSPORT_GRACE_MS, resetTimeoutOnProgress: false }
   }
   return {
     timeout: policy?.timeout ? policy.timeout * 1000 : 60_000,

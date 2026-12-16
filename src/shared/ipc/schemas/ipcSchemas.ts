@@ -24,6 +24,7 @@ import { ovmsRequestSchemas } from './ovms'
 import { pdfjsRequestSchemas } from './pdfjs'
 import { providerRequestSchemas } from './provider'
 import { proxyRequestSchemas } from './proxy'
+import { pythonRequestSchemas } from './python'
 import { type QuickAssistantEventSchemas, quickAssistantRequestSchemas } from './quickAssistant'
 import { type ScreenshotEventSchemas, screenshotRequestSchemas } from './screenshot'
 import { screenshotChatRequestSchemas, type ScreenshotChatEventSchemas } from './screenshotChat'
@@ -70,6 +71,7 @@ export const ipcRequestSchemas = {
   ...ovmsRequestSchemas,
   ...pdfjsRequestSchemas,
   ...proxyRequestSchemas,
+  ...pythonRequestSchemas,
   ...providerRequestSchemas,
   ...quickAssistantRequestSchemas,
   ...screenshotRequestSchemas,

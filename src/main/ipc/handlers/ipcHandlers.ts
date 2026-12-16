@@ -26,6 +26,7 @@ import { ovmsHandlers } from './ovms'
 import { pdfjsHandlers } from './pdfjs'
 import { providerHandlers } from './provider'
 import { proxyHandlers } from './proxy'
+import { pythonHandlers } from './python'
 import { quickAssistantHandlers } from './quickAssistant'
 import { screenshotHandlers } from './screenshot'
 import { screenshotChatHandlers } from './screenshotChat'
@@ -74,6 +75,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...ovmsHandlers,
   ...pdfjsHandlers,
   ...proxyHandlers,
+  ...pythonHandlers,
   ...providerHandlers,
   ...quickAssistantHandlers,
   ...screenshotHandlers,

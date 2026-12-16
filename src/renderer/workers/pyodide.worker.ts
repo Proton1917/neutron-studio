@@ -2,7 +2,7 @@
 
 import type * as Pyodide from 'pyodide'
 
-import type { PyodideExecutionResult } from '@renderer/services/PyodideService'
+import type { PyodideExecutionResult } from '@shared/python'
 
 const MATPLOTLIB_SHIM_CODE = `
 def _neutron_setup():
@@ -70,7 +70,7 @@ self.onmessage = async ({ data: { id, python, context } }) => {
       pyodide.runPython("globals().update(__import__('json').loads(globals().pop('_neutron_context')))", { globals })
     }
     // 包加载进度不能占用脚本的标准输出，否则会遮住最后一个表达式的结果。
-    await pyodide.loadPackagesFromImports(python, { messageCallback: (message) => console.debug(message) })
+    await pyodide.loadPackagesFromImports(python, { messageCallback: () => undefined })
     if (python.includes('matplotlib')) {
       await pyodide.runPythonAsync(MATPLOTLIB_SHIM_CODE, { globals })
     }

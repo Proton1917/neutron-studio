@@ -115,6 +115,12 @@ export function buildPathRegistry() {
       `${process.platform}-${process.arch}`,
       'pro-mode.node'
     ),
+    'feature.python_scheduler.native_file': path.join(
+      appRootResources,
+      'binaries',
+      `${process.platform}-${process.arch}`,
+      'python-scheduler.node'
+    ),
     'feature.tokens.native_file': path.join(
       appRootResources,
       'binaries',
@@ -423,6 +429,7 @@ const NO_ENSURE = [
   'app.extra_resources',
   'feature.external_app.native_file',
   'feature.pro_mode.native_file',
+  'feature.python_scheduler.native_file',
   'feature.tokens.native_file',
   'feature.sse_stream.native_file',
   'feature.knowledge_core.native_file',

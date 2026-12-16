@@ -215,11 +215,9 @@ artifactBuildCompleted: scripts/packaging/artifact-build-completed.js
 releaseInfo:
   releaseNotes: |
     <!--LANG:en-->
-    Neutron Studio 2.3.4
-    - Run Python offline with the bundled interpreter. MCP respects the script timeout and stops cancelled tasks.
-    - Use Neutron Studio branding for built-in MCP tools and OpenRouter requests.
+    Neutron Studio 2.3.5
+    - A native Rust scheduler manages Python queues, timeouts and cancellation for MCP tools and code blocks. Scripts continue to run in the Pyodide sandbox.
     <!--LANG:zh-CN-->
-    Neutron Studio 2.3.4
-    - 内置 Python 解释器支持离线运行。MCP 按脚本时限执行，取消后停止计算。
-    - 内置 MCP 工具和 OpenRouter 请求使用 Neutron Studio 标识。
+    Neutron Studio 2.3.5
+    - Rust 原生调度器统一管理 MCP 和代码块的 Python 任务队列、超时与取消。脚本继续在 Pyodide 沙盒中运行。
     <!--LANG:END-->

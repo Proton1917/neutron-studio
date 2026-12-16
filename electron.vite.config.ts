@@ -22,6 +22,9 @@ const { buildExternalApp, sourceFiles: externalAppSources } = createRequire(impo
   './native/external-app/build.cjs'
 )
 const { buildProMode, sourceFiles: proModeSources } = createRequire(import.meta.url)('./native/pro-mode/build.cjs')
+const { buildPythonScheduler, sourceFiles: pythonSchedulerSources } = createRequire(import.meta.url)(
+  './native/python-scheduler/build.cjs'
+)
 
 const visualizerPlugin = (type: 'renderer' | 'main') => {
   return process.env[`VISUALIZER_${type.toUpperCase()}`] ? [visualizer({ open: true })] : []
@@ -137,9 +140,11 @@ export default defineConfig({
         buildStart() {
           for (const file of externalAppSources) this.addWatchFile(file)
           for (const file of proModeSources) this.addWatchFile(file)
+          for (const file of pythonSchedulerSources) this.addWatchFile(file)
           if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') {
             buildExternalApp()
             buildProMode()
+            buildPythonScheduler()
           }
         }
       },

@@ -47,11 +47,12 @@ Neutron Studio 聚焦**深度阅读、推理对话与本地知识研究**，彻�
 
 ## Rust 原生加速引擎
 
-围绕真实耗时与内存瓶颈，Neutron Studio 正在将后端计算密集型热路径逐步迁移至 Rust N-API 原生模块（`native/`），每一项迁移均通过与原 TypeScript 实现的**全场景自动化对拍测试**确保行为 100% 一致：
+Neutron Studio 通过 Node-API 调用 `native/` 下的原生模块。迁移时，用相同输入对照 TypeScript 和 Rust 的执行结果、耗时与内存占用。
 
-| 原生模块 | 负责能力 | 实测性能与内存收益 |
+| 原生模块 | 职责 | 运行特性与实测结果 |
 | --- | --- | --- |
 | `native/pro-mode` | Pro Mode V2 多路径推理状态机（`ClaimGraph` / `BudgetLedger` / `ReasoningPolicy`） | 原生零 GC 协调状态机，确定性动作调度 |
+| `native/python-scheduler` | 同一窗口的 MCP Python 工具和代码块共用 Rust 队列，脚本在 Pyodide 沙盒中执行 | 排队和执行共用时限。取消排队任务不影响当前任务，正在运行的脚本超时后会终止对应的 Worker。 |
 | `native/tokens` | `o200k_base` BPE 计数（`bpe-openai` + 启动后台预热）、`tokenx` 启发式批量估算、知识库结构化文档切分 | 84 KB 真实文本：BPE 速度 **1.73x** 且进程常驻内存 **-60%（省 72.8 MB RSS）**；`tokenx` **3.25x**；文档切分 **2.72x**（0 偏移分歧） |
 | `native/knowledge-core` | 知识库 `refineChunksByTokenLimit` 二分细切、混合检索 RRF 分数融合（`fuseWithRrfIds`）与 Rerank 排序合并 | 84 KB 文档细切 **4.32x** 提速（`187.7 ms → 43.5 ms`），22/22 自动化对拍 100% 一致，仅 608 KB |
 | `native/sse-stream` | WHATWG 增量 SSE 字节流解码 + OpenAI Chat / Responses / Anthropic / xAI / OpenRouter 事件归一与帧内合并 | 1,000 帧长流解析 **4.92x** 加速，跨边界事件对象数 **-90%**，四家 AI SDK 26/26 自动化对拍 100% 一致 |
@@ -81,6 +82,7 @@ flowchart LR
 
   subgraph Native["Rust N-API Native Addons (resources/binaries)"]
     Pro["pro-mode.node"]
+    Python["python-scheduler.node"]
     Tok["tokens.node"]
     Kb["knowledge-core.node"]
     Sse["sse-stream.node"]
@@ -90,7 +92,7 @@ flowchart LR
   UI --> Store --> IPC --> AI & KB
   AI --> DB
   KB --> DB
-  AI --> Pro & Tok & Sse
+  AI --> Pro & Tok & Sse & Python
   KB --> Tok & Kb
   DB -. readonly .-> Sto
 ```
@@ -115,7 +117,7 @@ Neutron Studio 采用统一的 **Warm Liquid Glass** 视觉体系（详见 [docs
 ├── dist/           # 个人版 macOS 应用打包产物（Neutron Studio.app）
 ├── docs/           # 视觉规范（DESIGN.md）与工程架构文档（docs/dev/）
 ├── migrations/     # SQLite / Drizzle 数据库结构迁移
-├── native/         # Rust N-API 原生模块（pro-mode、tokens、knowledge-core、sse-stream、storage-ops、external-app）
+├── native/         # Node-API 原生模块（pro-mode、python-scheduler、tokens、knowledge-core、sse-stream、storage-ops、external-app）
 ├── out/            # Electron 主进程、预加载、渲染进程与子进程编译产物
 ├── packages/       # 工作区子包（@cherrystudio/ui、aiCore、provider-registry 等）
 ├── patches/        # pnpm 依赖补丁
@@ -152,6 +154,7 @@ pnpm docs:check
 # 运行定向单元测试
 pnpm test:main <test-file>
 pnpm test:renderer <test-file>
+node --test native/python-scheduler/scheduler.test.cjs
 
 # 构建源码并打包签名版 macOS 个人应用（dist/mac-arm64/Neutron Studio.app）
 pnpm build
