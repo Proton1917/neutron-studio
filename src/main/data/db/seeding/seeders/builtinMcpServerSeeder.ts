@@ -1,7 +1,9 @@
 import { and, eq } from 'drizzle-orm'
 
 import { type McpServerRow, mcpServerTable } from '@data/db/schemas/mcpServer'
+import { toCamelCase } from '@shared/ai/tools/mcpToolName'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
+import { APP_NAME } from '@shared/utils/constants'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import type { DbType, ISeeder } from '../../types'
@@ -12,7 +14,7 @@ const legacyMcpAutoInstallArgs = ['-y', '@mcpmarket/mcp-auto-install', 'connect'
 function isLegacyMcpAutoInstall(row: McpServerRow): boolean {
   return (
     row.installSource === null &&
-    row.name === BuiltinMcpServerNames.mcpAutoInstall &&
+    (row.name === BuiltinMcpServerNames.mcpAutoInstall || row.name === '@cherry/mcp-auto-install') &&
     row.type === 'inMemory' &&
     row.reference === 'https://docs.cherry-ai.com/advanced-basic/mcp/auto-install' &&
     row.baseUrl === null &&
@@ -39,7 +41,7 @@ function isLegacyMcpAutoInstall(row: McpServerRow): boolean {
  */
 export class BuiltinMcpServerSeeder implements ISeeder {
   readonly name = 'builtinMcpServer'
-  readonly description = 'Repoint installed builtin MCP servers that still use the retired in-memory transport'
+  readonly description = 'Update installed builtin MCP server names and retired transports'
   readonly version: string
 
   constructor() {
@@ -51,6 +53,29 @@ export class BuiltinMcpServerSeeder implements ISeeder {
     // pointing at a transport the runtime no longer implements.
     db.transaction((tx) => {
       for (const preset of PRESET_MCP_SERVERS) {
+        const legacyName = preset.name.replace('@neutron/', '@cherry/')
+        const legacyRows = tx.select().from(mcpServerTable).where(eq(mcpServerTable.name, legacyName)).all()
+        for (const row of legacyRows) {
+          if (
+            row.installSource !== 'builtin' &&
+            !isLegacyMcpAutoInstall(row) &&
+            !(preset.type === 'inMemory' && row.type === 'inMemory')
+          )
+            continue
+          const prefix = `mcp__${toCamelCase(legacyName)}__`
+          const nextPrefix = `mcp__${toCamelCase(preset.name)}__`
+          const renameRule = (rule: string) => (rule.startsWith(prefix) ? nextPrefix + rule.slice(prefix.length) : rule)
+          tx.update(mcpServerTable)
+            .set({
+              name: preset.name,
+              provider: row.provider === 'CherryAI' ? preset.provider : row.provider,
+              headers: row.headers?.APP === 'Cherry Studio' ? { ...row.headers, APP: APP_NAME } : row.headers,
+              disabledTools: row.disabledTools?.map(renameRule),
+              disabledAutoApproveTools: row.disabledAutoApproveTools?.map(renameRule)
+            })
+            .where(eq(mcpServerTable.id, row.id))
+            .run()
+        }
         if (preset.type === 'inMemory' || preset.type === undefined) continue
 
         const rows = tx

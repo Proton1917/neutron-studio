@@ -1,5 +1,9 @@
 [
   {
+    "version": "2.3.4",
+    "releaseNotes": "<!--LANG:en-->\nNeutron Studio 2.3.4\n- Run Python offline with the bundled interpreter. MCP respects the script timeout and stops cancelled tasks.\n- Use Neutron Studio branding for built-in MCP tools and OpenRouter requests.\n<!--LANG:zh-CN-->\nNeutron Studio 2.3.4\n- 内置 Python 解释器支持离线运行。MCP 按脚本时限执行，取消后停止计算。\n- 内置 MCP 工具和 OpenRouter 请求使用 Neutron Studio 标识。\n<!--LANG:END-->"
+  },
+  {
     "version": "2.3.3",
     "releaseNotes": "<!--LANG:en-->\nNeutron Studio 2.3.3\n- Continue an interrupted reply with its original model or regenerate from the question in a new branch.\n<!--LANG:zh-CN-->\nNeutron Studio 2.3.3\n- “继续生成”沿用原模型、已有正文和工具结果。“重新生成”从原问题新建回答分支。\n<!--LANG:END-->"
   },

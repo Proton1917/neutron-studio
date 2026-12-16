@@ -271,7 +271,7 @@ describe('MCP JSON export', () => {
   it('disables export for builtins only and exports the complete list when search hides every row', async () => {
     const user = userEvent.setup()
     const save = vi.spyOn(window.api.file, 'save').mockResolvedValue(null)
-    mocks.servers = [{ id: 'builtin', name: '@cherry/filesystem', type: 'stdio', isActive: true }]
+    mocks.servers = [{ id: 'builtin', name: '@neutron/filesystem', type: 'stdio', isActive: true }]
     const view = render(<McpServersList />)
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).toHaveAttribute('aria-disabled', 'true')

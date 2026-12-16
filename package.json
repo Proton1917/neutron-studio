@@ -1,6 +1,6 @@
 {
   "name": "CherryStudio",
-  "version": "2.3.3",
+  "version": "2.3.4",
   "private": true,
   "description": "Neutron Studio — Personal AI Research & Dialogue Desktop Client",
   "homepage": "https://github.com/Proton1917/neutron-studio",
@@ -400,6 +400,7 @@
     "pdf-parse": "^2.4.5",
     "pdfjs-dist": "5.4.296",
     "postcss": "8.5.6",
+    "pyodide": "314.0.8",
     "qrcode.react": "^4.2.0",
     "range-parser": "1.2.1",
     "react": "^19.3.1",

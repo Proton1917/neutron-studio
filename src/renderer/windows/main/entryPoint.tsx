@@ -1,5 +1,6 @@
 import '@renderer/assets/styles/index.css'
 import '@renderer/assets/styles/tailwind.css'
+import '@renderer/services/PyodideService'
 import { createRoot } from 'react-dom/client'
 
 import { prepareWindow } from '@renderer/windows/prepareWindow'

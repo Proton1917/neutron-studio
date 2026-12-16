@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest'
 
+import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+
 import { resolveMcpRequestOptions } from '../mcpRequestOptions'
 
 describe('resolveMcpRequestOptions', () => {
+  it('allows a two-minute built-in Python call without extending external or explicit limits', () => {
+    const server = { type: 'inMemory', name: BuiltinMcpServerNames.python }
+    const args = { timeout: 120_000 }
+    expect(resolveMcpRequestOptions(server, 'python_execute', args).timeout).toBeGreaterThan(120_000)
+    expect(resolveMcpRequestOptions({ ...server, type: 'stdio' }, 'python_execute', args).timeout).toBe(60_000)
+    expect(resolveMcpRequestOptions({ ...server, timeout: 30 }, 'python_execute', args).timeout).toBe(30_000)
+  })
+
   it('falls back to the SDK-aligned 60s default with no long-running support when unconfigured', () => {
     expect(resolveMcpRequestOptions(undefined)).toEqual({
       timeout: 60_000,

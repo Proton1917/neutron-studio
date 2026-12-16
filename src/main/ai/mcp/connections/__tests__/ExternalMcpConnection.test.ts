@@ -228,7 +228,7 @@ describe('ExternalMcpConnection transport fallback policy', () => {
   it('keeps OAuth enabled only for the built-in QVeris server when an API-key Bearer header is configured', () => {
     const qveris: McpServer = {
       id: 'qveris-builtin',
-      name: '@cherry/qveris',
+      name: '@neutron/qveris',
       installSource: 'builtin',
       headers: { Authorization: 'Bearer fixture' },
       isActive: true
@@ -252,11 +252,11 @@ describe('ExternalMcpConnection transport fallback policy', () => {
     const authIssuer = 'https://auth.qveris.ai'
     const qverisServer: McpServer = {
       id: 'qveris-1',
-      name: '@cherry/qveris',
+      name: '@neutron/qveris',
       installSource: 'builtin',
       type: 'streamableHttp',
       baseUrl: qverisUrl,
-      headers: { APP: 'Cherry Studio', Authorization: 'Bearer fallback-api-key' },
+      headers: { APP: 'Neutron Studio', Authorization: 'Bearer fallback-api-key' },
       isActive: true
     }
 
@@ -418,7 +418,7 @@ describe('ExternalMcpConnection transport fallback policy', () => {
       expect(oauthAuthHeaders.every((entry) => entry.authorization === null)).toBe(true)
 
       const fallbackConnection = await createExternalMcpConnection({
-        server: { ...qverisServer, headers: { APP: 'Cherry Studio', Authorization: 'Bearer valid-fallback-key' } },
+        server: { ...qverisServer, headers: { APP: 'Neutron Studio', Authorization: 'Bearer valid-fallback-key' } },
         appVersion: '0.0.0-test',
         events,
         log: createLog(),

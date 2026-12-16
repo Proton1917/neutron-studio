@@ -4,93 +4,62 @@ import { application } from '@application'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { IpcChannel } from '@shared/IpcChannel'
+import { PYTHON_IPC_GRACE_MS, type PythonExecutionRequest, type PythonExecutionResponse } from '@shared/python'
 
-interface PythonExecutionRequest {
-  id: string
-  script: string
-  context: Record<string, any>
-  timeout: number
-}
-
-interface PythonExecutionResponse {
-  id: string
-  result?: string
-  error?: string
-}
-
-/**
- * Service for executing Python code by communicating with the PyodideService in the renderer process
- */
 @Injectable('PythonService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['WindowManager'])
 export class PythonService extends BaseService {
-  private pendingRequests = new Map<
+  private pending = new Map<
     string,
-    { resolve: (value: string) => void; reject: (error: Error) => void; timeoutId: NodeJS.Timeout }
+    { senderId: number; finish: (response: PythonExecutionResponse) => void; cancel: (reason: Error) => void }
   >()
 
   protected async onInit() {
-    this.registerIpcHandlers()
+    this.ipcOn(IpcChannel.Python_ExecutionResponse, (event, response: PythonExecutionResponse) => {
+      const request = this.pending.get(response.id)
+      if (request?.senderId === event.sender.id) request.finish(response)
+    })
   }
 
   protected async onStop() {
-    for (const [id, { reject, timeoutId }] of this.pendingRequests) {
-      clearTimeout(timeoutId)
-      reject(new Error('PythonService is stopping'))
-      this.pendingRequests.delete(id)
-    }
+    for (const request of this.pending.values()) request.cancel(new Error('Python service stopped'))
   }
 
-  private registerIpcHandlers() {
-    this.ipcOn(IpcChannel.Python_ExecutionResponse, (_, response: PythonExecutionResponse) => {
-      const request = this.pendingRequests.get(response.id)
-      if (request) {
-        clearTimeout(request.timeoutId)
-        this.pendingRequests.delete(response.id)
-        if (response.error) {
-          request.reject(new Error(response.error))
-        } else {
-          request.resolve(response.result || '')
-        }
-      }
-    })
-  }
-
-  /**
-   * Execute Python code by sending request to renderer PyodideService
-   */
   public async executeScript(
     script: string,
-    context: Record<string, any> = {},
-    timeout: number = 60000
+    context: Record<string, unknown>,
+    timeout: number,
+    signal: AbortSignal
   ): Promise<string> {
-    if (application.get('WindowManager').getWindowsByType(WindowType.Main).length === 0) {
-      throw new Error('Main window not found')
+    signal.throwIfAborted()
+    const window = application.get('WindowManager').getWindowsByType(WindowType.Main)[0]
+    if (!window) throw new Error('Main window not found')
+    const target = window.webContents
+    const id = randomUUID()
+    const { promise, resolve, reject } = Promise.withResolvers<string>()
+    const cancel = (reason: Error) => {
+      reject(reason)
+      if (!target.isDestroyed()) target.send(IpcChannel.Python_ExecutionCancel, id)
     }
-
-    return new Promise((resolve, reject) => {
-      const requestId = randomUUID()
-
-      const timeoutId = setTimeout(() => {
-        this.pendingRequests.delete(requestId)
-        reject(new Error('Python execution timed out'))
-      }, timeout + 5000)
-
-      this.pendingRequests.set(requestId, {
-        resolve: (value: string) => {
-          clearTimeout(timeoutId)
-          resolve(value)
-        },
-        reject: (error: Error) => {
-          clearTimeout(timeoutId)
-          reject(error)
-        },
-        timeoutId
-      })
-
-      const request: PythonExecutionRequest = { id: requestId, script, context, timeout }
-      application.get('WindowManager').broadcastToType(WindowType.Main, IpcChannel.Python_ExecutionRequest, request)
+    const abort = () => cancel(signal.reason)
+    const closed = () => reject(new Error('Python execution window closed'))
+    const timer = setTimeout(() => cancel(new Error('Python execution timed out')), timeout + PYTHON_IPC_GRACE_MS)
+    this.pending.set(id, {
+      senderId: target.id,
+      finish: ({ result, error }) => (error ? reject(new Error(error)) : resolve(result ?? '')),
+      cancel
     })
+    signal.addEventListener('abort', abort, { once: true })
+    target.once('destroyed', closed)
+    try {
+      target.send(IpcChannel.Python_ExecutionRequest, { id, script, context, timeout } satisfies PythonExecutionRequest)
+      return await promise
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+      target.removeListener('destroyed', closed)
+      this.pending.delete(id)
+    }
   }
 }

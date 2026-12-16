@@ -821,7 +821,7 @@ export class McpRuntimeService extends BaseService {
           if (onAppResult) appResourceUri = getMcpAppResourceUri(definition)
           effectiveSignal.throwIfAborted()
         }
-        const policy = resolveMcpRequestOptions(server)
+        const policy = resolveMcpRequestOptions(server, name, normalizedArgs)
         const response = await connection.callTool(name, normalizedArgs, {
           signal: effectiveSignal,
           timeoutMs: policy.timeout,
@@ -896,7 +896,11 @@ export class McpRuntimeService extends BaseService {
       this.logFailure(server, 'mcp.forward', error)
       throw error
     }
-    const policy = resolveMcpRequestOptions(server)
+    const policy = resolveMcpRequestOptions(
+      server,
+      method === 'tools/call' ? String(params.name) : undefined,
+      params.arguments
+    )
     const result = await this.runRequest(
       server,
       'mcp.forward',

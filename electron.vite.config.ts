@@ -220,6 +220,24 @@ export default defineConfig({
     },
     plugins: [
       {
+        name: 'bundle-pyodide',
+        apply: 'build',
+        buildStart() {
+          // Pyodide 按固定文件名加载同目录下的解释器、标准库和包索引。
+          const require = createRequire(import.meta.url)
+          for (const fileName of [
+            'pyodide.mjs',
+            'pyodide.asm.mjs',
+            'pyodide.asm.wasm',
+            'python_stdlib.zip',
+            'pyodide-lock.json'
+          ]) {
+            const asset = `pyodide/${fileName}`
+            this.emitFile({ type: 'asset', fileName: asset, source: readFileSync(require.resolve(asset)) })
+          }
+        }
+      },
+      {
         name: 'renderer-css-layer-order',
         transformIndexHtml: {
           order: 'post',

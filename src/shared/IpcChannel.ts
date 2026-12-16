@@ -14,6 +14,7 @@ export enum IpcChannel {
 
   // Python: main→renderer(pyodide)→main reverse RPC
   Python_ExecutionRequest = 'python:execution-request',
+  Python_ExecutionCancel = 'python:execution-cancel',
   Python_ExecutionResponse = 'python:execution-response',
 
   // nutstore

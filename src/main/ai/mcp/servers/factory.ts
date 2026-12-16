@@ -3,6 +3,7 @@ import type { McpServer as McpProtocolServer } from '@modelcontextprotocol/serve
 import { application } from '@application'
 import { loggerService } from '@logger'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { APP_NAME } from '@shared/utils/constants'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames, isBuiltinMcpServerName } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('McpFactory')
@@ -26,14 +27,14 @@ export function resolveBuiltinExternalMcpServer(server: McpServer): McpServer {
         ...server,
         type: 'streamableHttp',
         baseUrl: 'http://127.0.0.1:14242/mcp',
-        headers: { ...server.headers, APP: 'Cherry Studio' }
+        headers: { ...server.headers, APP: APP_NAME }
       }
     case BuiltinMcpServerNames.flomo:
       return {
         ...server,
         type: 'streamableHttp',
         baseUrl: 'https://flomoapp.com/mcp',
-        headers: { ...server.headers, APP: 'Cherry Studio' }
+        headers: { ...server.headers, APP: APP_NAME }
       }
     case BuiltinMcpServerNames.qveris: {
       // QVeris prefers MCP OAuth sign-in; QVERIS_API_KEY is only an optional fallback credential.
@@ -89,10 +90,7 @@ export async function createBuiltinMcpEndpoint(
   }
 }
 
-/**
- * Env that keeps `@cherry/mcp-auto-install` inside the Cherry tree: its Registry cache, and the
- * config file it writes to so a missed `dryRun` never lands in the user's other MCP clients.
- */
+// 自动安装器的缓存和配置只写入本应用目录，避免影响其他 MCP 客户端。
 export function getBuiltinAutoInstallEnv(server: McpServer): Record<string, string> {
   if (server.installSource !== 'builtin' || server.name !== BuiltinMcpServerNames.mcpAutoInstall) {
     return {}

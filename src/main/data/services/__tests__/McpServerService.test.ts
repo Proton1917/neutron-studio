@@ -83,7 +83,7 @@ describe('McpServerService', () => {
             name: 'test-server',
             type,
             baseUrl: 'https://example.com',
-            headers: { 'HTTP-Referer': 'https://cherry-ai.com', 'X-Title': 'Cherry Studio' }
+            headers: { 'HTTP-Referer': 'https://github.com/Proton1917/neutron-studio', 'X-Title': 'Neutron Studio' }
           })?.id
         ).toBe('srv-1')
       }
@@ -310,7 +310,7 @@ describe('McpServerService', () => {
 
     it('accepts an enabled QVeris server without an API key (OAuth sign-in by default)', () => {
       const created = mcpServerService.create({
-        name: '@cherry/qveris',
+        name: '@neutron/qveris',
         type: 'inMemory',
         env: { QVERIS_API_KEY: '' },
         isActive: true
@@ -385,7 +385,7 @@ describe('McpServerService', () => {
     })
 
     it('enables QVeris without an API key since OAuth sign-in is a valid configuration', async () => {
-      await seedServer({ name: '@cherry/qveris', type: 'inMemory', env: { QVERIS_API_KEY: '' }, isActive: false })
+      await seedServer({ name: '@neutron/qveris', type: 'inMemory', env: { QVERIS_API_KEY: '' }, isActive: false })
 
       expect(mcpServerService.update('srv-1', { isActive: true }).isActive).toBe(true)
     })

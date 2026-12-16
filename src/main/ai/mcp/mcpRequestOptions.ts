@@ -1,7 +1,12 @@
 import type { RequestOptions } from '@modelcontextprotocol/client'
 
+import { PYTHON_IPC_GRACE_MS, pythonTimeoutMs } from '@shared/python'
+import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+
 /** The slice of per-server config that governs tool-call timeouts. */
 export interface McpCallPolicy {
+  type?: string
+  name?: string
   /** User-configured timeout in seconds; falls back to the SDK's 60s default. */
   timeout?: number
   /** Long Running Mode: progress notifications reset the timer, up to a 10min ceiling. */
@@ -13,7 +18,21 @@ export interface McpCallPolicy {
  * Single source of truth for timeout policy — consumed by McpRuntimeService on the live
  * config it reads per call (#20266).
  */
-export function resolveMcpRequestOptions(policy?: McpCallPolicy): RequestOptions & { timeout: number } {
+export function resolveMcpRequestOptions(
+  policy?: McpCallPolicy,
+  tool?: string,
+  args?: unknown
+): RequestOptions & { timeout: number } {
+  if (
+    !policy?.timeout &&
+    policy?.type === 'inMemory' &&
+    policy.name === BuiltinMcpServerNames.python &&
+    tool === 'python_execute'
+  ) {
+    const timeout = args && typeof args === 'object' && 'timeout' in args ? args.timeout : undefined
+    // 脚本、主进程和 MCP 依次超时，给每层留出取消和回传错误的时间。
+    return { timeout: pythonTimeoutMs(timeout) + 2 * PYTHON_IPC_GRACE_MS, resetTimeoutOnProgress: false }
+  }
   return {
     timeout: policy?.timeout ? policy.timeout * 1000 : 60_000,
     resetTimeoutOnProgress: policy?.longRunning ?? false,

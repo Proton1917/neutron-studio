@@ -65,7 +65,7 @@ beforeAll(() => {
   HTMLElement.prototype.scrollIntoView = () => {}
 })
 
-const FETCH = '@cherry/fetch'
+const FETCH = '@neutron/fetch'
 const ENABLE_ALL = 'library.config.agent.section.tools.skills_enable_all'
 
 function Harness() {
@@ -97,9 +97,9 @@ describe('McpCapabilityList', () => {
     render(<Harness />)
 
     expect(screen.getByRole('switch', { name: FETCH })).not.toBeChecked()
-    expect(screen.queryByRole('switch', { name: '@cherry/brave-search' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: '@neutron/brave-search' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: '@cherry/browser' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: '@cherry/nowledge-mem' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: '@neutron/nowledge-mem' })).not.toBeInTheDocument()
   })
 
   it('installs a featured server once, active, and binds its new ID', async () => {

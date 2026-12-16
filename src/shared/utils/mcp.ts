@@ -7,19 +7,19 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 type ContentBlock = z.infer<typeof ContentBlockSchema>
 
 export const BuiltinMcpServerNames = {
-  flomo: '@cherry/flomo',
-  qveris: '@cherry/qveris',
-  mcpAutoInstall: '@cherry/mcp-auto-install',
-  memory: '@cherry/memory',
-  sequentialThinking: '@cherry/sequentialthinking',
-  braveSearch: '@cherry/brave-search',
-  fetch: '@cherry/fetch',
-  filesystem: '@cherry/filesystem',
-  difyKnowledge: '@cherry/dify-knowledge',
-  python: '@cherry/python',
-  didiMcp: '@cherry/didi-mcp',
+  flomo: '@neutron/flomo',
+  qveris: '@neutron/qveris',
+  mcpAutoInstall: '@neutron/mcp-auto-install',
+  memory: '@neutron/memory',
+  sequentialThinking: '@neutron/sequentialthinking',
+  braveSearch: '@neutron/brave-search',
+  fetch: '@neutron/fetch',
+  filesystem: '@neutron/filesystem',
+  difyKnowledge: '@neutron/dify-knowledge',
+  python: '@neutron/python',
+  didiMcp: '@neutron/didi-mcp',
   browser: '@cherry/browser',
-  nowledgeMem: '@cherry/nowledge-mem',
+  nowledgeMem: '@neutron/nowledge-mem',
   hub: '@cherry/hub'
 } as const
 

@@ -30,7 +30,7 @@ vi.mock('@renderer/hooks/useMcpServer', () => ({
       { id: 'mcp-browser', name: '@cherry/browser', type: 'inMemory', isActive: true },
       {
         id: 'mcp-sequential',
-        name: '@cherry/sequentialthinking',
+        name: '@neutron/sequentialthinking',
         type: 'inMemory',
         isActive: true,
         installSource: 'builtin'
@@ -80,7 +80,7 @@ describe('useResourceAutoConfigure', () => {
       JSON.stringify({
         name: 'Researcher',
         prompt: 'You research.',
-        mcpServerIds: ['preset:@cherry/fetch', 'preset:@cherry/brave-search', 'preset:@cherry/sequentialthinking']
+        mcpServerIds: ['preset:@neutron/fetch', 'preset:@neutron/brave-search', 'preset:@neutron/sequentialthinking']
       })
     )
     const { result } = renderHook(() => useResourceAutoConfigure('assistant'))
@@ -92,27 +92,27 @@ describe('useResourceAutoConfigure', () => {
     })
 
     const offered = fetchGenerate.mock.calls.at(-1)![0].content
-    expect(offered).toContain('preset:@cherry/fetch')
+    expect(offered).toContain('preset:@neutron/fetch')
     // Brave Search needs an API key; sequential thinking is already installed and listed by its own ID.
-    expect(offered).not.toContain('preset:@cherry/brave-search')
-    expect(offered).not.toContain('preset:@cherry/sequentialthinking')
-    expect(draft?.mcpServerIds).toEqual(['preset:@cherry/fetch'])
+    expect(offered).not.toContain('preset:@neutron/brave-search')
+    expect(offered).not.toContain('preset:@neutron/sequentialthinking')
+    expect(draft?.mcpServerIds).toEqual(['preset:@neutron/fetch'])
   })
 
   it('installs picked featured servers once, active, and swaps in their new IDs', async () => {
-    installPreset.mockResolvedValue({ id: 'mcp-fetch-new', name: '@cherry/fetch' })
+    installPreset.mockResolvedValue({ id: 'mcp-fetch-new', name: '@neutron/fetch' })
     const { result } = renderHook(() => useResourceAutoConfigure('assistant'))
 
-    const ids = await result.current.installFeaturedMcpServers(['mcp-github', 'preset:@cherry/fetch'])
+    const ids = await result.current.installFeaturedMcpServers(['mcp-github', 'preset:@neutron/fetch'])
 
     expect(ids).toEqual(['mcp-github', 'mcp-fetch-new'])
-    expect(installPreset).toHaveBeenCalledWith({ body: { name: '@cherry/fetch', activate: true } })
+    expect(installPreset).toHaveBeenCalledWith({ body: { name: '@neutron/fetch', activate: true } })
   })
 
   it('fails when a featured server cannot be installed', async () => {
     installPreset.mockRejectedValue(new Error('npm offline'))
     const { result } = renderHook(() => useResourceAutoConfigure('assistant'))
 
-    await expect(result.current.installFeaturedMcpServers(['preset:@cherry/fetch'])).rejects.toThrow('npm offline')
+    await expect(result.current.installFeaturedMcpServers(['preset:@neutron/fetch'])).rejects.toThrow('npm offline')
   })
 })

@@ -68,18 +68,21 @@ export function getExtraHeaders(provider: Provider): Record<string, string> {
 }
 
 /**
- * Canonical bundled and managed providers retain Cherry's existing app
- * attribution. User-created providers can point at arbitrary hosts, where
- * these browser-style headers may be rejected as CSRF metadata. Keep explicit
- * user headers separate so a custom provider can still opt in through
- * `settings.extraHeaders`.
+ * 仅预置和托管供应商默认带应用标识。自定义端点可通过 extraHeaders 自行指定。
  */
 export function getProviderAppHeaders(provider: Provider): Record<string, string> {
   if (!provider.presetProviderId) return {}
 
   const isCanonicalProvider =
     provider.id === provider.presetProviderId || providerRegistryService.isRegistryProvider(provider.id)
-  return isCanonicalProvider ? defaultAppHeaders() : {}
+  if (!isCanonicalProvider) return {}
+  const headers = defaultAppHeaders()
+  if (!matchesPreset(provider, SystemProviderIds.openrouter)) return headers
+  return {
+    ...headers,
+    'X-OpenRouter-Title': new Headers(provider.settings?.extraHeaders).get('X-Title') ?? headers['X-Title'],
+    'X-OpenRouter-App-Visibility': 'hidden'
+  }
 }
 
 export function defaultHeaders(provider: Provider): Record<string, string> {

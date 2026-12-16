@@ -17,6 +17,23 @@ describe('BuiltinMcpServerSeeder', () => {
     return row
   }
 
+  it('keeps the installed Python server identity and approval rule on upgrade', async () => {
+    await insert({
+      name: '@cherry/python',
+      type: 'inMemory',
+      installSource: 'builtin',
+      isActive: true,
+      disabledAutoApproveTools: ['mcp__CherryPython__*']
+    })
+    const previous = await rowFor('@cherry/python')
+    new BuiltinMcpServerSeeder().run(dbh.db)
+    expect(await rowFor('@neutron/python')).toMatchObject({
+      id: previous.id,
+      isActive: true,
+      disabledAutoApproveTools: ['mcp__NeutronPython__*']
+    })
+  })
+
   it('repoints an installed flomo row at its HTTP endpoint', async () => {
     await insert({ name: BuiltinMcpServerNames.flomo, type: 'inMemory', installSource: 'builtin' })
 
@@ -25,7 +42,7 @@ describe('BuiltinMcpServerSeeder', () => {
     const row = await rowFor(BuiltinMcpServerNames.flomo)
     expect(row.type).toBe('streamableHttp')
     expect(row.baseUrl).toBe('https://flomoapp.com/mcp')
-    expect(row.headers).toEqual({ APP: 'Cherry Studio' })
+    expect(row.headers).toEqual({ APP: 'Neutron Studio' })
   })
 
   it('turns an installed in-memory mcp-auto-install row into the npx process it really is', async () => {
