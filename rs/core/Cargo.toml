@@ -1,0 +1,29 @@
+[package]
+name = "neutron-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+async-trait = "0.1"
+base64 = "0.22"
+bpe-openai = "0.3"
+chrono = { version = "0.4", features = ["serde"] }
+futures-util = "0.3"
+reqwest = { version = "0.12.28", default-features = false, features = ["stream", "json", "socks", "rustls-tls-native-roots", "system-proxy"] }
+rmcp = { version = "0.15.0", default-features = false, features = ["client", "base64", "server", "transport-streamable-http-client-reqwest"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+thiserror = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSData"] }
+objc2-pdf-kit = { version = "0.3", features = ["PDFDocument", "PDFPage"] }

@@ -1,0 +1,23 @@
+[package]
+name = "neutron-studio-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Neutron Studio RS for macOS"
+authors = ["Proton1917"]
+
+[dependencies]
+neutron-core = { path = "../core" }
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

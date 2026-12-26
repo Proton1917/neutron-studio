@@ -1,0 +1,5 @@
+/target/
+/public/python/
+/src-tauri/gen/
+/node_modules/
+/dist/

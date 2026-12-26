@@ -1,0 +1,410 @@
+import { invoke } from '@tauri-apps/api/core'
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, List, RefreshCw, Wrench } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+
+import { CodeBlock, Markdown } from '../messages/Markdown'
+
+import '../messages/messages.css'
+import { Button, IconButton } from '../shell'
+
+import './legacy.css'
+
+type Snapshot<T> = { data: T; wal: boolean }
+type Entry = {
+  id: string
+  name: string
+  archived: boolean
+  assistantId: string | null
+  modelId: string | null
+  modelName: string | null
+}
+type Catalog = { assistants: Entry[]; topics: Entry[]; wal: boolean }
+type Part =
+  | { kind: 'text' | 'thinking'; text: string }
+  | { kind: 'note'; label: string; text: string }
+  | {
+      kind: 'tool'
+      name: string
+      id: string
+      state: string
+      server: string | null
+      wire: string | null
+      reason: string | null
+      input: string | null
+      output: string | null
+      error: string | null
+    }
+type HistoryMessage = {
+  id: string
+  createdAt: number
+  role: 'assistant' | 'user' | 'system'
+  status: 'success' | 'pending' | 'error' | 'paused'
+  author: string | null
+  model: string | null
+  group: number
+  parts: Part[]
+}
+type Thread = {
+  active: string | null
+  selected: string | null
+  branches: { id: string; createdAt: number }[]
+  messages: HistoryMessage[]
+  total: number
+  pages: number
+}
+
+const toolStates: Record<string, string> = {
+  'input-streaming': '参数未完整',
+  'input-available': '已记录参数',
+  'approval-requested': '等待审批',
+  'approval-responded': '已审批',
+  cancelled: '已取消',
+  preliminary: '临时结果',
+  'output-available': '完成',
+  'output-denied': '已拒绝',
+  'output-error': '出错'
+}
+const statuses = { success: '', pending: '未完成', paused: '已暂停', error: '出错' }
+const walNotice = '旧版仍有写入日志，最新记录可能尚未显示。退出旧版后可刷新。'
+
+function ToolInput({ input }: { input: string }) {
+  // 只有单一 code 参数才拆出代码，保留含超时等额外字段的原始记录。
+  if (input.startsWith('{"code":')) {
+    try {
+      const args = JSON.parse(input)
+      if (typeof args.code === 'string' && Object.keys(args).length === 1) {
+        return <CodeBlock language="python" code={args.code} />
+      }
+    } catch {
+      /* 旧版可以只保存了半段参数。 */
+    }
+  }
+  return <pre>{input}</pre>
+}
+
+function Piece({ part }: { part: Part }) {
+  switch (part.kind) {
+    case 'text':
+      return <Markdown source={part.text} />
+    case 'thinking':
+      return (
+        <details>
+          <summary>思考过程</summary>
+          <Markdown source={part.text} />
+        </details>
+      )
+    case 'note':
+      return (
+        <div className="legacy-note">
+          {part.label}
+          {part.text && <pre>{part.text}</pre>}
+        </div>
+      )
+    case 'tool':
+      return (
+        <details className="msg-tool">
+          <summary className="msg-tool-title">
+            <Wrench size={14} />
+            <strong>
+              工具 · {part.server && `${part.server} · `}
+              {part.name}
+            </strong>
+            <span>{Object.hasOwn(toolStates, part.state) ? toolStates[part.state] : part.state || '状态未知'}</span>
+            <ChevronRight size={14} />
+          </summary>
+          <div className="msg-tool-body">
+            {part.id && <div className="msg-small">调用 ID　{part.id}</div>}
+            {part.wire && <div className="msg-small">调用名称　{part.wire}</div>}
+            {part.reason && (
+              <>
+                审批说明<pre>{part.reason}</pre>
+              </>
+            )}
+            {part.input !== null && (
+              <>参数{part.name === 'python_execute' ? <ToolInput input={part.input} /> : <pre>{part.input}</pre>}</>
+            )}
+            {part.output !== null && (
+              <>
+                结果<pre>{part.output}</pre>
+              </>
+            )}
+            {part.error && (
+              <>
+                错误<pre>{part.error}</pre>
+              </>
+            )}
+          </div>
+        </details>
+      )
+  }
+}
+
+function History({ topicId, wal }: { topicId: string; wal: boolean }) {
+  const history = useRef<HTMLElement>(null)
+  const [branchId, selectBranch] = useState<string | null>(null)
+  const [page, setPage] = useState(0)
+  const [result, setResult] = useState<Snapshot<Thread> | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let current = true
+    setResult(null)
+    setError('')
+    invoke<Snapshot<Thread>>('legacy_messages', { topicId, branchId, page }).then(
+      (value) => {
+        if (current) setResult(value)
+      },
+      (reason) => {
+        if (current) setError(String(reason))
+      }
+    )
+    return () => {
+      current = false
+    }
+  }, [topicId, branchId, page])
+  useLayoutEffect(() => {
+    const pane = history.current
+    if (pane && result && page === 0 && result.data.pages > 1) pane.scrollTop = pane.scrollHeight
+  }, [result, page])
+  if (error) return <p role="alert">{error}</p>
+  if (!result) return <p role="status">正在读取旧消息…</p>
+  const { branches, messages, active, selected, total, pages } = result.data
+  const index = branches.findIndex((b) => b.id === selected)
+  const changeBranch = (id: string) => {
+    selectBranch(id)
+    setPage(0)
+  }
+  const goToPage = (next: number) => {
+    selectBranch(selected)
+    setPage(next)
+  }
+  return (
+    <>
+      {!wal && result.wal && <p role="status">{walNotice}</p>}
+      <div className="legacy-nav">
+        {branches.length > 1 && (
+          <nav className="legacy-branches" aria-label="分支">
+            <IconButton
+              label="上一分支"
+              size="sm"
+              disabled={index <= 0}
+              onClick={() => changeBranch(branches[index - 1].id)}>
+              <ChevronLeft size={14} />
+            </IconButton>
+            <select aria-label="历史分支" value={selected ?? ''} onChange={(e) => changeBranch(e.target.value)}>
+              {branches.map((branch, i) => (
+                <option value={branch.id} key={branch.id}>
+                  分支 {i + 1}
+                  {active === branch.id ? '（旧版选中）' : ''} · {new Date(branch.createdAt).toLocaleString()}
+                </option>
+              ))}
+            </select>
+            <IconButton
+              label="下一分支"
+              size="sm"
+              disabled={index + 1 >= branches.length}
+              onClick={() => changeBranch(branches[index + 1].id)}>
+              <ChevronRight size={14} />
+            </IconButton>
+          </nav>
+        )}
+        <span>{total ? `共 ${total} 条消息` : '这个话题还没有消息'}</span>
+        {pages > 1 && (
+          <div className="legacy-pages">
+            {pages > 2 && (
+              <IconButton label="最早一页" size="sm" disabled={page + 1 >= pages} onClick={() => goToPage(pages - 1)}>
+                <ChevronsLeft size={15} />
+              </IconButton>
+            )}
+            <Button size="sm" disabled={page + 1 >= pages} onClick={() => goToPage(page + 1)}>
+              更早
+            </Button>
+            <span>
+              {pages - page} / {pages}
+            </span>
+            <Button size="sm" disabled={!page} onClick={() => goToPage(page - 1)}>
+              更晚
+            </Button>
+            {pages > 2 && (
+              <IconButton label="最新一页" size="sm" disabled={!page} onClick={() => goToPage(0)}>
+                <ChevronsRight size={15} />
+              </IconButton>
+            )}
+          </div>
+        )}
+      </div>
+      <section ref={history} className="legacy-history" aria-label="旧版消息" tabIndex={0}>
+        {messages.map((m) => (
+          <article
+            key={m.id}
+            className="msg-row"
+            data-role={m.role}
+            aria-label={m.role === 'user' ? '你' : m.role === 'system' ? '系统' : m.author || '助手'}>
+            {m.role !== 'user' && (
+              <header className="msg-line">
+                <span className="message-identity-pill message-assistant-pill">
+                  <strong>{m.role === 'system' ? '系统' : m.author || '助手'}</strong>
+                  {m.model && <span title={m.model}>{m.model}</span>}
+                </span>
+                {m.group > 0 && <span>回答组 {m.group}</span>}
+                <time>{new Date(m.createdAt).toLocaleString()}</time>
+              </header>
+            )}
+            <div className="msg-parts">
+              {m.parts.length ? m.parts.map((part, i) => <Piece key={i} part={part} />) : <p>无可显示的内容</p>}
+            </div>
+            {m.role === 'user' && (
+              <footer className="msg-line msg-actions">
+                <time>{new Date(m.createdAt).toLocaleString()}</time>
+              </footer>
+            )}
+            {m.status !== 'success' && (
+              <div className="msg-status" data-status={m.status}>
+                {Object.hasOwn(statuses, m.status) ? statuses[m.status] : m.status}
+              </div>
+            )}
+          </article>
+        ))}
+      </section>
+    </>
+  )
+}
+
+function entryLabel(entry: Entry) {
+  return (entry.archived ? '已归档 · ' : '') + (entry.name || '未命名话题')
+}
+
+export function Legacy() {
+  const [generation, refresh] = useState(0)
+  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [error, setError] = useState('')
+  const [assistant, setAssistant] = useState('')
+  const [topic, setTopic] = useState('')
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    let current = true
+    setCatalog(null)
+    setError('')
+    Promise.all([invoke<Snapshot<Entry[]>>('legacy_assistants'), invoke<Snapshot<Entry[]>>('legacy_topics')]).then(
+      ([a, t]) => {
+        if (current) setCatalog({ assistants: a.data, topics: t.data, wal: a.wal || t.wal })
+      },
+      (reason) => {
+        if (current) setError(String(reason))
+      }
+    )
+    return () => {
+      current = false
+    }
+  }, [generation])
+  const owner = catalog?.assistants.find((a) => a.id === assistant)
+  const filter = query.trim().toLocaleLowerCase()
+  const topics =
+    catalog?.topics.filter(
+      (t) => (!owner || t.assistantId === owner.id) && t.name.toLocaleLowerCase().includes(filter)
+    ) ?? []
+  const selected = topics.find((t) => t.id === topic)
+  const author = owner ?? catalog?.assistants.find((a) => a.id === selected?.assistantId)
+  const model = selected?.modelId ? selected : author
+  const chooseAssistant = (id: string) => {
+    setAssistant(id)
+    setTopic('')
+  }
+  return (
+    <div className="legacy">
+      <div className="legacy-nav">
+        {catalog && (
+          <>
+            {selected && (
+              <IconButton label="返回话题列表" onClick={() => setTopic('')}>
+                <List size={16} />
+              </IconButton>
+            )}
+            <select aria-label="旧版助手" value={owner?.id ?? ''} onChange={(e) => chooseAssistant(e.target.value)}>
+              <option value="">全部助手</option>
+              {catalog.assistants.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {entryLabel(a)}
+                </option>
+              ))}
+            </select>
+            <input
+              aria-label="筛选旧话题"
+              type="search"
+              placeholder="筛选话题"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setTopic('')
+              }}
+            />
+            <select
+              className="legacy-topic"
+              aria-label="旧版话题"
+              value={selected?.id ?? ''}
+              onChange={(e) => setTopic(e.target.value)}>
+              <option value="">{topics.length ? `选择话题（${topics.length}）` : '没有匹配的话题'}</option>
+              {topics.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {entryLabel(t)}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+        <IconButton label="刷新旧资料" onClick={() => refresh(generation + 1)}>
+          <RefreshCw size={15} />
+        </IconButton>
+      </div>
+      {error ? <p role="alert">{error}</p> : !catalog && <p role="status">正在读取旧资料…</p>}
+      {catalog?.wal && <p role="status">{walNotice}</p>}
+      {(author || model?.modelId) && (
+        <div className="legacy-note">
+          {author?.name}
+          {model?.modelId && (
+            <span>
+              　{selected?.modelId ? '话题模型' : '助手模型'}　
+              {model.modelName && model.modelName !== model.modelId
+                ? `${model.modelName}（${model.modelId}）`
+                : model.modelId}
+            </span>
+          )}
+        </div>
+      )}
+      {catalog && selected && <History key={selected.id} topicId={selected.id} wal={catalog.wal} />}
+      {catalog && !selected && (
+        <>
+          <div className="legacy-catalog">
+            <nav aria-label="助手列表">
+              <button
+                className="mac-resource-row"
+                aria-pressed={!owner}
+                data-selected={!owner}
+                onClick={() => chooseAssistant('')}>
+                全部助手
+              </button>
+              {catalog.assistants.map((a) => (
+                <button
+                  className="mac-resource-row"
+                  key={a.id}
+                  aria-pressed={owner === a}
+                  data-selected={owner === a}
+                  onClick={() => chooseAssistant(a.id)}>
+                  {entryLabel(a)}
+                </button>
+              ))}
+            </nav>
+            <nav aria-label="话题列表">
+              {topics.map((t) => (
+                <button className="mac-resource-row" key={t.id} onClick={() => setTopic(t.id)}>
+                  {entryLabel(t)}
+                </button>
+              ))}
+              {!topics.length && <p className="legacy-note">{filter ? '没有匹配的话题' : '暂无话题'}</p>}
+            </nav>
+          </div>
+          <p className="legacy-note">选择话题查看历史消息和工具记录。附件仅显示名称。</p>
+        </>
+      )}
+    </div>
+  )
+}

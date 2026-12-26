@@ -1,0 +1,11 @@
+{
+  "identifier": "main",
+  "description": "仅允许本地聊天窗口监听应用事件、拖动和双击缩放标题栏。",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
+}

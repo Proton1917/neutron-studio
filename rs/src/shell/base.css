@@ -1,0 +1,340 @@
+@import '../../../packages/ui/src/styles/contract.css';
+@import '../../../src/renderer/assets/styles/font.css';
+@import '../../../src/renderer/assets/styles/mac-materials.css';
+@import '../../../src/renderer/components/layout/GlassSelection.css';
+
+:root {
+  color-scheme: light;
+  --font-sans: var(--font-family);
+  --font-serif: var(--font-family-serif);
+  --font-mono: var(--code-font-family);
+}
+
+:root.dark {
+  color-scheme: dark;
+  /* The opaque reading surface is independent of the desktop behind the window. */
+  --background: var(--chat-message-well-solid);
+  --sidebar: var(--chat-message-well-solid);
+  --inline-code-foreground: var(--link);
+}
+
+body {
+  --shadow-popover: 0 10px 32px -6px var(--mac-glass-shadow), 0 2px 6px var(--mac-glass-shadow);
+  margin: 0;
+  font: 13px/1.5 var(--font-sans);
+  color: var(--foreground);
+  background-color: var(--background);
+  accent-color: var(--primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--primary) 26%, transparent);
+}
+
+:where(input, button, select, textarea) {
+  min-width: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}
+
+:where(button) {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+:where(button, summary, select, input:is([type='checkbox'], [type='radio'], [type='range'])) {
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:where(button, input, select, textarea):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:where(input:not([type='radio'], [type='checkbox'], [type='file'], [type='range']), textarea, select) {
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--input);
+  border-radius: 9px;
+  background: var(--card);
+}
+
+:where(select:not([multiple])) {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 32px;
+  padding-right: 28px;
+  background-image:
+    linear-gradient(45deg, transparent 44%, currentColor 45% 64%, transparent 65%),
+    linear-gradient(-45deg, transparent 44%, currentColor 45% 64%, transparent 65%);
+  background-size: 5px 6px;
+  background-position:
+    right 14px center,
+    right 10px center;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
+
+:where(input, textarea)::placeholder {
+  color: var(--foreground-tertiary);
+}
+
+:where(input, textarea, select):focus {
+  border-color: var(--ring);
+}
+
+:where(input, textarea, select)[aria-invalid='true'] {
+  border-color: var(--destructive);
+}
+
+:where(button, input, select, textarea, [tabindex], summary, a):focus-visible,
+body[os='mac']
+  :is(
+    .mac-glass-toolbar button,
+    button[data-slot='switch'],
+    button[data-ui~='chat.composer.action.pause']
+  ):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+:where(a) {
+  color: var(--link);
+}
+
+:where(code, pre, kbd, samp) {
+  font-family: var(--font-mono);
+}
+
+.rs-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 6px;
+  white-space: nowrap;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font: 13px/1.4 var(--font-sans);
+  color: var(--foreground);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rs-button:enabled:hover {
+    transition: background-color 120ms ease-out;
+  }
+}
+
+.rs-button[data-size='sm'] {
+  min-height: 28px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+
+.rs-button svg {
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.rs-button[data-variant='primary'] {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.rs-button[data-variant='destructive'] {
+  background: var(--destructive);
+  color: var(--destructive-foreground);
+}
+
+.rs-button[data-variant='ghost'] {
+  color: var(--muted-foreground);
+}
+
+.rs-button[data-variant='ghost']:enabled:is(:hover, :focus-visible, [aria-expanded='true'], [aria-pressed='true']) {
+  background-color: var(--accent);
+  color: var(--foreground);
+}
+
+.rs-button:is([data-variant='primary'], [data-variant='destructive']):enabled:is(:hover, :focus-visible) {
+  opacity: 0.86;
+}
+
+.rs-icon[data-size] {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.rs-icon[data-size='sm'] {
+  width: 28px;
+  height: 28px;
+}
+
+.rs-dialog {
+  color: var(--popover-foreground);
+  padding: 0;
+  border: none;
+  border-radius: 20px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 56px);
+  overflow: hidden;
+}
+
+.rs-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+body[os='mac'] .rs-dialog[data-slot='dialog-content'] {
+  background-color: color-mix(in srgb, var(--mac-glass-menu) 24%, var(--popover));
+  -webkit-backdrop-filter: var(--mac-glass-filter);
+}
+
+.rs-dialog::backdrop {
+  background: var(--mac-glass-shadow);
+}
+
+:root:not(.dark) .rs-dialog::backdrop {
+  background: color-mix(in srgb, var(--foreground) 24%, var(--mac-glass-shadow));
+}
+
+.rs-dialog > header,
+.rs-dialog > footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 14px 20px;
+}
+
+.rs-dialog > header {
+  padding: 12px 12px 8px 20px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.rs-dialog > header h2 {
+  font: 600 15px/1.5 var(--font-sans);
+  margin: 0 auto 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rs-dialog-body {
+  padding: 0 20px 20px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.rs-dialog > footer {
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+[data-slot='switch'] {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  transition-duration: 160ms;
+}
+
+[data-slot='switch'][aria-checked='true'] {
+  background-color: var(--primary);
+}
+
+[data-slot='switch-thumb'] {
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  border-radius: 50%;
+  transition-duration: 180ms;
+}
+
+[data-slot='switch'][aria-checked='true'] [data-slot='switch-thumb'] {
+  transform: translateX(18px);
+}
+
+.rs-segments {
+  display: inline-grid;
+  --glass-strip-x: 0;
+  --glass-strip-y: 0;
+  --glass-strip-width: 100%;
+  --glass-strip-height: 100%;
+}
+
+.rs-segments [data-glass-indicator] {
+  height: 100%;
+}
+
+.rs-segments label[data-glass-choice][data-state='active'] {
+  color: var(--popover-foreground);
+}
+
+.rs-segments label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding-inline: 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.rs-segments input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.rs-segments label:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.rs-button, [data-slot='switch'], [data-slot='switch-thumb']) {
+    transition: none;
+  }
+}
+
+body[os='mac'][data-webview-hidden]
+  :is(
+    .rs-button,
+    .mac-resource-row,
+    [data-slot='switch'],
+    [data-slot='switch-thumb'],
+    .rs-segments [data-glass-indicator]
+  ) {
+  transition: none;
+}

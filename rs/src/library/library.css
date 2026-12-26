@@ -1,0 +1,208 @@
+@import '../../../src/renderer/assets/styles/resource-navigation.css';
+
+.rs-library,
+.library-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.rs-library > .rs-segments {
+  margin: 8px 8px 9px;
+}
+
+.rs-library .rs-segments label {
+  min-height: 32px;
+  font: 14px var(--font-family-system);
+}
+
+.library-pane {
+  gap: 6px;
+  padding: 6px 6px 0;
+}
+
+.library-add,
+.library-search {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.library-add .rs-button:first-child {
+  flex: 1;
+  justify-content: start;
+  padding-left: 10px;
+  color: var(--foreground);
+}
+
+.library-search {
+  margin-top: 4px;
+  gap: 4px;
+}
+
+.library-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  transform: translateY(-50%);
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+
+.library-search input {
+  flex: 1;
+  height: 32px;
+  padding-left: 28px;
+  font-size: 12px;
+  border-color: var(--border-subtle);
+  background: var(--background-subtle);
+  -webkit-appearance: none;
+}
+
+.library-list {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 4px;
+}
+
+.library-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  padding-right: 4px;
+}
+
+.library-row:hover,
+.library-row:focus-within {
+  background-color: var(--mac-glass-row-hover-fill);
+}
+
+/* Keep the indicator on the focused button, including when focus moves to its actions. */
+body[os='mac'] .library-row.mac-resource-row:has(:focus-visible) {
+  outline: none;
+}
+
+.library-row > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: inherit;
+  min-height: 32px;
+  padding: 6px 10px;
+  line-height: 20px;
+  flex: 1;
+  text-align: left;
+}
+
+.library-row[data-selected='true'] > button:first-child {
+  font-weight: 600;
+}
+
+body[os='mac'] .library-pane .library-row.mac-resource-row[data-selected='true'] {
+  background-color: var(--mac-glass-row-selected-fill);
+  background-image: var(--mac-glass-row-sheen);
+  box-shadow: var(--mac-glass-row-shadow);
+}
+
+@media (hover: hover) {
+  .library-row:has([data-assistant-id]) {
+    position: relative;
+  }
+  .library-row:has([data-assistant-id]) .rs-icon {
+    position: absolute;
+    right: 4px;
+    top: 2px;
+  }
+  .library-row:has([data-assistant-id]) .rs-icon:nth-child(2) {
+    right: 32px;
+  }
+  .library-row:is(:hover, :focus-within) [data-assistant-id] {
+    padding-right: 60px;
+  }
+  .library-row:not(:hover, :focus-within) .rs-icon {
+    opacity: 0;
+  }
+}
+
+.library-row [data-assistant-id] span {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-row span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.library-editor,
+.library-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.library-row > input {
+  flex: 1;
+  height: 32px;
+  background: transparent;
+  font-weight: 600;
+}
+
+.library-editor {
+  gap: 16px;
+}
+
+.library-editor label {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.library-editor :is(input, textarea) {
+  padding: 9px 12px;
+  color: var(--foreground);
+  background: var(--accent);
+  font-size: 14px;
+  border-color: transparent;
+}
+
+.library-editor :is(input, textarea):focus {
+  border-color: var(--ring);
+}
+
+.library-editor textarea {
+  resize: vertical;
+  min-height: 80px;
+}
+
+.library-editor,
+.rs-library {
+  overflow-wrap: anywhere;
+}
+
+.library-editor small,
+.rs-library small,
+.rs-library [role='status'] {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.rs-library [role='status'] {
+  text-align: center;
+}
+
+.library-editor [role='alert'],
+.rs-library [role='alert'] {
+  margin: 0;
+  color: var(--error-subtle-foreground);
+  background: var(--error-subtle);
+  border: 1px solid var(--error-border);
+  border-radius: 8px;
+  padding: 8px;
+}

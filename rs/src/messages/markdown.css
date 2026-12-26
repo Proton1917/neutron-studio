@@ -1,0 +1,341 @@
+.rs-markdown {
+  min-width: 0;
+  line-height: 1.68;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.rs-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.6em 0 0.65em;
+  line-height: 1.35;
+  text-wrap: balance;
+  font-size: 1em;
+  font-weight: var(--font-weight-medium, 500);
+}
+
+.rs-markdown h1 {
+  border-bottom: 0.5px solid var(--border-subtle);
+  padding-bottom: 0.35em;
+  font-size: 1.6em;
+  font-weight: var(--font-weight-bold, 700);
+  line-height: 1.25;
+  letter-spacing: -0.016em;
+}
+
+.rs-markdown h2 {
+  font-size: 1.32em;
+  font-weight: var(--font-weight-bold, 700);
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+.rs-markdown h3 {
+  font-size: 1.15em;
+}
+.rs-markdown h5 {
+  font-size: 0.92em;
+}
+.rs-markdown h6 {
+  font-size: 0.85em;
+  letter-spacing: 0.02em;
+}
+.rs-markdown p {
+  white-space: pre-line;
+  text-wrap: pretty;
+}
+.rs-markdown :is(p, ul, ol) {
+  margin: 0.8em 0;
+}
+.rs-markdown p:has(+ ul, + ol) {
+  margin-bottom: 0.35em;
+}
+.rs-markdown ul {
+  list-style-type: disc;
+}
+.rs-markdown ol {
+  list-style-type: decimal;
+}
+.rs-markdown :is(ul, ol) {
+  padding-inline-start: 1.45em;
+}
+.rs-markdown li {
+  margin: 0.3em 0;
+  padding-inline-start: 0.15em;
+}
+.rs-markdown li::marker {
+  color: var(--foreground-tertiary);
+}
+.rs-markdown li > :is(ul, ol) {
+  margin: 0.35em 0 0.25em;
+}
+.rs-markdown li > p {
+  margin: 0.35em 0;
+}
+.rs-markdown li > p:first-child {
+  margin-top: 0;
+}
+.rs-markdown li > p:last-child {
+  margin-bottom: 0;
+}
+.rs-markdown ul.contains-task-list {
+  padding-inline-start: 0.15em;
+  list-style: none;
+}
+.rs-markdown li.task-list-item {
+  list-style: none;
+}
+.rs-markdown .task-list-item input {
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 0.45em;
+  vertical-align: middle;
+  accent-color: var(--primary);
+}
+.rs-markdown .md-table {
+  margin: 8px 0;
+}
+.rs-markdown .md-display {
+  margin: 1em 0;
+}
+.rs-markdown > :first-child {
+  margin-top: 0;
+}
+.rs-markdown > :last-child {
+  margin-bottom: 0;
+}
+.rs-markdown .md-link {
+  color: var(--link);
+}
+.rs-markdown blockquote {
+  margin: 1em 0;
+  padding: 0.75em 1em;
+  border-inline-start: 2px solid var(--primary);
+  background: var(--background-subtle);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  color: var(--muted-foreground);
+}
+.rs-markdown blockquote > :first-child {
+  margin-top: 0;
+}
+.rs-markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+.rs-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.5em 0;
+}
+
+.rs-markdown :is(.md-table, .md-display) {
+  display: block;
+  overflow: auto;
+  max-width: 100%;
+}
+.rs-markdown .md-inline > .katex {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 1px 2px;
+  margin-top: -2px;
+  vertical-align: middle;
+}
+.rs-markdown .md-tex {
+  white-space: pre-wrap;
+}
+.rs-markdown .katex-display {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+}
+.rs-markdown .katex-display > .katex {
+  display: inline-block;
+  vertical-align: middle;
+}
+.rs-markdown .katex-display > .katex > .katex-html > .tag {
+  position: static;
+  display: inline-block;
+  margin-inline-start: 1em;
+}
+.rs-markdown .katex span {
+  white-space: pre;
+}
+.rs-markdown .katex {
+  overflow-wrap: normal;
+}
+.rs-markdown table {
+  border-spacing: 0;
+  width: 100%;
+  min-width: 100%;
+  font-size: 0.92em;
+  line-height: 1.55;
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.rs-markdown :is(th, td) {
+  text-align: start;
+  vertical-align: top;
+  padding: 0.65em 0.75em;
+  overflow-wrap: break-word;
+}
+.rs-markdown :is(th, td):not(:last-child) {
+  border-right: 0.5px solid var(--border-subtle);
+}
+.rs-markdown :is(th, tbody tr:not(:last-child) td) {
+  border-bottom: 0.5px solid var(--border-subtle);
+}
+.rs-markdown th {
+  background: var(--background-subtle);
+  font-weight: var(--font-weight-medium, 500);
+}
+.rs-markdown :not(pre) > code {
+  font: 0.92em/1.45 var(--font-mono);
+  background: var(--inline-code);
+  color: var(--inline-code-foreground);
+  font-variant-ligatures: none;
+  padding: 0.12em 0.38em;
+  border: 0.5px solid var(--border-subtle);
+  margin: 0 0.08em;
+  white-space: break-spaces;
+  box-decoration-break: clone;
+  border-radius: 5px;
+}
+
+.md-code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 32px auto auto;
+  margin: 14px 0 12px;
+  border: 0.5px solid var(--border);
+  border-radius: 10px;
+  background: var(--background-subtle);
+  overflow: clip;
+  color: var(--foreground);
+  font: calc(var(--rs-message-font-size, 14px) - 1px)/1.6 var(--font-mono);
+  container-type: inline-size;
+}
+
+.md-code-heading,
+.md-code-tools,
+.md-code .rs-python-controls {
+  grid-area: 1 / 1;
+  align-items: center;
+  display: flex;
+  color: var(--muted-foreground);
+}
+.md-code-heading {
+  gap: 6px;
+  padding: 0 10px;
+  font: 500 12px/1 var(--font-sans);
+  text-transform: uppercase;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-bottom: 0.5px solid var(--border-subtle);
+}
+.md-code-tools {
+  align-self: center;
+  justify-self: end;
+  gap: 4px;
+  margin-right: 8px;
+}
+.md-code .md-code-tools .rs-icon {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  border-radius: 4px;
+}
+.md-code > pre {
+  grid-area: 2 / 1;
+  font: inherit;
+  font-variant-ligatures: none;
+  line-height: round(nearest, 1.6em, 1px);
+  overflow: auto;
+  padding: 8px 13px;
+  margin: 0;
+  tab-size: 4;
+}
+.md-code > pre > code {
+  font: inherit;
+  color: var(--cherry-code-foreground);
+}
+.md-code .rs-python {
+  display: contents;
+}
+.md-code .rs-python-controls {
+  align-self: center;
+  justify-self: end;
+  margin-right: 64px;
+  justify-content: end;
+  flex-wrap: nowrap;
+  gap: 6px;
+  font: 12px/1.5 var(--font-sans);
+}
+.md-code .rs-python-controls label {
+  order: -1;
+  gap: 4px;
+}
+.md-code .rs-python-controls .rs-button {
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  min-height: 24px;
+  padding: 0 6px;
+  border-radius: 4px;
+}
+.md-code .rs-python-controls .rs-button:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.md-code .rs-python-controls input {
+  width: 52px;
+  height: 22px;
+  padding: 0 4px;
+}
+.md-code .rs-python [role='status']:not(:empty) {
+  grid-area: 3 / 1;
+  margin: 0;
+  padding: 12px;
+  background: var(--muted);
+}
+@container (max-width: 390px) {
+  .md-code .rs-python-controls {
+    grid-area: 3 / 1;
+    width: 100%;
+    padding: 4px 8px;
+    margin: 0;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .md-code .rs-python [role='status']:not(:empty) {
+    grid-area: 4 / 1;
+  }
+}
+.md-code :is(.hljs-comment, .hljs-quote) {
+  color: var(--cherry-code-muted);
+}
+.md-code :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) {
+  color: var(--cherry-code-keyword);
+}
+.md-code :is(.hljs-string, .hljs-regexp, .hljs-template-tag) {
+  color: var(--cherry-code-string);
+}
+.md-code :is(.hljs-number, .hljs-literal, .hljs-attr) {
+  color: var(--cherry-code-constant);
+}
+.md-code :is(.hljs-type, .hljs-class) {
+  color: var(--cherry-code-type);
+}
+.md-code :is(.hljs-title, .hljs-function, .hljs-built_in) {
+  color: var(--cherry-code-function);
+}
+.md-code .hljs-tag {
+  color: var(--cherry-code-tag);
+}
+.md-code .hljs-addition {
+  color: var(--cherry-code-inserted);
+}
+.md-code .hljs-deletion {
+  color: var(--cherry-code-deleted);
+}

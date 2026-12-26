@@ -1,0 +1,269 @@
+.rs-mcp,
+.rs-mcp fieldset,
+.rs-mcp-fields {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.rs-mcp {
+  overflow-wrap: anywhere;
+}
+
+.rs-mcp fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rs-mcp-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 30%);
+}
+
+.rs-mcp label:not([data-glass-choice]) {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.rs-mcp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rs-mcp-row > select,
+.rs-mcp-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.rs-mcp p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+.rs-mcp p[role='alert'] {
+  color: var(--error);
+}
+
+.rs-mcp pre {
+  white-space: pre-wrap;
+  max-height: 16rem;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--background-subtle);
+  padding: 8px;
+  margin: 8px 0;
+}
+
+.rs-mcp textarea {
+  resize: vertical;
+}
+
+.rs-mcp-catalog {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.rs-mcp-tool,
+.rs-mcp-resource {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.rs-mcp-tool {
+  align-items: flex-start;
+}
+
+.rs-mcp fieldset[hidden] {
+  display: none;
+}
+
+.rs-mcp-details .rs-button {
+  max-width: 100%;
+  padding-inline: 6px;
+  white-space: normal;
+  text-align: left;
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.rs-mcp-details p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+}
+
+.rs-mcp-details:has([aria-expanded='true']) p {
+  display: block;
+}
+
+.rs-mcp-tool p,
+.rs-mcp-resource > :not(:first-child) {
+  margin-top: 6px;
+}
+
+.rs-mcp-tool code,
+.rs-mcp-actions > span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.rs-mcp-actions > span {
+  margin-left: auto;
+}
+
+.rs-mcp-actions {
+  flex-wrap: wrap;
+}
+
+.rs-mcp-heading {
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.rs-mcp-heading h2 {
+  margin: 0 auto 0 0;
+  font: 600 16px/1.5 var(--font-sans);
+}
+
+.rs-mcp-empty {
+  padding-block: 48px;
+  text-align: center;
+}
+
+.rs-mcp-server > .rs-button {
+  flex: 1;
+  justify-content: space-between;
+  padding: 8px;
+  color: var(--foreground);
+  font-size: 14px;
+}
+
+.rs-mcp-server > .rs-button > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rs-mcp-server > .rs-button > span:last-child {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.rs-mcp-tabs {
+  flex-wrap: wrap;
+}
+
+.rs-mcp-heading .rs-mcp-list-title {
+  margin: 0;
+}
+
+.rs-mcp-heading > [data-variant='primary'] {
+  margin-left: auto;
+}
+
+.rs-mcp label.rs-mcp-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+}
+
+.rs-mcp-filter select {
+  min-height: 28px;
+  padding-block: 2px;
+  font-size: 12px;
+}
+
+.rs-mcp-search {
+  width: min(220px, 100%);
+}
+
+.rs-mcp-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+.rs-mcp-empty svg {
+  color: var(--foreground-tertiary);
+}
+
+.rs-mcp-tool {
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.rs-mcp-resource code {
+  margin-left: 6px;
+  color: var(--foreground);
+}
+
+.rs-mcp .rs-mcp-actions {
+  justify-content: flex-end;
+}
+
+.rs-mcp-actions button[aria-label='移除服务'] {
+  margin-right: auto;
+  color: var(--destructive);
+}
+
+.rs-mcp-details > strong {
+  display: block;
+  margin-top: 12px;
+}
+
+.rs-mcp-parameters {
+  margin: 8px 0;
+  padding-inline: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.rs-mcp-parameters > div {
+  display: grid;
+  grid-template-columns: min(160px, 38%) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding-block: 8px;
+}
+
+.rs-mcp-parameters > div + div {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.rs-mcp-parameters dd {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+.rs-mcp-parameters dt {
+  font-weight: 500;
+}
+
+.rs-mcp-parameters dt span {
+  color: var(--error);
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+.rs-mcp-parameters code {
+  display: inline-block;
+  padding: 0 6px;
+  margin-right: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--background-subtle);
+  color: var(--foreground);
+}
+
+.rs-mcp-details summary {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}

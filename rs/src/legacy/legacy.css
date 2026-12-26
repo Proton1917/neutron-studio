@@ -1,0 +1,117 @@
+.legacy {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: min(720px, calc(100vh - 152px));
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.legacy-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--muted-foreground);
+}
+.legacy-nav select,
+.legacy-nav input {
+  flex: 1 1 132px;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.legacy-nav .legacy-topic {
+  flex-grow: 2;
+}
+.legacy-catalog {
+  display: grid;
+  grid-template-columns: min(32%, 232px) minmax(0, 1fr);
+  flex: 1;
+  min-height: 120px;
+  border-top: 1px solid var(--border-subtle);
+}
+.legacy-catalog nav {
+  overflow: auto;
+  padding: 8px;
+}
+.legacy-catalog nav:first-child {
+  border-right: 1px solid var(--border-subtle);
+}
+.legacy-catalog button {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: left;
+}
+.legacy-catalog button:hover {
+  background: var(--mac-glass-row-hover-fill);
+}
+.legacy-branches {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 310px;
+}
+.legacy-pages {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.legacy > p {
+  margin: 0;
+}
+.legacy [role='alert'] {
+  color: var(--error);
+}
+.legacy [role='status'],
+.legacy-note {
+  color: var(--muted-foreground);
+}
+.legacy-history {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  padding: 0 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.legacy-history article {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 12px 0;
+}
+.legacy-history .msg-tool-title::-webkit-details-marker {
+  display: none;
+}
+.legacy-history .msg-tool[open] .msg-tool-title > svg:last-child {
+  transform: rotate(90deg);
+}
+.legacy-history summary {
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.legacy-history summary:hover {
+  color: var(--foreground);
+}
+.legacy-history summary:focus-visible,
+.legacy-history:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.legacy-history details[open] > summary {
+  margin-bottom: 8px;
+}
+.legacy-history .msg-tool-body > pre,
+.legacy-note pre {
+  margin: 4px 0 8px;
+  padding: 8px 12px;
+  background: var(--background-subtle);
+  color: var(--foreground);
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow: auto;
+}

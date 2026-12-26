@@ -1,0 +1,271 @@
+use super::{DbResult, Invalid, Store, StoreError, library::select, search::searchable_text};
+use crate::{
+    model::{Attachment, Message, ModelConfig, Role, Segment, Status, ToolStatus, Turn},
+    recovery,
+};
+use rusqlite::{Connection, Params, params};
+use serde::{Deserialize, de::IgnoredAny};
+
+// Parents precede children. Sort only row IDs, keeping attachment payloads out of the sort.
+pub(super) const PATH_SQL: &str = "WITH RECURSIVE chain(seq,parent_id) AS (
+    SELECT rowid,parent_id FROM message WHERE id=?1
+    UNION ALL
+    SELECT m.rowid,m.parent_id FROM chain c JOIN message m ON m.id=c.parent_id
+ ) SELECT payload FROM message WHERE rowid IN (SELECT seq FROM chain) ORDER BY rowid";
+
+fn rows(db: &Connection, sql: &str, args: impl Params) -> DbResult<Vec<Message>> {
+    let mut query = db.prepare(sql)?;
+    let mut rows = query.query(args)?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        result.push(serde_json::from_str(
+            row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?,
+        )?);
+    }
+    Ok(result)
+}
+
+pub(super) fn insert(db: &Connection, message: &Message) -> DbResult<()> {
+    db.execute(
+        "INSERT INTO message(payload,searchable_text) VALUES (?1,?2)",
+        params![serde_json::to_string(message)?, searchable_text(message)],
+    )?;
+    Ok(())
+}
+
+// Avoid materializing the coordinator's private routes and tool output images for previous answers.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct HistoryRow {
+    role: Role,
+    awaiting_input: bool,
+    status: Status,
+    model: Option<ModelConfig>,
+    segments: Vec<HistoryPart>,
+    attachments: Vec<Attachment>,
+    rounds: Vec<Turn>,
+    pro: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct HistoryPart {
+    kind: String,
+    text: Option<String>,
+}
+
+impl From<HistoryRow> for Message {
+    fn from(row: HistoryRow) -> Self {
+        Self {
+            role: row.role,
+            status: row.status,
+            model: row.model,
+            segments: row
+                .segments
+                .into_iter()
+                .filter(|s| s.kind == "text")
+                .filter_map(|s| s.text.map(|text| Segment::Text { text }))
+                .collect(),
+            attachments: row.attachments,
+            rounds: row.rounds,
+            pro: row.pro.map(|_| serde_json::Value::Null),
+            ..Default::default()
+        }
+    }
+}
+
+pub(super) fn checkpoint(db: &Connection, message: &mut Message) -> DbResult<()> {
+    let previous = i64::try_from(message.revision).map_err(|_| Invalid("消息版本超出范围"))?;
+    message.revision += 1;
+    let changed = db.execute(
+        "UPDATE message SET payload=?1,searchable_text=?2
+         WHERE id=?3 AND revision=?4 AND topic_id=?5 AND parent_id IS ?6
+         AND role='assistant' AND role=(?1 ->> '$.role')
+         AND (NOT ?7 OR status IN ('streaming','approval','running')
+              OR EXISTS (SELECT 1 FROM topic WHERE id=?5 AND archived=0))",
+        params![
+            serde_json::to_string(message)?,
+            searchable_text(message),
+            message.id,
+            previous,
+            message.topic_id,
+            message.parent_id,
+            message.status.is_active()
+        ],
+    )?;
+    if changed == 0 {
+        return Err(Invalid("回答已变更、删除或话题已归档，请重新打开话题"));
+    }
+    Ok(())
+}
+
+pub(super) fn mark_unconfirmed_tools(message: &mut Message) {
+    for segment in &mut message.segments {
+        if let Segment::Tool { status, .. } = segment
+            && *status == ToolStatus::Running
+        {
+            *status = ToolStatus::Uncertain;
+            message.error = Some("工具执行结果未保存，请先核实是否已执行".into());
+        }
+    }
+}
+
+pub(super) fn recover_interrupted(db: &Connection) -> DbResult<()> {
+    for mut message in rows(
+        db,
+        "SELECT payload FROM message WHERE status IN ('streaming','approval','running')",
+        [],
+    )? {
+        message.status = Status::Interrupted;
+        message.error = Some("上次生成被中断，已保留最后一次保存的进度".into());
+        mark_unconfirmed_tools(&mut message);
+        checkpoint(db, &mut message)?;
+    }
+    Ok(())
+}
+
+impl Store {
+    /// Reserve a question and all its answers together. Regeneration reuses an existing question.
+    pub fn begin(&self, question: Option<&Message>, answers: &[Message]) -> Result<(), String> {
+        self.write(|db| {
+            let first = answers.first().ok_or(Invalid("请选择回答模型"))?;
+            let question_id = first.parent_id.as_deref().ok_or(Invalid("回答缺少原问题"))?;
+            let topic_id = &first.topic_id;
+            if let Some(user) = question {
+                if user.role != Role::User
+                    || user.id != question_id
+                    || user.topic_id != *topic_id
+                    || user.status.is_active()
+                {
+                    return Err(Invalid("问题和回答不匹配"));
+                }
+                super::branches::insert_question(db, user)?;
+            } else {
+                let exists: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM message WHERE id=?1 AND topic_id=?2 AND role='user'
+                         AND payload ->> '$.awaitingInput' IS NOT 1)",
+                    [question_id, topic_id],
+                    |row| row.get(0),
+                )?;
+                if !exists {
+                    return Err(Invalid("找不到原问题"));
+                }
+            }
+            for answer in answers {
+                if answer.role != Role::Assistant
+                    || answer.parent_id != first.parent_id
+                    || answer.topic_id != *topic_id
+                {
+                    return Err(Invalid("并行回答必须属于同一个问题"));
+                }
+                insert(db, answer)?;
+            }
+            let title = question
+                .map(|q| q.text().trim().chars().take(32).collect::<String>())
+                .unwrap_or_default();
+            let activated = db.execute(
+                "UPDATE topic SET active_leaf_id=?1,updated_at=?2,
+                   title=CASE WHEN active_leaf_id IS NULL AND title='新话题' AND ?3<>'' THEN ?3 ELSE title END
+                 WHERE id=?4 AND archived=0",
+                params![first.id, chrono::Utc::now().timestamp_millis(), title, topic_id],
+            )?;
+            if activated == 0 {
+                return Err(Invalid("请先恢复归档话题"));
+            }
+            select(db, topic_id)
+        })
+    }
+
+    pub fn save(&self, message: &mut Message) -> Result<(), String> {
+        let previous = message.revision;
+        let result = self.write(|db| checkpoint(db, message));
+        if result.is_err() {
+            message.revision = previous;
+        }
+        result
+    }
+
+    pub fn message(&self, id: &str) -> Result<Message, String> {
+        self.read(|db| {
+            rows(db, "SELECT payload FROM message WHERE id=?1", [id])?
+                .pop()
+                .ok_or(Invalid("找不到消息"))
+        })
+    }
+
+    pub fn messages(&self, topic_id: &str) -> Result<Vec<Message>, String> {
+        self.read(|db| {
+            rows(
+                db,
+                "SELECT payload FROM message WHERE topic_id=?1 ORDER BY rowid",
+                [topic_id],
+            )
+        })
+    }
+
+    pub fn path(&self, id: &str) -> Result<Vec<Message>, String> {
+        self.read(|db| {
+            let path = rows(db, PATH_SQL, [id])?;
+            if path.is_empty() {
+                return Err(Invalid("找不到消息"));
+            }
+            Ok(path)
+        })
+    }
+
+    /// Build the model context one row at a time, ending at the submitted question.
+    pub fn history(&self, question_id: &str, model: &ModelConfig) -> Result<Vec<Turn>, String> {
+        self.read(|db| {
+            let mut query = db.prepare(PATH_SQL)?;
+            let mut rows = query.query([question_id])?;
+            let mut turns = Vec::new();
+            let mut ends_at_question = false;
+            while let Some(row) = rows.next()? {
+                let prior: HistoryRow = serde_json::from_slice(
+                    row.get_ref(0)?.as_bytes().map_err(rusqlite::Error::from)?,
+                )?;
+                ends_at_question = prior.role == Role::User && !prior.awaiting_input;
+                recovery::append_history(&mut turns, &prior.into(), model, false)
+                    .map_err(StoreError::History)?;
+            }
+            if !ends_at_question {
+                return Err(Invalid("找不到原问题"));
+            }
+            Ok(turns)
+        })
+    }
+
+    pub fn delete_message(&self, id: &str) -> Result<(), String> {
+        self.write(|db| delete_subtree(db, id))
+    }
+}
+
+pub(super) fn delete_subtree(db: &Connection, id: &str) -> DbResult<()> {
+    let (topic_id, parent, archived): (String, Option<String>, bool) = db.query_row(
+        "SELECT m.topic_id,m.parent_id,t.archived FROM message m
+         JOIN topic t ON t.id=m.topic_id WHERE m.id=?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if archived {
+        return Err(Invalid("请先恢复归档话题"));
+    }
+    // Delete the subtree with one statement instead of recursive FK cascades (SQLite depth limit).
+    db.execute(
+        "WITH RECURSIVE subtree(id) AS (
+             SELECT ?1 UNION ALL
+             SELECT m.id FROM subtree s JOIN message m ON m.parent_id=s.id
+         ) DELETE FROM message WHERE id IN (SELECT id FROM subtree)",
+        [id],
+    )?;
+    db.execute(
+        "WITH RECURSIVE siblings(id,seq) AS (
+             SELECT id,rowid FROM message WHERE topic_id=?1 AND parent_id IS ?2
+             UNION ALL
+             SELECT m.id,m.rowid FROM siblings s JOIN message m ON m.parent_id=s.id
+         )
+         UPDATE topic SET active_leaf_id=COALESCE((SELECT id FROM siblings ORDER BY seq DESC LIMIT 1),?2)
+         WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM message WHERE id=topic.active_leaf_id)",
+        params![topic_id, parent],
+    )?;
+    Ok(())
+}

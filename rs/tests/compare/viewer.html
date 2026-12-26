@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+  <title>Neutron Studio · 界面对照</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --background: light-dark(#fdfcf9, #25231f);
+      --sidebar: light-dark(#f4f2ee, #201f1c);
+      --surface: light-dark(white, #393731);
+      --ground: light-dark(#e8e6e1, #171613);
+      --foreground: light-dark(#282622, #f4f2ec);
+      --muted: light-dark(#68645e, #bdb7ae);
+      --border: light-dark(#ddd9d2, #45423d);
+      --primary: light-dark(#a3472b, #ed9d81);
+      --selected: light-dark(#f7e3d9, #50372e);
+      --accent: #d97757;
+      font:
+        14px/1.45 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+      background: var(--background);
+      color: var(--foreground);
+      accent-color: var(--primary);
+    }
+    * {
+      box-sizing: border-box;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    body {
+      margin: 0;
+      display: grid;
+      grid-template-columns: 248px 1fr;
+      height: 100dvh;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      min-width: 0;
+      border: none;
+      border-radius: 8px;
+    }
+    button {
+      cursor: pointer;
+      background: transparent;
+      padding: 6px 11px;
+      white-space: nowrap;
+    }
+    input,
+    select {
+      padding: 7px 9px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    button:hover:enabled {
+      background-color: var(--ground);
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.48;
+    }
+    :focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: -2px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 17px;
+      line-height: 24px;
+    }
+    h2 {
+      font-size: 20px;
+      line-height: 1.25;
+    }
+    small,
+    .muted {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .warn {
+      color: var(--primary);
+    }
+    .flex,
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .row {
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    aside {
+      padding: 18px 12px 0;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    aside header {
+      padding: 0 6px;
+    }
+    aside svg {
+      color: var(--accent);
+    }
+    #filters {
+      display: grid;
+      gap: 6px;
+      grid-template-columns: 1fr 82px;
+    }
+    #filters input {
+      grid-column: 1/-1;
+      width: 100%;
+    }
+    #menu {
+      overflow: auto;
+      padding-bottom: 12px;
+      min-height: 0;
+    }
+    #menu p {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 12px 10px 4px;
+    }
+    #menu button {
+      width: 100%;
+      display: grid;
+      text-align: left;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      gap: 3px;
+      padding: 9px 10px;
+    }
+    #menu [aria-current='true'] {
+      background: var(--selected);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    #menu small {
+      font-weight: 400;
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+    }
+    main header,
+    footer {
+      padding: 14px 20px;
+      display: grid;
+      gap: 9px;
+    }
+    #title {
+      overflow-wrap: anywhere;
+    }
+    #drawer {
+      display: none;
+    }
+    #nav {
+      flex-shrink: 0;
+    }
+    #nav button {
+      background: var(--sidebar);
+      border-radius: 50%;
+      min-width: 34px;
+    }
+    .segment {
+      border-radius: 20px;
+      background: var(--sidebar);
+      padding: 3px;
+      gap: 0;
+    }
+    .segment button {
+      border-radius: 20px;
+      padding: 5px 14px;
+    }
+    .segment [aria-pressed='true'] {
+      background: var(--surface);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    #ratio {
+      padding: 0;
+      width: clamp(86px, 15vw, 220px);
+      cursor: ew-resize;
+    }
+    #fraction {
+      text-align: right;
+      min-width: 38px;
+    }
+    #ramp {
+      width: 110px;
+      height: 10px;
+      border-radius: 3px;
+      background: linear-gradient(90deg, #17151c, #953451 12.55%, #ed7748 37.65%, #fff4cb);
+    }
+    #stage {
+      flex: 1;
+      min-height: 200px;
+      padding: 12px;
+      background: var(--ground);
+      border-block: 1px solid var(--border);
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 6px 12px;
+    }
+    .pane {
+      grid-row: 1/-1;
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .caption {
+      text-align: center;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    .scroll {
+      overflow: auto;
+      display: flex;
+    }
+    .frame {
+      margin: auto;
+      position: relative;
+      flex: none;
+      isolation: isolate;
+    }
+    .frame > * {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: block;
+      user-select: none;
+      -webkit-user-select: none;
+      pointer-events: none;
+    }
+    .frame.swipe {
+      cursor: ew-resize;
+      touch-action: pan-y;
+      overflow: hidden;
+    }
+    #cut {
+      height: 100%;
+      width: 2px;
+      background: #fff;
+      border-inline: 1px solid #1a1611;
+      box-sizing: content-box;
+      transform: translateX(-50%);
+    }
+    #cut:after {
+      content: '↔';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 32px;
+      text-align: center;
+      line-height: 32px;
+      border-radius: 50%;
+      color: #fff;
+      background: #26231f;
+      border: 2px solid #fff;
+    }
+    #empty {
+      grid-row: 1/-1;
+      margin: auto;
+      text-align: center;
+    }
+    footer {
+      font-size: 13px;
+      gap: 5px;
+      overflow-wrap: anywhere;
+    }
+    #notes {
+      white-space: pre-line;
+    }
+    #veil {
+      position: fixed;
+      inset: 0;
+      background: #1115;
+      z-index: 2;
+      border-radius: 0;
+    }
+    @media (max-width: 900px) {
+      body {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        display: none;
+        position: fixed;
+        inset: 0 auto 0 0;
+        width: min(280px, 86vw);
+        z-index: 3;
+      }
+      body.open aside {
+        display: flex;
+      }
+      #drawer {
+        display: inline-block;
+        background: var(--sidebar);
+      }
+      main header,
+      footer {
+        padding: 12px;
+      }
+      h2 {
+        font-size: 17px;
+      }
+      .segment button {
+        padding-inline: 10px;
+      }
+    }
+  </style>
+  <body>
+    <button id="veil" aria-label="关闭状态目录" hidden></button>
+    <aside aria-label="对照目录">
+      <header>
+        <h1 class="flex">
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8">
+            <rect x="2" y="3" width="15" height="14" rx="3" />
+            <rect x="7" y="7" width="15" height="14" rx="3" />
+          </svg>
+          Neutron Studio
+        </h1>
+        <small>界面对照　2.3.5 与 RS</small>
+        <p class="muted" id="summary"></p>
+      </header>
+      <div id="filters">
+        <input id="query" type="search" placeholder="搜索状态、分组或输入" aria-label="搜索状态、分组或输入" />
+        <select id="filter" aria-label="筛选采集状态"></select>
+        <select id="width" aria-label="筛选窗口宽度">
+          <option value="">窗口</option>
+        </select>
+      </div>
+      <nav id="menu" aria-label="界面状态"></nav>
+    </aside>
+    <main>
+      <header>
+        <div class="row">
+          <div class="flex">
+            <button id="drawer" aria-expanded="false">目录</button>
+            <h2 id="title" aria-live="polite"></h2>
+          </div>
+          <nav id="nav" class="flex" aria-label="切换状态">
+            <button id="prev" title="上一项（←）" aria-label="上一项">←</button>
+            <span id="counter" class="muted"></span>
+            <button id="next" title="下一项（→）" aria-label="下一项">→</button>
+          </nav>
+        </div>
+        <div id="meta" class="muted"></div>
+        <div class="row" id="controls">
+          <div id="modes" class="segment flex" role="group" aria-label="对照方式">
+            <button title="叠放（1）">叠放</button>
+            <button title="拖动分隔线（2）">滑动</button>
+            <button title="逐像素差异热图（3）">差异</button>
+            <button title="并排查看（4）">并排</button>
+          </div>
+          <label id="adjust" class="flex">
+            <span id="left">原版</span><input type="range" id="ratio" min="0" max="100" value="50" />
+            <span id="right">RS</span><output id="fraction" for="ratio">50%</output>
+          </label>
+          <span id="legend" class="flex muted" hidden>通道差　0<i id="ramp"></i>255</span>
+          <div class="segment flex" role="group" aria-label="显示比例">
+            <button id="fit" title="适应窗口">适应</button>
+            <button id="native" title="按原始像素显示，一像素对应一 CSS 像素（Z）">原图 1∶1</button>
+          </div>
+        </div>
+      </header>
+      <section id="stage" aria-label="截图">
+        <div class="pane">
+          <div class="caption"></div>
+          <div class="scroll" tabindex="0"><div class="frame"></div></div>
+        </div>
+        <div class="pane">
+          <div class="caption"></div>
+          <div class="scroll" tabindex="0"><div class="frame"></div></div>
+        </div>
+        <p id="empty"></p>
+      </section>
+      <footer>
+        <strong id="status" class="warn" aria-live="polite"></strong>
+        <p id="notes"></p>
+        <div class="row muted">
+          <span id="hint"></span>
+          <span>← → 切换状态　1–4 切换视图　Z 切换比例</span>
+        </div>
+      </footer>
+    </main>
+    <!--CAPTURES-->
+    <script>
+      'use strict'
+      const el = (id) => document.getElementById(id)
+      const rows = JSON.parse(el('states').textContent)
+      const panes = [...document.querySelectorAll('.pane')]
+      const scrolls = [...document.querySelectorAll('.scroll')]
+      const frames = [...document.querySelectorAll('.frame')]
+      const modes = [...el('modes').children]
+      const ratio = el('ratio')
+      const labels = ['原版 2.3.5', 'RS']
+      const cut = document.createElement('div')
+      cut.id = 'cut'
+      let current,
+        visible,
+        selected = 0,
+        native = false,
+        images = [],
+        heat,
+        metrics,
+        revision = 0
+
+      function theme(image) {
+        return { light: '浅色', dark: '深色' }[image.theme] || image.theme
+      }
+      function details(image) {
+        return [theme(image), image.viewport?.join(' × '), image.scale && image.scale + '×'].filter(Boolean).join(' · ')
+      }
+      function category(row) {
+        if (!row.reason) return '可叠放'
+        if (row.old.size && row.rs.size) return '仅并排'
+        return row.rs.size ? '仅 RS' : row.old.size ? '仅原版' : '缺两图'
+      }
+      function filterRows() {
+        const q = el('query').value.trim().toLowerCase()
+        visible = rows.filter((row) => {
+          const width = el('width').value
+          return (
+            (!el('filter').value || category(row) === el('filter').value) &&
+            (!width || [row.old, row.rs].some((side) => side.viewport?.[0] === Number(width))) &&
+            [row.title, row.slug, row.group, row.old.input, row.rs.input, theme(row.old), theme(row.rs)]
+              .join(' ')
+              .toLowerCase()
+              .includes(q)
+          )
+        })
+        el('menu').replaceChildren()
+        let previous
+        for (const row of visible) {
+          if (row.group && row.group !== previous) {
+            const group = document.createElement('p')
+            group.textContent = row.group
+            el('menu').append(group)
+          }
+          previous = row.group
+          const button = document.createElement('button')
+          const info = document.createElement('small')
+          const badge = document.createElement('span')
+          badge.className = row.reason ? 'warn' : ''
+          badge.textContent = category(row)
+          info.append(details(row.old.size ? row.old : row.rs), badge)
+          button.append(row.title || row.slug, info)
+          button.title = row.slug
+          button.onclick = () => {
+            showDrawer(false)
+            openState(row)
+          }
+          el('menu').append(button)
+          row.button = button
+        }
+        if (!visible.length) el('menu').textContent = '没有匹配的状态'
+        openState(
+          visible.includes(current)
+            ? current
+            : visible.find((row) => !row.reason) || visible.find((row) => row.old.size || row.rs.size) || visible[0]
+        )
+      }
+      function showDrawer(open) {
+        document.body.classList.toggle('open', open)
+        el('veil').hidden = !open
+        el('drawer').setAttribute('aria-expanded', open)
+        if (open) current?.button.scrollIntoView({ block: 'nearest' })
+      }
+
+      function note(row) {
+        const lines = [row.note]
+        const planned = new Set()
+        for (const [i, side] of [row.old, row.rs].entries()) {
+          if (side.note) lines.push(labels[i] + ' · ' + side.note)
+          if (side.size) side.planned.forEach((field) => planned.add(field))
+        }
+        if (planned.size) lines.push([...planned].join('、') + '含清单预设值，未全部单独记录。')
+        if (!row.reason && !row.old.viewport) lines.push('未记录逻辑窗口，仅按原图尺寸对齐。')
+        return lines.filter(Boolean).join('\n')
+      }
+      async function openState(row) {
+        const ticket = ++revision
+        current?.button.removeAttribute('aria-current')
+        current = row
+        const pos = visible.indexOf(row)
+        el('prev').disabled = pos <= 0
+        el('next').disabled = !row || pos === visible.length - 1
+        el('counter').textContent = pos + 1 + ' / ' + visible.length
+        el('title').textContent = row ? row.title || row.slug : '无匹配项'
+        el('meta').textContent = row
+          ? [row.group, row.title && row.slug, row.old.input === row.rs.input && row.old.input]
+              .filter(Boolean)
+              .join('   ·   ')
+          : ''
+        el('notes').textContent = row ? note(row) : ''
+        el('hint').textContent = ''
+        el('status').textContent = row?.reason || ''
+        scrolls.forEach((s) => s.scrollTo(0, 0))
+        el('controls').hidden = true
+        panes.forEach((p) => (p.hidden = true))
+        frames.forEach((f) => f.replaceChildren())
+        images = []
+        heat = metrics = null
+        el('empty').hidden = false
+        el('empty').textContent = row ? '正在读取原图…' : '请更换筛选条件'
+        if (!row) return
+        row.button.setAttribute('aria-current', true)
+        row.button.scrollIntoView({ block: 'nearest' })
+        const pair = await Promise.all(
+          ['old', 'rs'].map(async (side, i) => {
+            const image = row[side]
+            if (!image.size) return null
+            const img = new Image()
+            img.alt = labels[i] + ' · ' + (row.title || row.slug)
+            img.src = 'data:image/png;base64,' + el(side + '-' + row.slug).textContent
+            try {
+              await img.decode()
+            } catch {
+              return null
+            }
+            return img.naturalWidth === image.size[0] && img.naturalHeight === image.size[1] ? img : null
+          })
+        )
+        if (ticket !== revision) return
+        images = pair
+        for (const [i, side] of [row.old, row.rs].entries()) {
+          if (!images[i] && side.size) {
+            delete side.size
+            row.reason = [row.reason, labels[i] + ' 无法解码原图'].filter(Boolean).join('，')
+            categories()
+            filterRows()
+            return
+          }
+        }
+        el('empty').hidden = images.some(Boolean)
+        el('empty').textContent = '此状态暂无可显示的截图'
+        el('controls').hidden = !images.some(Boolean)
+        display()
+      }
+
+      function makeHeatmap() {
+        const canvas = document.createElement('canvas')
+        canvas.width = images[0].naturalWidth
+        canvas.height = images[0].naturalHeight
+        canvas.setAttribute('role', 'img')
+        canvas.setAttribute('aria-label', '两图逐像素差异热图')
+        const ctx = canvas.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' })
+        const [a, b] = images.map((image) => {
+          ctx.clearRect(0, 0, canvas.width, canvas.height)
+          ctx.drawImage(image, 0, 0)
+          return ctx.getImageData(0, 0, canvas.width, canvas.height)
+        })
+        const stops = [
+          [0, 23, 21, 28],
+          [32, 149, 52, 81],
+          [96, 237, 119, 72],
+          [255, 255, 244, 203]
+        ]
+        const palette = Array.from({ length: 256 }, (_, d) => {
+          const i = stops.findIndex((s, i) => i && s[0] >= d)
+          const lo = stops[i - 1],
+            hi = stops[i]
+          return [1, 2, 3].map((c) => lo[c] + ((hi[c] - lo[c]) * (d - lo[0])) / (hi[0] - lo[0]))
+        })
+        let changed = 0
+        for (let i = 0; i < a.data.length; i += 4) {
+          let d = 0
+          for (let j = i; j < i + 4; ++j) d = Math.max(d, Math.abs(a.data[j] - b.data[j]))
+          if (d) ++changed
+          const color = palette[d]
+          a.data[i] = color[0]
+          a.data[i + 1] = color[1]
+          a.data[i + 2] = color[2]
+          a.data[i + 3] = 255
+        }
+        ctx.putImageData(a, 0, 0)
+        const total = canvas.width * canvas.height
+        metrics =
+          changed.toLocaleString() +
+          ' / ' +
+          total.toLocaleString() +
+          ' 像素有差异（' +
+          ((changed / total) * 100).toLocaleString('zh-CN', { maximumSignificantDigits: 4 }) +
+          '%）'
+        return canvas
+      }
+
+      function resize() {
+        if (!images.some(Boolean)) return
+        const pane = scrolls.find((_, i) => images[i])
+        const w = Math.max(...images.map((img) => img?.naturalWidth || 0))
+        const h = Math.max(...images.map((img) => img?.naturalHeight || 0))
+        const scale = native ? 1 : Math.min(1, pane.clientWidth / w, pane.clientHeight / h)
+        for (const frame of frames) {
+          frame.style.width = Math.floor(w * scale) + 'px'
+          frame.style.height = Math.floor(h * scale) + 'px'
+        }
+        for (const img of [...images, heat]) {
+          if (!img) continue
+          img.style.width = Math.floor((img.naturalWidth || w) * scale) + 'px'
+          img.style.height = Math.floor((img.naturalHeight || h) * scale) + 'px'
+        }
+        if (native && panes.every((p) => !p.hidden)) scrolls[1].scrollTo(scrolls[0].scrollLeft, scrolls[0].scrollTop)
+      }
+      function blend() {
+        el('fraction').textContent = ratio.value + '%'
+        if (!images[1]) return
+        const boundary = ratio.value + '%'
+        const opacity = ratio.value / 100
+        const additive = selected === 0 && CSS.supports('mix-blend-mode', 'plus-lighter')
+        images[0].style.opacity = additive ? 1 - opacity : Number(selected !== 0 || opacity < 1)
+        images[0].style.clipPath = selected === 1 ? 'inset(0 ' + (100 - ratio.value) + '% 0 0)' : ''
+        images[1].style.opacity = selected === 0 ? opacity : 1
+        images[1].style.mixBlendMode = additive ? 'plus-lighter' : ''
+        images[1].style.clipPath = selected === 1 ? 'inset(0 0 0 ' + boundary + ')' : ''
+        cut.style.left = boundary
+        cut.hidden = opacity === 0 || opacity === 1
+      }
+      function display() {
+        if (!images.some(Boolean)) return
+        const matched = images.every(Boolean) && !current.reason
+        const mode = matched ? selected : 3
+        modes.forEach((button, i) => {
+          button.disabled = !matched && i !== 3
+          button.setAttribute('aria-pressed', mode === i)
+        })
+        el('fit').setAttribute('aria-pressed', !native)
+        el('native').setAttribute('aria-pressed', native)
+        el('modes').hidden = !images.every(Boolean)
+        el('adjust').hidden = mode > 1
+        el('legend').hidden = mode !== 2
+        el('left').textContent = mode === 1 ? '左侧原版' : '原版'
+        el('right').textContent = mode === 1 ? '分界' : 'RS'
+        ratio.setAttribute('aria-label', mode === 1 ? '分隔线位置' : 'RS 不透明度')
+        for (let i = 0; i < 2; i++) {
+          const meta = i ? current.rs : current.old
+          const text = [
+            mode === 3 ? labels[i] : '原版 2.3.5 与 RS',
+            details(meta),
+            meta.size && meta.size.join(' × ') + ' px',
+            current.old.input !== current.rs.input && meta.input
+          ]
+          panes[i].hidden = !images[i] || (i === 1 && mode !== 3)
+          panes[i].firstElementChild.textContent = text.filter(Boolean).join(' · ')
+          frames[i].replaceChildren()
+        }
+        frames[0].classList.toggle('swipe', mode === 1)
+        if (mode === 2) {
+          try {
+            heat ??= makeHeatmap()
+            frames[0].append(heat)
+          } catch {
+            el('status').textContent = '浏览器无法读取完整画布。已保留两张原图。'
+            selected = 3
+            display()
+            return
+          }
+        } else if (mode === 3) {
+          images.forEach((img, i) => {
+            if (!img) return
+            img.style.opacity = 1
+            img.style.mixBlendMode = ''
+            img.style.clipPath = ''
+            frames[i].append(img)
+          })
+        } else {
+          frames[0].append(...images)
+          if (mode === 1) frames[0].append(cut)
+          blend()
+        }
+        el('hint').textContent = [
+          '拖动滑块调整 RS 的不透明度。两端分别显示原版和 RS。',
+          '拖动图中分隔线。左侧为原版，右侧为 RS。',
+          metrics + '。按浏览器解码的 sRGB 逐像素取 RGBA 最大通道差，含抗锯齿差异。',
+          images.every(Boolean) ? '左右两图使用相同比例。原图模式可同步滚动。' : '只显示已采集的原图。'
+        ][mode]
+        resize()
+      }
+
+      function moveCut(event) {
+        const rect = frames[0].getBoundingClientRect()
+        ratio.value = ((event.clientX - rect.left) / rect.width) * 100
+        blend()
+      }
+      frames[0].onpointerdown = (event) => {
+        if (!frames[0].classList.contains('swipe') || event.button !== 0) return
+        frames[0].setPointerCapture(event.pointerId)
+        moveCut(event)
+      }
+      frames[0].onpointermove = (event) => {
+        if (frames[0].hasPointerCapture(event.pointerId)) moveCut(event)
+      }
+      scrolls.forEach(
+        (s, i) =>
+          (s.onscroll = () => {
+            if (native && panes.every((p) => !p.hidden)) scrolls[1 - i].scrollTo(s.scrollLeft, s.scrollTop)
+          })
+      )
+      new ResizeObserver(resize).observe(el('stage'))
+      ratio.oninput = blend
+      el('prev').onclick = () => openState(visible[visible.indexOf(current) - 1])
+      el('next').onclick = () => openState(visible[visible.indexOf(current) + 1])
+      el('native').onclick = () => {
+        native = true
+        display()
+      }
+      el('fit').onclick = () => {
+        native = false
+        display()
+      }
+      modes.forEach(
+        (button, i) =>
+          (button.onclick = () => {
+            selected = i
+            display()
+          })
+      )
+      el('drawer').onclick = () => showDrawer(true)
+      el('veil').onclick = () => showDrawer(false)
+      matchMedia('(max-width:900px)').onchange = () => showDrawer(false)
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') showDrawer(false)
+        if (event.altKey || event.ctrlKey || event.metaKey || event.target.matches('input[type=search],select')) return
+        if (event.target === ratio && event.key.startsWith('Arrow')) return
+        const controls = { ArrowLeft: 'prev', ArrowRight: 'next', z: native ? 'fit' : 'native' }
+        const button = el(controls[event.key]) || modes[Number(event.key) - 1]
+        if (button && !button.closest('[hidden]')) {
+          event.preventDefault()
+          button.click()
+        }
+      })
+      function categories() {
+        const count = rows.filter((row) => !row.reason).length
+        el('summary').textContent = '共 ' + rows.length + ' 项 · ' + count + ' 项可叠放'
+        el('filter').replaceChildren(new Option('全部状态', ''))
+        for (const value of new Set(rows.map(category))) {
+          const n = rows.filter((r) => category(r) === value).length
+          el('filter').add(new Option(value + ' ' + n, value))
+        }
+      }
+      for (const value of new Set(rows.flatMap((r) => [r.old.viewport?.[0], r.rs.viewport?.[0]]))) {
+        if (value) el('width').add(new Option(value + '', value))
+      }
+      el('query').oninput = el('filter').onchange = el('width').onchange = filterRows
+      categories()
+      filterRows()
+    </script>
+  </body>
+</html>
