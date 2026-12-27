@@ -447,6 +447,7 @@
       }
       function category(row) {
         if (!row.reason) return '可叠放'
+        if (row.referenceOnly && row.old.size && row.rs.size) return '参考叠放'
         if (row.old.size && row.rs.size) return '仅并排'
         return row.rs.size ? '仅 RS' : row.old.size ? '仅原版' : '缺两图'
       }
@@ -457,7 +458,7 @@
           return (
             (!el('filter').value || category(row) === el('filter').value) &&
             (!width || [row.old, row.rs].some((side) => side.viewport?.[0] === Number(width))) &&
-            [row.title, row.slug, row.group, row.old.input, row.rs.input, theme(row.old), theme(row.rs)]
+            [row.title, row.slug, row.group, row.old.input, row.rs.input, row.rs.surface, theme(row.old), theme(row.rs)]
               .join(' ')
               .toLowerCase()
               .includes(q)
@@ -488,10 +489,12 @@
           row.button = button
         }
         if (!visible.length) el('menu').textContent = '没有匹配的状态'
+        const requested = visible.find((row) => row.slug === location.hash.slice(1))
         openState(
-          visible.includes(current)
-            ? current
-            : visible.find((row) => !row.reason) || visible.find((row) => row.old.size || row.rs.size) || visible[0]
+          requested ||
+            visible.find((row) => !row.reason) ||
+            visible.find((row) => row.old.size || row.rs.size) ||
+            visible[0]
         )
       }
       function showDrawer(open) {
@@ -522,13 +525,13 @@
         el('counter').textContent = pos + 1 + ' / ' + visible.length
         el('title').textContent = row ? row.title || row.slug : '无匹配项'
         el('meta').textContent = row
-          ? [row.group, row.title && row.slug, row.old.input === row.rs.input && row.old.input]
-              .filter(Boolean)
-              .join('   ·   ')
+          ? [row.group, row.rs.surface, row.old.input === row.rs.input && row.old.input].filter(Boolean).join('   ·   ')
           : ''
         el('notes').textContent = row ? note(row) : ''
         el('hint').textContent = ''
-        el('status').textContent = row?.reason || ''
+        el('status').textContent = row?.referenceOnly
+          ? '仅供定位差异。采集条件不同，请参照下方说明。'
+          : row?.reason || ''
         scrolls.forEach((s) => s.scrollTo(0, 0))
         el('controls').hidden = true
         panes.forEach((p) => (p.hidden = true))
@@ -538,6 +541,13 @@
         el('empty').hidden = false
         el('empty').textContent = row ? '正在读取原图…' : '请更换筛选条件'
         if (!row) return
+        if (location.hash.slice(1) !== row.slug) {
+          try {
+            history.replaceState(null, '', '#' + row.slug)
+          } catch {
+            // 部分浏览器不允许本地文件更改历史记录，保留截图浏览。
+          }
+        }
         row.button.setAttribute('aria-current', true)
         row.button.scrollIntoView({ block: 'nearest' })
         const pair = await Promise.all(
@@ -652,7 +662,7 @@
       }
       function display() {
         if (!images.some(Boolean)) return
-        const matched = images.every(Boolean) && !current.reason
+        const matched = images.every(Boolean) && (!current.reason || current.referenceOnly)
         const mode = matched ? selected : 3
         modes.forEach((button, i) => {
           button.disabled = !matched && i !== 3
@@ -765,7 +775,9 @@
       })
       function categories() {
         const count = rows.filter((row) => !row.reason).length
-        el('summary').textContent = '共 ' + rows.length + ' 项 · ' + count + ' 项可叠放'
+        const reference = rows.filter((r) => category(r) === '参考叠放').length
+        el('summary').textContent =
+          '共 ' + rows.length + ' 项 · ' + count + ' 项可叠放' + (reference ? ' · ' + reference + ' 项供参考' : '')
         el('filter').replaceChildren(new Option('全部状态', ''))
         for (const value of new Set(rows.map(category))) {
           const n = rows.filter((r) => category(r) === value).length
@@ -776,6 +788,7 @@
         if (value) el('width').add(new Option(value + '', value))
       }
       el('query').oninput = el('filter').onchange = el('width').onchange = filterRows
+      window.addEventListener('hashchange', filterRows)
       categories()
       filterRows()
     </script>

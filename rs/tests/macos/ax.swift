@@ -6,13 +6,14 @@ let bundleID = "com.proton1917.neutronstudio.rs"
 let usage = """
 rs-ax trust
 rs-ax PID tree [关键词]
-rs-ax PID press|timed-press|focus|select|scroll|hover 目标 [序号]
+rs-ax PID press|timed-press|focus|select|scroll|hover|show-menu 目标 [序号]
 rs-ax PID hover-title|escape
 rs-ax PID choose 下拉框 选项名 [序号]
 rs-ax PID set|replace 目标 文本 [序号]   （文本为 - 时读取标准输入）
 rs-ax PID resize 宽 高
+rs-ax PID fit 宽 高
 rs-ax PID capture 工作树内.context下的PNG绝对路径
-rs-ax PID menu 设置…|新建话题|搜索消息…|显示或隐藏侧栏|退出 Neutron Studio RS
+rs-ax PID menu 设置…|新建话题|搜索消息…|快捷助手…|文件库|旧版资料（只读）…|显示或隐藏侧栏|退出 Neutron Studio RS
 目标按名称、角色（如 AXTextArea）或 角色=名称 精确匹配。重名时序号从 1 开始。
 """
 
@@ -166,8 +167,8 @@ switch command {
 case "tree": guard args.count <= 3 else { fail(usage) }
 case "capture": guard args.count == 3 else { fail(usage) }
 case "hover-title", "escape": guard args.count == 2 else { fail(usage) }
-case "menu", "resize": break
-case "increment", "decrement", "press", "timed-press", "select", "scroll", "set", "replace", "focus", "hover", "choose":
+case "menu", "resize", "fit": break
+case "increment", "decrement", "press", "timed-press", "select", "scroll", "set", "replace", "focus", "hover", "choose", "show-menu":
     guard !query.isEmpty, (required...required + 1).contains(args.count) else { fail(usage) }
     if args.count > required, (Int(args[required]) ?? 0) < 1 { fail(usage) }
 default: fail(usage)
@@ -191,7 +192,7 @@ if let main = ax.read(kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementG
 var owner: pid_t = 0
 check(AXUIElementGetPid(window, &owner), "主窗口 PID")
 guard owner == pid else { fail("主窗口归属不符。") }
-if ["capture", "hover", "hover-title", "escape", "choose"].contains(command) {
+if ["capture", "hover", "hover-title", "escape", "choose", "show-menu"].contains(command) {
     guard window.read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole else { fail("目标不是 RS 的标准窗口。") }
 }
 let children = window.read(kAXChildrenAttribute) as? [AXUIElement] ?? []
@@ -216,8 +217,15 @@ if command == "escape" {
     }
     exit(0)
 }
-if command == "resize" {
+if command == "resize" || command == "fit" {
     guard args.count == 4, let w = Int(args[2]), let h = Int(args[3]), w >= 560, h >= 480 else { fail(usage) }
+    if command == "fit" {
+        guard let screen = NSScreen.screens.first else { fail("未能确定屏幕尺寸。") }
+        let work = screen.visibleFrame
+        guard w <= Int(work.width), h <= Int(work.height) + 1 else { fail("窗口尺寸超出可用范围。") }
+        var point = CGPoint(x: (work.midX - CGFloat(w) * 0.5).rounded(), y: screen.frame.maxY - work.maxY)
+        window.write(kAXPositionAttribute, AXValueCreate(.cgPoint, &point)!)
+    }
     var size = CGSize(width: w, height: h)
     window.write(kAXSizeAttribute, AXValueCreate(.cgSize, &size)!)
     exit(0)
@@ -225,7 +233,8 @@ if command == "resize" {
 
 if command == "menu" {
     let menus = ["设置…": "Neutron Studio RS", "退出 Neutron Studio RS": "Neutron Studio RS",
-                 "新建话题": "对话", "搜索消息…": "对话", "显示或隐藏侧栏": "窗口"]
+                 "文件库": "文件", "旧版资料（只读）…": "文件", "新建话题": "对话", "搜索消息…": "对话",
+                 "快捷助手…": "对话", "显示或隐藏侧栏": "窗口"]
     guard args.count == 3, let parent = menus[args[2]] else { fail(usage) }
     let items = ax.child(kAXMenuBarAttribute).read(kAXChildrenAttribute) as? [AXUIElement] ?? []
     guard let item = items.first(where: { $0.read(kAXTitleAttribute) as? String == parent }),
@@ -240,7 +249,7 @@ if command == "menu" {
 let fields = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
               kAXPlaceholderValueAttribute, kAXHelpAttribute, kAXEnabledAttribute, kAXFocusedAttribute,
               kAXSelectedAttribute, kAXChildrenAttribute] + (command == "tree" ? [kAXPositionAttribute, kAXSizeAttribute] : [])
-let editing = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
+let editing = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, kAXIncrementorRole]
 var matches: [AXUIElement] = []
 var foundWebArea = false
 let requested = args.count > required ? Int(args[required]) : nil
@@ -283,7 +292,7 @@ func walk(_ node: AXUIElement, depth: Int = 0, inWeb: Bool = false) {
     var names = values[2...5].compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }
     if names.contains("钥匙串管理") { return }
-    if web && (role == kAXSliderRole || role == kAXButtonRole) && command == "tree" {
+    if web && [kAXSliderRole, kAXButtonRole, kAXIncrementorRole].contains(role) && command == "tree" {
         if let number = node.read(kAXValueAttribute) as? NSNumber { names.append(number.stringValue) }
     } else if web && [kAXStaticTextRole, kAXPopUpButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role) {
         if let value = node.read(kAXValueAttribute) {
@@ -324,6 +333,7 @@ case "increment", "decrement":
     guard node.read(kAXRoleAttribute) as? String == kAXSliderRole else {fail("请指定 AXSlider。")}
     node.act(command == "increment" ? kAXIncrementAction : kAXDecrementAction)
 case "press": node.act(kAXPressAction)
+case "show-menu": node.act(kAXShowMenuAction)
 case "timed-press":
     let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
     node.act(kAXPressAction)
@@ -341,7 +351,13 @@ case "choose":
 case "set", "replace":
     let text = input ?? args[3]
     node.write(kAXFocusedAttribute, kCFBooleanTrue)
-    if command == "set" {
+    if node.read(kAXRoleAttribute) as? String == kAXIncrementorRole {
+        guard command == "set", let number = Int(text), (1...3600).contains(number)
+        else { fail("请输入有效的正整数。") }
+        node.write(kAXValueAttribute, NSNumber(value: number))
+        guard (node.read(kAXValueAttribute) as? NSNumber)?.intValue == number else { fail("回读数值与目标不一致。") }
+        exit(0)
+    } else if command == "set" {
         node.write(kAXValueAttribute, text as CFString)
     } else {
         guard let previous = node.read(kAXValueAttribute) as? String else { fail("无法读取输入框长度。") }

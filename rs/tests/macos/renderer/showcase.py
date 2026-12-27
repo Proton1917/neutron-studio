@@ -1,0 +1,136 @@
+"""在单个签名窗口中演示静态样本、文件和只读旧库。没有可用的模型端点。"""
+
+import argparse
+from contextlib import closing
+import importlib
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+from uuid import uuid4
+
+HERE = Path(__file__).resolve().parent
+TESTS = HERE.parents[1]
+sys.path[:0] = [str(TESTS / name) for name in ("compare", "compare/fixtures", "macos/matrix")]
+
+import evidence
+import legacy_flows
+from evidence import CONTEXT, Renderer, require
+from driver import EXE
+
+LAUNCHER = CONTEXT / "rs-launch"
+
+
+def initialize(folder):
+    writer = legacy_flows.prepare_legacy(folder)
+    try:
+        with closing(sqlite3.connect(folder / "neutron.sqlite3")) as db, db:
+            db.execute("PRAGMA temp_store=MEMORY")
+            db.executemany("INSERT INTO records VALUES ('preferences',?,?)", [
+                ("chat.message.confirm_delete", "true"), ("menu.presentation_mode", '"cherry"')
+            ])
+        os.environ.update(NEUTRON_RS_BACKGROUND="1", NEUTRON_RS_DATA_DIR=str(folder))
+        require(evidence.snapshot(evidence.profile())["topic"] == evidence.IDS["math"], "新样本当前话题错误")
+        return writer
+    except BaseException:
+        writer.close()
+        raise
+
+
+def quick(ui):
+    before = ui.state()
+    ui.ax("menu", "快捷助手…")
+    ui.wait("=~快捷助手", "AXButton=结束临时会话", "AXTextField")
+    path = ui.folder / ("quick-menu-" + uuid4().hex[:10])
+    path.mkdir(parents=True)
+    capture = json.loads(ui.ax("capture", path / "window.png"))
+    (path / "window.ax").write_text(ui.tree)
+    ui.press("结束临时会话")
+    ui.wait(*evidence.HOME, absent=("AXButton=结束临时会话",))
+    require(before == ui.state() and capture["pid"] == int(ui.pid), "快捷助手影响了原话题")
+    (path / "capture.json").write_text(json.dumps(dict(capture, executableMtimeNs=ui.build, selection=before)))
+
+
+def interact(pid, writer, proc):
+    print("签名静态实例", pid, flush=True)
+    print("命令 legacy、files、quick、tree、quit。静态对照可同时用 --run PID 操作此后台实例。", flush=True)
+    initial = EXE.stat()
+    while proc.poll() is None:
+        if not select.select([sys.stdin], [], [], 2)[0]:
+            continue
+        line = sys.stdin.readline()
+        if not line or line.strip() == "quit":
+            return
+        current = EXE.stat()
+        require(os.path.samestat(initial, current) and initial.st_mtime_ns == current.st_mtime_ns, "签名程序已变更")
+        key = line.strip()
+        try:
+            ui = Renderer(pid, inspect=key == "tree")
+            if key == "tree":
+                print(ui.tree, flush=True)
+            elif key == "legacy":
+                importlib.reload(legacy_flows).run(ui, writer)
+            elif key == "files":
+                import file_preview
+                importlib.reload(file_preview).run(ui)
+            elif key == "quick":
+                quick(ui)
+            else:
+                print("未知操作", flush=True)
+                continue
+            evidence.profile()
+            print("已完成", key, flush=True)
+        except (ValueError, RuntimeError, OSError, sqlite3.Error, subprocess.SubprocessError) as error:
+            print("未通过", key, error, flush=True)
+    raise RuntimeError("验收程序已结束")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--run", action="store_true")
+    mode.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    folder = CONTEXT / ("renderer-probe-legacy-" + uuid4().hex)
+    require(not folder.exists() and folder.resolve() == folder, "隔离目录不独立")
+    keep = False
+    try:
+        with closing(initialize(folder)) as writer:
+            env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(folder), CFFIXED_USER_HOME=str(folder),
+                       NEUTRON_RS_DATA_DIR=str(folder), NEUTRON_RS_BACKGROUND="1", TMPDIR=str(folder))
+            subprocess.run([LAUNCHER, "check"], env=env, check=True)
+            if args.check:
+                print("已核对公开新库、独立旧库和启动器。没有启动窗口。")
+                return
+            print("本轮隔离资料", folder, flush=True)
+            log = evidence.directory(EXE.stat().st_mtime_ns) / ("static-" + uuid4().hex[:10] + ".log")
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("x") as out:
+                proc = subprocess.Popen([LAUNCHER, "run"], env=env, stdout=subprocess.PIPE, stderr=out, text=True)
+                keep = True
+                try:
+                    require(select.select([proc.stdout], [], [], 25)[0], "未收到后台 PID")
+                    pid = int(proc.stdout.readline())
+                    require(pid > 1 and pid != proc.pid, "未取得独立 PID")
+                    interact(pid, writer, proc)
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                    status = proc.wait(timeout=20)
+                    proc.stdout.close()
+                    keep = status != 0 or "terminated=true observed_active=false" not in log.read_text()
+    finally:
+        if keep:
+            print("未确认后台正常退出，保留隔离资料", folder, flush=True)
+        elif folder.exists() and folder.resolve() == folder and folder.parent == CONTEXT:
+            shutil.rmtree(folder)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    main()

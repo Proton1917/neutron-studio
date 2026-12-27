@@ -141,8 +141,14 @@ class Protocols(Live):
             require(event["sent"] is (event["action"] != "slow"), "请求未结束或异常断开")
             require(event["model"] == self.model["model"] and event["protocol"] == self.wire
                     and event["router"] == (self.model["protocol"] == "openRouter"), "实际模型或协议错误")
-            if self.route == "router-flash":
-                require(event["pinned_deepseek"] and event["fallback_disabled"], "上游路由丢失")
+            if self.route in ("router-flash", "router-pin"):
+                policy = self.model.get("provider")
+                if policy is None:
+                    require("pinned_deepseek" not in event and "fallback_disabled" not in event, "默认上游被意外覆盖")
+                else:
+                    require(policy.get("only")==["DeepSeek"] and policy.get("allow_fallbacks") is False
+                            and event.get("pinned_deepseek") is True and event.get("fallback_disabled") is True,
+                            "上游路由丢失")
         answer, messages = self.saved()
         parent = messages[answer["parentId"]]
         more = stage == "followup"

@@ -1,7 +1,7 @@
 """在已启动的隔离 RS 上逐项采集对照图。
 
 先用 tests/compare/fixtures/seed.py --rs 创建隔离资料，按 tests/macos/README.md
-编译 rs-ax。只复用已分配的后台签名包 PID，设置 NEUTRON_RS_BACKGROUND=1 和相同的
+编译 rs-ax。只复用已启动的后台签名包 PID，设置 NEUTRON_RS_BACKGROUND=1 和相同的
 NEUTRON_RS_DATA_DIR。脚本不会启动、激活或退出应用，也不会打开系统文件面板。
 从工作树根目录执行 python3 -B rs/tests/macos/matrix PID --width 1160 --theme light
 --only math reasoning。默认运行全部静态状态，替换 .context/rs-notes/compare/rs
@@ -72,7 +72,7 @@ def main():
     parser.add_argument("--list", action="store_true", help="列出匹配的状态和输入")
     parser.add_argument("--check-profile", action="store_true", help="只核对隔离样本，不操作窗口")
     parser.add_argument("--resume", action="store_true", help="仅补缺失或记录不符的静态图，保留历史图片")
-    parser.add_argument("--wait-files", action="store_true", help="到附件组时停一次，等已排班人员添加三份样本后按回车")
+    parser.add_argument("--wait-files", action="store_true", help="到附件组时停一次，添加三份样本后按回车")
     args = parser.parse_args()
     batches = {}
     for item in states(None):
@@ -101,7 +101,7 @@ def main():
             print("检测到公开合成话题和配套 Python 统计代码。")
             return 0
         if os.environ.get("NEUTRON_RS_BACKGROUND") != "1":
-            parser.error("静态采集仅使用已分配的后台实例，请设置 NEUTRON_RS_BACKGROUND=1。")
+            parser.error("静态采集仅使用后台实例，请设置 NEUTRON_RS_BACKGROUND=1。")
         # 附件只添加一次。未确认该草稿时不反复切换窗口。
         groups = [(pair, {k: v for k, v in items.items() if (k == "draft-files") == files})
                   for files in (False, True) for pair, items in batches.items()]

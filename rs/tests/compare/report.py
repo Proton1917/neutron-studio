@@ -45,6 +45,10 @@ def capture(directory, item, side):
     extra = read_json(meta) if meta.exists() else {}
     image = {k: extra.get(k, item.get(k)) for k in CONDITIONS}
     image["note"] = extra.get("note", "")
+    if extra.get("executableMtimeNs") and extra.get("onscreen") is True:
+        image["surface"] = "签名窗口"
+    elif extra.get("hidden") and extra.get("surface") == "WKWebView.takeSnapshot":
+        image["surface"] = "离屏 WebKit"
     image["planned"] = [v for k, v in CONDITIONS.items() if k not in extra and k in item]
     view, scale = image["viewport"], image["scale"]
     if view is not None and not (isinstance(view, list) and len(view) == 2 and
@@ -74,9 +78,10 @@ def capture(directory, item, side):
     return image
 
 
-def state(directory, item):
+def state(directory, item, reference=None):
     row = {k: item.get(k, "") for k in ("slug", "title", "group", "note")}
-    old, rs = (capture(directory, item, side) for side in SIDES)
+    old = capture(reference or directory, item, "old")
+    rs = capture(directory, item, "rs")
     row.update(old=old, rs=rs)
     problems = [label + row[side]["error"] for side, label in SIDES.items() if row[side].get("error")]
     if "size" in old and "size" in rs:
@@ -87,12 +92,17 @@ def state(directory, item):
                 problems.append(label + ("记录不全" if None in (old[key], rs[key]) else "不同"))
         if item.get("comparable") is False:
             problems.append("采集记录指定仅并排")
+        elif (problems and all(side.get("error") in (None, "采集记录指定仅供参考") for side in (old, rs))
+              and all(old[k] is not None and old[k] == rs[k] for k in ("size", "viewport", "theme", "scale"))):
+            row["referenceOnly"] = True
+    elif "size" in rs and item.get("comparable") is False and old.get("error") == "未采集":
+        problems = ["2.3.5 的最小窗口宽度大于此尺寸，仅展示 RS。"]
     row["reason"] = "，".join(problems)
     return row
 
 
-def render(directory):
-    rows = [state(directory, item) for item in records(directory)]
+def render(directory, reference=None):
+    rows = [state(directory, item, reference) for item in records(directory)]
     start, end = (HERE / "viewer.html").read_text(encoding="utf-8").split("<!--CAPTURES-->")
     # 逐张嵌入，保留 PNG 原始字节，也避免 file:// 读取画布时触发跨域限制。
     output = directory / "index.html"
@@ -107,7 +117,8 @@ def render(directory):
                     if "size" not in row[side]:
                         continue
                     slug = row["slug"]
-                    png = directory / side / f"{slug}.png"
+                    source = reference if reference and side == "old" else directory
+                    png = source / side / f"{slug}.png"
                     f.write(f'<script type="image/png" id="{side}-{slug}">')
                     f.write(base64.b64encode(png.read_bytes()).decode("ascii"))
                     f.write("</script>\n")

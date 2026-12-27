@@ -7,20 +7,50 @@
 从工作树根目录编译 [后台启动器](../macos/launch.swift) 并运行预检。已有本工作树的最新启动器时可跳过编译。默认只核对 Apple 签名、arm64 架构、Swift 驱动、启动器、辅助功能权限、隔离设置和应用包体积，不打开窗口或监听端口。
 
 ```zsh
-export TMPDIR="$PWD/.context/tmp"
+source .context/env.sh
 mkdir -p "$TMPDIR"
 xcrun swiftc -target arm64-apple-macosx14 -warnings-as-errors \
   -module-cache-path "$TMPDIR/bench-cache" -o .context/rs-launch "$PWD/rs/tests/macos/launch.swift"
+python3 -B rs/tests/performance/test_driver.py -v
 python3 -B rs/tests/performance/run-rs.py --check
 ```
 
-执行 `python3 -B rs/tests/performance/run-rs.py --run` 会通过后台启动器启动一次签名应用。请使用已支持 `NEUTRON_RS_BACKGROUND=1` 的测试包。此模式配合独立资料目录使用，窗口放在普通窗口之下，仍可能显示在桌面上。启动器只观察本次返回的目标进程，在 `launch.log` 中记录该进程的激活和退出状态。脚本在计时终点发现应用到了前台会停止，启动器报告任何激活也会将本批作废。需要已有的辅助功能权限和空闲端口 18935，窗口可见时需要截图权限，不请求新权限。`--runs` 仅控制热调用取样次数。
+实际测量由签名包验收人员安排。工作树根目录先执行 `source .context/env.sh`，再运行以下命令。需要已解锁且具备辅助功能权限的本机会话，后台模式不主动激活应用，窗口仍可能显示。
 
-脚本在 `.context/tmp/` 下新建独立的用户目录、临时目录和测试资料。它通过 [seed.py](../compare/fixtures/seed.py) 写入唯一的本机直连模型，核对默认助手、浅色主题和 1160 × 780 网页区域。单次冷启动含首次建库，标为 `fresh_profile`。随后在同一个窗口预热一次，另测 5 轮。每轮用 [辅助功能驱动](../macos/README.md) 填入题目、按下发送、核对本机回放和成功保存的消息数。第二轮起先按下「新对话」。脚本退出时关闭自己启动的进程并清除测试资料。
+```zsh
+python3 -B rs/tests/performance/run-rs.py --run
+```
 
-每批在 `.context/rs-notes/performance/rs-<UTC时间>/` 保留包信息和逐次 JSONL。观察到屏幕上的主窗口时再保存初始空窗口和末次回答截图。所有轮次均完成且程序修改时间未变才生成 `medians.json`，注明每组样本数。预热行标有 `warmup: true`，不参加中位数。逐行 `frames` 分开记录原生窗口和网页尺寸。若冷启动的网页尺寸不符，保留初始实测值，标记 `viewport_matched: false`，热测前才调整并核实尺寸。RS 的 `press_to_request_ms`、`press_to_body_ms` 和 `press_to_done_ms` 从驱动发出 AXPress 前一刻起算，分别量到本机请求解析、正文首次出现和本轮完成。原版与 RS 的比较统一使用下文的 `latency_ms`。
+- 只启动一次本工作树的 RS 签名应用，全程核对进程创建时刻、PID、包路径及独立数据库锁。启动器只观察该目标，任一阶段发现目标激活，本批无效。使用 127.0.0.1:18935，拒绝认证头、工具和其他模型。退出时关闭该实例、回放与观察器，清理临时资料。不会调用旧版启动脚本。
+- 在 `.context/tmp/` 创建新的临时资料，使用 [seed.py](../compare/fixtures/seed.py) 的 rs-perf 配置和现有 SQLite 迁移预建一份空库。与原版 React [验收样本](../macos/renderer/evidence.py) 一样使用简体中文、浅色、100% 缩放，禁用自动命名。只给默认助手和初始空话题指定此模型，不预载长对话。冷启动包含原版前端及资料初始化，首次建表在启动前完成。
+- 从原版「打开全局搜索」「编辑助手」「已选模型」「新对话」、唯一的无名 AXTextArea 和「发送」确认入口。首个网页尺寸不是 1160 × 780 时保留实测结果并标注 `viewport_matched: false`，热测前调整至目标。若首次观察已就绪，冷启只给 `latency_upper_bound_ms`，有效样本数为零。
+- 一次预热后默认做 3 轮单题热调用，与历史有效轮数一致。用 AXValue 录入公开题目，按下发送，核对本机回放、实际模型与 SQLite 正文。第二轮起先按「新对话」。`press_to_request_ms`、`press_to_body_ms`、`press_to_done_ms` 从 AXPress 前一刻分别计到本机请求解析、正文首见和末行就绪。`--runs N` 同时调整热调用及交互重复次数。
+- 热测完成后，在同一窗口新建话题，逐轮发送 [公开样本](../compare/fixtures/sample.py) 中的 48 道等差数列求和题。回放服务每轮核对全部先前问答，每 8 轮输出进度，末尾从隔离 SQLite 逐条复核 96 条消息。建对话耗时不计入切换指标。默认合计 52 次本机合成请求。
+- 交互前预先启动观察器，记录 AXPress 至首次看到目标控件的时间。`topics`、`assistants` 分别检查话题搜索框和默认助手行。`short`、`long` 分别检查单轮末行 RS235DONE、第 48 轮提问及回答中的「由等差数列求和公式」，均须有输入框与发送按钮，再核对 SQLite 选中内容。窗口控件树、回执和截图只能说明采集时点的情况。
+- `idle` 在最后一次热调用后独立观察，`short`、`long` 在各自就绪后观察。各自记录第 3、4、5 秒的进程树 RSS。三次进程归属均足够时给中位数 `settled_rss_kib` 及极差 `rss_range_kib`，不能据此断言已达长期稳定值。单次冷启和每次热调用仍沿用原版第 3 秒读数。缺失角色只列观测值，不补零。
 
-指定 `NEUTRON_RS_AX_ONLY=1` 可关闭截图。无法截图或关闭截图时，仅保留公开测试资料的控件树，并标记 `screenshot: false`。此时不能确认视觉效果。
+每次执行在 `.context/rs-notes/performance/rs-<UTC时间>/` 保存 `bundle.json`、`launch.log`、`metrics.jsonl` 和关键状态的控件树。可截图时保留 PNG，检查 `onscreen` 区分实际显示与离屏。可设 `NEUTRON_RS_AX_ONLY=1` 关闭截图。完成完整流程且进程和包身份核对成功才写 `medians.json` 和 `comparison.json`。中断时以 `incomplete.json` 和已写的逐次记录定位，不能将部分样本当成整组结论。
+
+## 短答的定点 AX 观察
+
+```zsh
+source .context/env.sh
+python3 -B rs/tests/performance/run-rs.py --targeted --check
+python3 -B rs/tests/performance/run-rs.py --targeted --run --runs 3
+```
+
+定点模式在独立的 `.context/rs-notes/performance/rs-targeted-<UTC时间>/` 留原始记录。保留一次冷启、一次预热和三轮热调用，跳过侧栏和长对话。默认 `--run` 仍采用原有全树观察。两种模式都使用同一公开题目、响应内容和 `CLOCK_UPTIME_RAW`，输入沿用 AXValue。以下各项均从回放服务解析完整请求体的原始 `received_ns` 起算，包含服务端处理时间和进程间调度。按钮按下到该起点的耗时另记。
+
+- 正文首见 `first_body_ms` 要求目标网页内的 AXStaticText 含「【本机回放】」，末行首见 `last_line_ms` 要求含「RS235DONE」。两个文字节点均需有与网页相交的非空矩形。就绪时间 `latency_ms` 另要求输入框可用、发送按钮存在，沿用原有结束条件。读取这些时点后才做完整控件树复核。程序另核对隔离数据库中的实际问题和回答。
+- 发问前定位消息区域、网页和输入控件，订阅它们的 AX 变化。通知只唤醒检测，不能当作正文出现的凭据。无通知时每次检测后最多等 4 ms 再查，实际间隔还包含读取与系统调度。先用存在的发送按钮和不存在的末行校验 AX 文字查找。支持时 `method=ax_search`，否则查询「消息」区域的短答段落，跳过深层公式节点，记为 `message_region`。发问后 500 ms 仍未完整命中并转用消息区域时，记录 `search_fallback=true`。两种方法分开审阅。
+- `metrics.jsonl` 逐次列出订阅数、各类通知数、检查次数、读取失败数、首次检查相对起点的延迟及最长一次检测耗时。`bounds` 给出各事件最后一次确认未出现的检查起点与首次确认出现的读完时间。若第一轮已命中，只能给出从 0 到首次命中的上界，标记 `upper_bound_only`。就绪条件的下界也可由末行仍不存在的观察确定。单次回放一次写完，首段和末行可能在同一轮检查内到达，不能由读取顺序推断显示间隔。
+- `medians.json` 对排除预热后的样本，分别统计下界和上界的中位数、最宽观察区间和只能给上界的次数。这些区间描述 AX 探测分辨率，无法约束从屏幕绘制到辅助功能树更新的延迟。可见性限于 AX 内容与位置，实际像素、透明度和遮挡仍需另验。`comparison.json` 只并列旧读数，不用不同观察器推算提速。既有 2.3.5 没有定点数据。若独立安排两端同口径重测，手动命令也可将下文的 `warm` 换为 `observe`，目标缺少所需的 AX 能力时会明确失败。
+
+## 已有 2.3.5 基准的限制
+
+只读 `.context/old-profile/metrics.jsonl`，排除各组预热项后按字段重新计算中位数。没有原始文件时仍可独立测 RS。历史有效样本为 5 次冷启、3 次热调用。冷启中位数 4708.88 ms，进程创建至 Inspector 放行中位数为 3885.60 ms。RS 在后台启动、只采一次，两版隔离方式和可见性不同。不得把冷启动差值归因于框架或简单扣减后宣称日用提速。
+
+旧版热调用按相同回放首次解析至 AX 末行就绪的中位数为 75.71 ms，最后一次探测间隔中位数为 22.17 ms。比较文件保留两版数值、样本数和差异是否落入较大探测间隔。旧版没有同口径的侧栏、长短切换及连续内存采样。旧版记录来自独立批次，不代表当前同一时刻的负载。
 
 ## 准备两份隔离资料
 
@@ -46,7 +76,7 @@ xcrun swiftc -target arm64-apple-macosx14 -warnings-as-errors \
 
 ## 计时
 
-建议每版在同一进程中取五次热调用，保留原始值及中位数。冷启动按实际启动次数与建库情况分别报告。旧版若使用 Inspector，需注明等待首行断点与设置隔离路径等时间，无法直接推算日常启动耗时。窗口隐藏时只能报告能观察到的控件时序，不能据此推断首屏绘制耗时。关闭其他测试实例，避开打包构建和休眠。用 `target` 指定 `rs` 或 `2.3.5`，`profile` 为上表中的绝对路径，`pid` 为测试应用主进程 PID。
+历史基准采用一次预热和三次热调用，保留原始值及中位数。冷启动按实际启动次数与建库情况分别报告。旧版若使用 Inspector，需注明等待首行断点与设置隔离路径等时间，无法直接推算日常启动耗时。窗口隐藏时只能报告能观察到的控件时序，不能据此推断首屏绘制耗时。关闭其他测试实例，避开打包构建和休眠。用 `target` 指定 `rs` 或 `2.3.5`，`profile` 为上表中的绝对路径，`pid` 为测试应用主进程 PID。
 
 **冷启动**测量独立新进程，不清系统文件缓存。先运行以下命令，读到标准输出 `ready` 后启动测试应用，立刻向观察器标准输入写入应用 PID 和换行。也可在刚启动时直接把 `-` 换成 PID。数字 PID 模式不输出 `ready`。如果系统回传 PID 后的首次检查就已就绪，预先布置的 RS 观察器仅记录 `latency_upper_bound_ms`，不生成冷启动 `latency_ms`，有效次数为零。同一进程仍可继续热测。其余首次即就绪的样本拒收。
 

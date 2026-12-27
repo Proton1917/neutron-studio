@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
+  existsSync,
   globSync,
   lstatSync,
   mkdirSync,
@@ -14,6 +15,11 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 process.chdir(fileURLToPath(new URL('../../', import.meta.url)))
+const stdout = process.argv[2] === '--stdout'
+if (process.argv.length !== (stdout ? 3 : 2) || (stdout && process.stdout.isTTY)) {
+  throw new Error('用法为 node rs/scripts/source-archive.mjs [--stdout > 源码.tar.gz]')
+}
+
 function sourceFile(file) {
   if (realpathSync(file) !== process.cwd() + '/' + file || !lstatSync(file).isFile()) {
     throw new Error('源码文件不能是链接或特殊文件：' + file)
@@ -33,19 +39,78 @@ const exclude = [
   '**/{node_modules,target,dist,out,coverage,logs,local,test-results,playwright-report}/**',
   '**/*.local.*',
   '**/*.log.*',
-  '**/AGENTS.override.md',
-  'packages/ui/src/styles/theme.css'
+  '**/AGENTS.override.md'
 ]
 
-// Preserve paths used by Vite, actool and the legacy database and compaction tests.
+// Repacking an extracted tree must not consult an unrelated parent Git repository.
+const trees = [
+  'src/renderer',
+  'src/shared',
+  'src/preload',
+  'src/main/i18n/locales',
+  'packages',
+  'patches',
+  'resources/data',
+  'scripts/ui-contract',
+  'tests/__mocks__'
+]
+const inventory = '.context/renderer-files.json'
+const renderer = existsSync('.git')
+  ? execFileSync('git', ['ls-files', '-z', '--', ...trees], { encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean)
+  : JSON.parse(readFileSync(sourceFile(inventory), 'utf8'))
+// The RS compatibility module lives beside the original renderer, even before it is staged.
+const availability = 'src/renderer/utils/rsAvailability.ts'
+if (!renderer.includes(availability)) renderer.push(availability)
+const proDetails = 'src/renderer/components/chat/messages/frame/MessageProDetails.tsx'
+if (!renderer.includes(proDetails)) renderer.push(proDetails)
+const localPath =
+  /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.git|\.context|\.cache|node_modules|target|dist|local|coverage|logs)(?:\/|$)/i
+const localFile = /\.(?:local\..*|pem|key|p12|pfx|log|sqlite3?|db|whl)$/i
+for (const file of renderer) {
+  if (!trees.some((tree) => file.startsWith(tree + '/')) || localPath.test(file) || localFile.test(file)) {
+    throw new Error('原版源码清单含非交付路径：' + file)
+  }
+}
+
 const files = [
+  '.gitignore',
   'LICENSE',
   'README.md',
   'docs/DESIGN.md',
+  '.node-version',
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'tsconfig.json',
+  'vite.rs.config.ts',
+  'scripts/validation/postinstall.mjs',
+  ...renderer,
+  'src/main/data/services/utils/orderKey.ts',
+  'src/main/data/services/utils/keysetCursor.ts',
+  // Original renderer tests load these helpers and the shared Vitest config.
+  'config/tsconfig.web.json',
+  'config/tsconfig.node.json',
+  'config/vitest.config.ts',
+  'tests/renderer.setup.ts',
+  'tests/file-preview.setup.ts',
+  'electron.vite.config.ts',
+  'src/main/ai/utils/serializeError.ts',
+  'src/main/ai/voice/playbackState.ts',
+  'src/main/ai/voice/VoiceRuntimeError.ts',
+  'scripts/build/checkChunkExports.ts',
+  'scripts/build/checkReleaseNotes.ts',
+  'config/electron-builder.yml',
+  'resources/cherry-studio/release-history.json',
+  'native/external-app/build.cjs',
+  'native/pro-mode/build.cjs',
+  'native/python-scheduler/build.cjs',
   'rs/.gitignore',
+  'rs/scripts/environment.zsh',
   'rs/index.html',
   'rs/tsconfig.json',
-  'rs/vite.config.ts',
+  'rs/tsconfig.renderer.json',
   'rs/package.json',
   'rs/package-lock.json',
   'rs/Cargo.toml',
@@ -63,9 +128,10 @@ const files = [
   ...globSync(
     [
       'rs/README.md',
-      'rs/src/**/*.{ts,tsx,js,mjs,css}',
+      'rs/{bridge,src}/**/*.{ts,tsx,js,mjs,css,svg}',
       'rs/core/{src,tests}/**/*.{rs,sql,py}',
       'rs/src-tauri/src/**/*.rs',
+      'rs/src-tauri/examples/*.rs',
       'rs/src-tauri/capabilities/*.json',
       'rs/tests/**/*.{py,swift,mjs,html,md}'
     ],
@@ -77,45 +143,39 @@ const files = [
   'build/icon.png',
   'build/icons/128x128.png',
   icon + '/icon.json',
-  ...layers.map((file) => icon + '/Assets/' + file),
-  'packages/ui/LICENSE',
-  ...globSync('packages/ui/licenses/*.txt'),
-  ...globSync('packages/ui/src/styles/**/*.css', { exclude }),
-  ...['claude', 'deepseek', 'grok', 'openai'].map((name) => 'packages/ui/icons/models/light/' + name + '.svg'),
-  ...['anthropic', 'deepseek', 'grok', 'openai', 'openrouter'].map(
-    (name) => 'packages/ui/icons/providers/light/' + name + '.svg'
-  ),
-  ...['font', 'mac-materials', 'resource-navigation'].map((name) => 'src/renderer/assets/styles/' + name + '.css'),
-  'src/renderer/components/layout/GlassSelection.css',
-  'src/renderer/components/ModelSelector/ModelSelector.css',
-  'src/renderer/components/chat/messages/blocks/ThinkingEffect.css',
-  'src/renderer/utils/message/reasoningLines.ts'
+  ...layers.map((file) => icon + '/Assets/' + file)
 ]
   .map(sourceFile)
   .sort()
+for (const file of [
+  'src/renderer/windows/main/entryPoint.tsx',
+  'src/renderer/windows/main/index.html',
+  'packages/ui/src/styles/theme.css',
+  'rs/bridge/entry.ts',
+  'rs/bridge/contract.ts',
+  'rs/bridge/modules.ts',
+  'rs/bridge/runtime.ts',
+  'rs/bridge/python/PyodideService.ts'
+]) {
+  if (!files.includes(file)) throw new Error('缺少渲染入口或资源：' + file)
+}
 
 const name = 'Neutron-Studio-RS-' + version + '-source'
-const destination = resolve('.context/release')
+const destination = resolve(stdout ? '.context/tmp' : '.context/release')
 for (const dir of ['.context', destination]) {
   mkdirSync(dir, { recursive: true })
   if (!lstatSync(dir).isDirectory()) throw new Error('交付目录不能是符号链接。')
 }
 const archive = destination + '/' + name + '.tar.gz'
 const staging = mkdtempSync(destination + '/.source-')
-const bundle = staging + '/source.tar.gz'
+const bundle = stdout ? '-' : staging + '/source.tar.gz'
 try {
   // The acceptance scripts expect this path. Never archive the builder's own environment.
   mkdirSync(staging + '/.context')
-  writeFileSync(
-    staging + '/.context/env.sh',
-    `#!/bin/zsh
-export RS_ROOT="\${0:A:h:h}"
-export TMPDIR="$RS_ROOT/.context/tmp"
-export TMP="$TMPDIR" TEMP="$TMPDIR" PYTHONDONTWRITEBYTECODE=1
-export npm_config_cache="$RS_ROOT/.context/rs-npm" CARGO_HOME="$RS_ROOT/.context/rs-cargo"
-mkdir -p "$TMPDIR" "$RS_ROOT/.context/rs-notes"
-`
-  )
+  writeFileSync(staging + '/' + inventory, JSON.stringify(renderer))
+  writeFileSync(staging + '/.context/env.sh', '#!/bin/zsh\nsource "${0:A:h:h}/rs/scripts/environment.zsh"\n')
+  // bsdtar applies a leading -C to the entire stdin list unless a file argument precedes it.
+  const [first, ...rest] = files
   execFileSync(
     '/usr/bin/tar',
     [
@@ -137,15 +197,21 @@ mkdir -p "$TMPDIR" "$RS_ROOT/.context/rs-notes"
       '--no-recursion',
       '-s',
       ',^,' + name + '/,',
-      ...files,
+      '--null',
+      '-T',
+      '-',
+      first,
       '-C',
       staging,
-      '.context/env.sh'
+      '.context/env.sh',
+      inventory
     ],
-    { stdio: 'inherit' }
+    { input: rest.join('\0') + '\0', stdio: ['pipe', 'inherit', 'inherit'] }
   )
-  renameSync(bundle, archive)
-  process.stdout.write('已打包 ' + (files.length + 1) + ' 个源码及资源文件。\n' + archive + '\n')
+  if (!stdout) {
+    renameSync(bundle, archive)
+    process.stdout.write('已打包 ' + (files.length + 2) + ' 个源码及资源文件。\n' + archive + '\n')
+  }
 } finally {
   rmSync(staging, { recursive: true, force: true })
 }
