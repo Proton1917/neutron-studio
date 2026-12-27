@@ -17,6 +17,7 @@ pub struct Decoder {
     details: Vec<Value>,
     calls: BTreeMap<usize, Pending>,
     usage: Usage,
+    reasoning_reported: bool,
     pending_usage: Option<Usage>,
     reason: Option<String>,
     done: bool,
@@ -35,6 +36,7 @@ impl Decoder {
             details: Vec::new(),
             calls: BTreeMap::new(),
             usage: Usage::default(),
+            reasoning_reported: false,
             pending_usage: None,
             reason: None,
             done: false,
@@ -151,9 +153,10 @@ impl Decoder {
             .as_u64()
             .or_else(|| usage["prompt_cache_hit_tokens"].as_u64())
             .unwrap_or(self.usage.cached);
-        self.usage.reasoning = usage["completion_tokens_details"]["reasoning_tokens"]
-            .as_u64()
-            .unwrap_or(self.usage.reasoning);
+        if let Some(count) = usage["completion_tokens_details"]["reasoning_tokens"].as_u64() {
+            self.usage.reasoning = count;
+            self.reasoning_reported = true;
+        }
         self.usage.cost = usage["cost"].as_f64().or(self.usage.cost);
         Some(self.usage)
     }
@@ -265,6 +268,7 @@ impl Decoder {
             thinking: self.thinking,
             calls,
             usage: self.usage,
+            reasoning_reported: self.reasoning_reported,
             finish_reason: reason,
             truncated,
             raw,

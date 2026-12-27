@@ -20,6 +20,7 @@ export { setSharedCache } from './cache'
 type Updates = Partial<Preferences>
 type Listener = (key: Key, value: Preferences[Key]) => void
 const clipboardAtStartup = 'feature.quick_assistant.read_clipboard_at_startup'
+const remoteDebugging = 'BootConfig.app.remote_debugging.enabled'
 const defaults = {
   ...DefaultPreferences.default,
   [clipboardAtStartup]: false,
@@ -112,6 +113,7 @@ async function commit(updates: Updates) {
   for (const [key, value] of Object.entries(updates)) {
     checkKey(key)
     if (key === clipboardAtStartup && value !== false) throw new Error('RS 不会在打开快捷助手时读取剪贴板。')
+    if (key === remoteDebugging && value !== false) throw new Error('WKWebView 不支持 CDP。')
     if (value === undefined) throw new Error('偏好值不能为空。')
     if (isEqual(options[key], value)) continue
     if (containsCredential(key, value)) throw new Error('凭据不能保存到普通偏好中。')
@@ -119,6 +121,9 @@ async function commit(updates: Updates) {
     Object.assign(changes, { [key]: value })
   }
   if (!Object.keys(changes).length) return
+  if (changes['app.developer_mode.enabled'] && !options['app.user.id'] && !changes['app.user.id']) {
+    changes['app.user.id'] = crypto.randomUUID()
+  }
   const next = { ...options, ...changes }
   const stored = { ...changes }
   const remove: string[] = []
@@ -206,7 +211,16 @@ export function install(target: Bridge) {
     const stored = Object.fromEntries(Object.entries(saved).filter(([key]) => Object.hasOwn(defaults, key)))
     const menu = stored['menu.presentation_mode']
     document.documentElement.dataset.rsMenuMode = menu === 'cherry' || menu === 'native' ? menu : ''
-    options = { ...defaults, ...stored, ...providerFields(model, proxy, stored), [clipboardAtStartup]: false }
+    options = {
+      ...defaults,
+      ...stored,
+      ...providerFields(model, proxy, stored),
+      [clipboardAtStartup]: false,
+      [remoteDebugging]: false
+    }
+    if (options['app.developer_mode.enabled'] && !options['app.user.id']) {
+      await commit({ 'app.user.id': crypto.randomUUID() })
+    }
     await applyAppearance(options)
   })
   bridge.rpc('app.adjust_zoom', ({ delta, reset }) => adjustZoom(delta, reset))

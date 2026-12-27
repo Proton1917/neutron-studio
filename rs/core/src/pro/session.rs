@@ -26,6 +26,10 @@ pub(super) struct Session {
     summary_prompt: String,
     summary_usage: Usage,
     synthesis_usage: Usage,
+    #[serde(default)]
+    pub estimated_tokens: u64,
+    #[serde(default)]
+    pub incomplete_reasoning_usage: bool,
 }
 
 fn question(text: String) -> Turn {
@@ -72,11 +76,11 @@ impl Session {
         {
             return Err("协同推理必须沿用原模型和路由".into());
         }
-        if let Some(saved) = msg
-            .pro
-            .as_ref()
-            .filter(|v| !v.is_null() && v.as_object().is_none_or(|v| !v.is_empty()))
-        {
+        if let Some(saved) = msg.pro.as_ref().filter(|v| {
+            !v.is_null()
+                && v.as_object()
+                    .is_none_or(|v| v.keys().any(|key| key != "summaryModel"))
+        }) {
             let mut session: Self = serde_json::from_value(saved["state"].clone())
                 .map_err(|_| "协同推理检查点无法恢复，请重新生成")?;
             let coord = &mut session.coord;
@@ -128,6 +132,8 @@ impl Session {
             summary_prompt: String::new(),
             summary_usage: Usage::default(),
             synthesis_usage: Usage::default(),
+            estimated_tokens: 0,
+            incomplete_reasoning_usage: false,
         })
     }
 
@@ -159,9 +165,26 @@ impl Session {
             routes.push(view);
         }
         let mut view = json!({"routes":routes,"summaryUsage":self.summary_usage,"synthesisUsage":self.synthesis_usage});
+        let reported = msg
+            .usage
+            .reasoning
+            .saturating_sub(self.summary_usage.reasoning);
+        let final_count =
+            self.coord.stage == TurnStage::Finished && !self.incomplete_reasoning_usage;
+        if (final_count && reported > 0) || self.estimated_tokens > 0 {
+            let count = if final_count {
+                reported
+            } else {
+                self.estimated_tokens
+            };
+            view["thinkingTokens"] = json!({"count":count,"estimated":!final_count});
+        }
         if self.coord.stage != TurnStage::Finished
             || self.coord.all_routes_failed_without_progress()
         {
+            if let Some(model) = msg.pro.as_mut().and_then(|pro| pro.get_mut("summaryModel")) {
+                view["summaryModel"] = model.take();
+            }
             view["state"] = json!(self);
         }
         msg.pro = Some(view);
@@ -209,6 +232,19 @@ impl Session {
                 req.turns.extend_from_slice(&route.history);
             }
             Job::Summary(_) => {
+                // Older checkpoints used the main model. A null target explicitly disables summaries.
+                if let Some(target) = msg.pro.as_ref().and_then(|pro| pro.get("summaryModel")) {
+                    req.model = serde_json::from_value::<Option<ModelConfig>>(target.clone())
+                        .map_err(|_| "无法读取摘要模型")?
+                        .ok_or("未设置可用的摘要模型")?;
+                    req.model.max_tokens = Some(req.model.max_tokens.unwrap_or(480).min(480));
+                    if req.model.effort.is_some() || req.model.protocol == Protocol::DeepSeek {
+                        req.model.effort = Some("none".into());
+                    }
+                    req.model.tools = false;
+                    req.model.max_tool_rounds = 0;
+                    req.model.retries = 0;
+                }
                 req.turns.push(question(self.summary_prompt.clone()));
             }
             Job::Synthesis => {

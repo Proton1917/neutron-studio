@@ -8,7 +8,8 @@ const messages: Record<string, Record<RsFeature, string>> = {
   'zh-CN': {
     clipboard: 'RS 打开快捷助手时不会读取剪贴板。',
     dependencies: 'RS 不管理外部工具的安装和更新。MCP 可以使用已安装的程序。',
-    systemOptions: 'RS 暂不支持开机自启、切换硬件加速或阻止系统休眠。',
+    systemOptions: 'RS 暂不支持开机自启或切换硬件加速。',
+    cdp: '当前窗口使用 macOS 的 WKWebView，不支持 CDP。未开放调试端口。',
     dataManagement: 'RS 暂不支持备份恢复、迁移、重置或清理应用缓存。',
     backup: 'RS 暂不支持此备份方式。',
     voice: 'RS 暂不支持本地听写和语音朗读。',
@@ -22,7 +23,8 @@ const messages: Record<string, Record<RsFeature, string>> = {
   'zh-TW': {
     clipboard: 'RS 開啟快捷助手時不會讀取剪貼簿。',
     dependencies: 'RS 不管理外部工具的安裝和更新。MCP 可以使用已安裝的程式。',
-    systemOptions: 'RS 目前不支援開機自動啟動、切換硬體加速或阻止系統休眠。',
+    systemOptions: 'RS 目前不支援開機自動啟動或切換硬體加速。',
+    cdp: '目前視窗使用 macOS 的 WKWebView，不支援 CDP。未開放偵錯連接埠。',
     dataManagement: 'RS 目前不支援備份還原、移轉、重設或清除應用程式快取。',
     backup: 'RS 目前不支援此備份方式。',
     voice: 'RS 目前不支援本機聽寫和語音朗讀。',
@@ -36,7 +38,8 @@ const messages: Record<string, Record<RsFeature, string>> = {
   'en-US': {
     clipboard: 'RS does not read the clipboard when Quick Assistant opens.',
     dependencies: 'RS does not install or update external tools. MCP can use programs that are already installed.',
-    systemOptions: 'Launch at login, changing hardware acceleration and preventing sleep are unavailable in RS.',
+    systemOptions: 'Launch at login and changing hardware acceleration are unavailable in RS.',
+    cdp: 'This window uses macOS WKWebView, which does not support CDP. No debugging port is open.',
     dataManagement: 'Backup, restore, migration, reset and clearing the application cache are unavailable in RS.',
     backup: 'This backup method is unavailable in RS.',
     voice: 'Local dictation and read-aloud are unavailable in RS.',

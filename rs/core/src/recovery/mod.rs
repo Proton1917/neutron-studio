@@ -1,6 +1,7 @@
 //! Rebuild the provider view of a committed branch without editing its stored messages.
 
 mod tokenx;
+pub(crate) use tokenx::estimate_tokenx;
 
 /// OpenAI-compatible BPE. Other dialects use the legacy tokenx estimator locally.
 /// Provider-reported usage stays authoritative for billing.

@@ -29,11 +29,12 @@ import mcp_flows as mcp
 from live import PORT, body, now, require
 from checks import ROUTER
 from protocol_flows import set_pro
+from pro_stages import Stage, StageHandler, check_stages
 from sample import CONTEXT, FLASH, PROMPT
 from scenarios import Session
 from seed import isolated
 
-CASES = ("parallel", "pro", "branches")
+CASES = ("parallel", "pro", "stages", "branches")
 SLOW, FAST = "rs-slow", "rs-fast"
 PRO = "rs-pro::" + FLASH["model"]
 PRO_NAME = legacy.PRO_NAME
@@ -77,10 +78,13 @@ class Replay(legacy.Flow):
         checks = event["checks"]
         checks["chat"] = event["protocol"] == "chat"
         if self.scenario == "pro-drop":
-            checks["collaboration"] = request.get("reasoning") == {"effort": "max"}
-            if len(turns) > 1:
+            reply = super().choose(event, request, turns, names, serial)
+            if reply.action == "summary":
+                checks["quick_model"] = request.get("reasoning") == {"effort": "none"} and not names
+            else:
+                checks["collaboration"] = request.get("reasoning") == {"effort": "max"}
                 checks["prompt"] = turns[0].get("role") == "system" and turns[0].get("content", "").startswith(PROMPT)
-            return super().choose(event, request, turns, names, serial)
+            return reply
         checks["prompt"] = turns[0] == {"role": "system", "content": PROMPT}
         checks["plain"] = not names and not event["router"]
         if self.scenario == "branches":
@@ -195,6 +199,27 @@ def parallel(ui, models):
     flows.dismiss(ui, flows.MODEL)
 
 
+BRANCH_VIEW = "AXCheckBox=Pro 分支视图"
+PANEL = "AXButton=~协作 Pro · 分支 4"
+
+
+def toggle_view(ui, enabled, answer):
+    before = wire(ui)
+    with flows.settings(ui):
+        ui.press("通用")
+        ui.wait(BRANCH_VIEW, "AXCheckBox=启用开发者模式")
+        ui.action("scroll", BRANCH_VIEW)
+        value = lambda: '"1"' in next(ui.lines(BRANCH_VIEW))
+        require(value() != enabled, "分支视图的初始选择有误")
+        dev = '"1"' in next(ui.lines("AXCheckBox=启用开发者模式"))
+        ui.press(BRANCH_VIEW)
+        ui.wait(BRANCH_VIEW, condition=lambda: value() == enabled)
+        require(dev == ('"1"' in next(ui.lines("AXCheckBox=启用开发者模式"))), "切换视图改变了开发者模式")
+        take(ui, "pro-setting-" + ("on" if enabled else "off"), BRANCH_VIEW)
+    ui.wait("AXButton=~Reasoned", *(PANEL,) if enabled else (), absent=() if enabled else (PANEL,))
+    require(ui.saved()[0] == answer and wire(ui) == before, "切换分支视图改动了原回答或触发请求")
+
+
 def pro(ui, models):
     choose(ui, models[2])
     set_pro(ui, True, lambda: take(ui, "pro-enabled", "AXSlider", "=~强度"))
@@ -216,14 +241,14 @@ def pro(ui, models):
             and before["roundUsage"] == final["roundUsage"][:-1], "续写时原分支或路径状态发生变化")
     take(ui, "pro-continued", "=~因为 2 是偶素数", "AXButton=~443 Tokens", messages=[final])
     thought = "AXButton=~Reasoned"
-    ui.wait(thought)
+    ui.wait(thought, absent=(PANEL,))
+    require(len(list(ui.lines(thought))) == 1, "原版视图应只显示一个推理面板")
     ui.press(thought)
     take(ui, "pro-summary", "=~核实 2 是否为反例", "=~因为 2 是偶素数", messages=[final])
     ui.press(thought)
     ui.wait(absent=("=~核实 2 是否为反例",))
-    panel = "AXButton=~协作 Pro · 分支 4"
-    ui.wait(panel)
-    ui.press(panel)
+    toggle_view(ui, True, final)
+    ui.press(PANEL)
     routes = final["pro"]["routes"]
     controls = ["AXButton=~" + r["id"] + " · 推理步数 1 · " + ("完成" if r["status"] == "done" else "失败")
                 for r in routes]
@@ -231,9 +256,31 @@ def pro(ui, models):
     for control in controls:
         ui.press(control)
     take(ui, "pro-evidence", "=~503", "=~不成立", *("=~" + text for text in legacy.EVIDENCE), messages=[final])
-    ui.press(panel)
+    ui.press(PANEL)
     ui.wait(absent=controls)
+    toggle_view(ui, False, final)
+    take(ui, "pro-classic", thought, "=~因为 2 是偶素数", messages=[final])
     require(wire(ui) == receipt, "展开摘要或分路触发了额外请求")
+    set_pro(ui, False)
+
+
+def stages(ui, models):
+    choose(ui, models[2])
+    set_pro(ui, True)
+    submit(ui)
+    ui.wait(PAUSE, absent=(PANEL, "AXButton=~Reasoning"), condition=lambda: wire(ui)["requests"] == 4)
+    take(ui, "stage-before", PAUSE)
+    ui.wait("AXButton=~Reasoning", "=~核对素数定义", PAUSE, absent=(PANEL,), timeout=10)
+    take(ui, "stage-progress", "AXButton=~Reasoning", "=~核对素数定义")
+    label = "AXButton=~Reasoned"
+    ui.wait(label, "=~并非所有素数都是奇数", SEND, absent=(PANEL, PAUSE), timeout=12,
+            condition=lambda: ui.selected_status("complete"))
+    row = ui.saved()[0]
+    check_stages(row, wire(ui))
+    take(ui, "stage-done", label, "=~25 tokens", messages=[row])
+    ui.press(label)
+    take(ui, "stage-open", label, "=~核对素数定义", "=~核实偶数反例", messages=[row])
+    require(len(list(ui.lines(label))) == 1 and wire(ui)["requests"] == 7, "重读阶段摘要产生了多余面板或请求")
     set_pro(ui, False)
 
 
@@ -300,8 +347,9 @@ def run(ui, cases=None):
         for case in keys:
             print("执行协作用例", case, flush=True)
             with ui.server.lock:
-                ui.server.session = Replay("pro-drop" if case == "pro" else case)
-            {"parallel": parallel, "pro": pro, "branches": branches}[case](ui, models)
+                ui.server.RequestHandlerClass = StageHandler if case == "stages" else legacy.Receipts
+                ui.server.session = Stage() if case == "stages" else Replay("pro-drop" if case == "pro" else case)
+            {"parallel": parallel, "pro": pro, "stages": stages, "branches": branches}[case](ui, models)
             results[case] = wire(ui)
     except Exception:
         (ui.out / "pro-failure.ax").write_text(ui.tree)
@@ -342,7 +390,8 @@ def check():
     tools = [{"type": "function", "function": {"name": name}}
              for name in ("submit_candidate", "check_peers", "send_peer_message")]
     plan = [send(replay, flash, [prompt, question], tools=tools, **settings) for _ in range(4)]
-    plan.append(send(replay, flash, [{"role":"user", "content":"请站在单一思考者的视角"}], **settings))
+    plan.append(send(replay, flash, [{"role":"user", "content":"请站在单一思考者的视角"}],
+                     reasoning={"effort": "none"}, max_tokens=480))
     history = [prompt, question, {"role":"user","content":"多路并行深度探索 " + " ".join(legacy.EVIDENCE)}]
     plan.append(send(replay, flash, history, **settings))
     history.extend([{"role":"assistant","content":legacy.PREFIX}, {"role":"user","content":"继续"}])

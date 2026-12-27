@@ -152,6 +152,7 @@ const ProUsageSchema = z.object({
 
 /** Only published candidates and receipts cross the renderer boundary. */
 export const ProDetailsSchema = z.object({
+  thinkingTokens: ThinkingTokenCountSchema.optional(),
   routes: z
     .array(
       z.object({

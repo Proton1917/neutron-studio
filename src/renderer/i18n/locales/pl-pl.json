@@ -3247,6 +3247,7 @@
   "settings.developer.client_id": "Client ID",
   "settings.developer.enable_developer_mode": "Włącz tryb deweloperski",
   "settings.developer.help": "Po włączeniu trybu deweloperskiego można korzystać z funkcji śledzenia, aby przeglądać przepływ danych podczas wywoływania modelu. Zmiany zaczną obowiązywać po ponownym uruchomieniu aplikacji.",
+  "settings.developer.pro_branch_view": "Widok gałęzi trybu Pro",
   "settings.display.custom.css.label": "Niestandardowy CSS",
   "settings.display.custom.css.migration_notice": "Ten arkusz stylów został zmigrowany z v1 i jest obecnie wyłączony. Dostosuj go do v2, a następnie usuń pierwszy wiersz, aby go włączyć.",
   "settings.display.custom.css.placeholder": "/* Wklej niestandardowy CSS tutaj */",

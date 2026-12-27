@@ -94,7 +94,7 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
 
   const mentioned = request.mentionedModelIds
   if (mentioned && new Set(mentioned).size !== mentioned.length) throw new Error('同一个模型不能重复选择')
-  const { models, pro } = await resolveModels(
+  const { models, pro, proSummaryModel } = await resolveModels(
     {
       assistantId: topic.assistantId,
       topicModelId: topic.modelId,
@@ -122,6 +122,7 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
       topicId,
       models,
       pro,
+      ...(pro && { proSummaryModel }),
       text,
       attachments,
       toolNames,

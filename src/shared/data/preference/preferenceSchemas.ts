@@ -70,6 +70,7 @@ export interface PreferenceSchemas {
     'app.computer_use.approved_apps': string[]
     // redux/settings/enableDeveloperMode
     'app.developer_mode.enabled': boolean
+    'app.developer_mode.pro_branch_view': boolean
     // redux/settings/autoCheckUpdate
     'app.dist.auto_update.enabled': boolean
     // redux/settings/testChannel
@@ -685,6 +686,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'app.computer_use.agent_control.global_input': false,
     'app.computer_use.approved_apps': [],
     'app.developer_mode.enabled': false,
+    'app.developer_mode.pro_branch_view': false,
     'app.dist.auto_update.enabled': true,
     'app.dist.test_plan.channel': PreferenceTypes.UpgradeChannel.LATEST,
     'app.dist.test_plan.enabled': false,

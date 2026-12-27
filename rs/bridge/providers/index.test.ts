@@ -7,6 +7,7 @@ import { ProviderSchema } from '@shared/data/types/provider'
 import { resolveOpenAIProMode } from '@shared/utils/openAIProMode'
 
 import type { ModelConfig } from '../../src/types'
+import { resolveModels } from '../model'
 import * as preferences from '../preferences'
 import { createBridge } from '../runtime'
 import {
@@ -116,6 +117,39 @@ beforeEach(async () => {
     proxy: null
   }
   await open()
+})
+
+test('协作摘要优先使用指定的快速模型，失效时不把内容转交给其他模型', async ({ onTestFinished }) => {
+  const quick = {
+    ...base,
+    id: 'fast',
+    model: 'deepseek-flash',
+    name: 'Quick',
+    protocol: 'deepSeek' as const,
+    endpoint: 'https://api.deepseek.com',
+    maxTokens: 128
+  }
+  backend.settings.models.push(quick)
+  backend.records = { providers: {}, models: { [uid]: { proModeHarness: true } }, order: [] }
+  await open()
+  const choice = { uniqueModelId: uid, proModeModelId: uid }
+  let selected: string | null = 'deepseek::deepseek-flash'
+  const original = preferences.getPreference
+  const preference = vi
+    .spyOn(preferences, 'getPreference')
+    .mockImplementation((key) => (key === 'feature.quick_assistant.model_id' ? selected : original(key)))
+  onTestFinished(() => preference.mockRestore())
+  const result = await resolveModels(choice)
+  expect(result.models).toMatchObject([{ id: base.id, effort: 'max' }])
+  expect(result.proSummaryModel).toMatchObject({ id: 'fast', endpoint: quick.endpoint, maxTokens: 128, retries: 0 })
+  selected = 'deepseek::removed'
+  expect((await resolveModels(choice)).proSummaryModel).toBeNull()
+  selected = null
+  expect((await resolveModels(choice)).proSummaryModel?.id).toBe(base.id)
+  expect((await resolveModels({ uniqueModelId: uid })).proSummaryModel).toBeUndefined()
+  expect(
+    (await resolveModels({ ...choice, mentionedModelIds: [uid, 'deepseek::deepseek-flash'] })).proSummaryModel
+  ).toBeUndefined()
 })
 
 test('原有自定义配置与官方模型同名时按原 ID 取回端点，不补写此前未使用的版本路径', async () => {

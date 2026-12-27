@@ -48,7 +48,8 @@ vi.mock('react-i18next', () => ({
         'settings.developer.cdp.description': `Local tools can connect at ${options?.address}. Requires a restart.`,
         'settings.developer.cdp.port': 'CDP port',
         'settings.developer.cdp.invalid_port': 'Enter a whole-number port from 1 to 65534.',
-        'settings.developer.enable_developer_mode': 'Developer mode'
+        'settings.developer.enable_developer_mode': 'Developer mode',
+        'settings.developer.pro_branch_view': 'Pro branch view'
       }
       if (key === 'settings.proxy.test.success' && options?.route === 'settings.proxy.test.route.fallback')
         return key + ': ' + options.route
@@ -236,6 +237,16 @@ describe('GeneralSettings', () => {
     expect(
       await screen.findByText('settings.proxy.test.success: settings.proxy.test.route.fallback')
     ).toBeInTheDocument()
+  })
+
+  it('can show Pro branches without turning on developer mode or local automation', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<GeneralSettings />)
+    await user.click(screen.getByRole('switch', { name: 'Pro branch view' }))
+    rerender(<GeneralSettings />)
+    expect(screen.getByRole('switch', { name: 'Pro branch view' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Developer mode' })).not.toBeChecked()
+    expect(screen.queryByRole('switch', { name: 'Local automation (CDP)' })).not.toBeInTheDocument()
   })
 
   it('only exposes local automation after developer mode is enabled', async () => {

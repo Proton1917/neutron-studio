@@ -3193,6 +3193,7 @@
   "settings.developer.client_id": "ID klienta",
   "settings.developer.enable_developer_mode": "Zapnout režim vývojáře",
   "settings.developer.help": "Po zapnutí režimu vývojáře můžete použít funkci trasování a sledovat tok dat během volání modelu. Změny se projeví po restartu aplikace.",
+  "settings.developer.pro_branch_view": "Zobrazení větví režimu Pro",
   "settings.display.custom.css.label": "Vlastní CSS",
   "settings.display.custom.css.migration_notice": "Tato šablona stylů byla migrována z v1 a je momentálně vypnuta. Upravte ji pro v2 a poté odstraňte první řádek, abyste ji zapnuli.",
   "settings.display.custom.css.placeholder": "/* Sem napište vlastní CSS */",

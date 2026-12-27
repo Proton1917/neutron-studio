@@ -158,6 +158,8 @@ pub struct Completion {
     pub thinking: String,
     pub calls: Vec<ToolCall>,
     pub usage: Usage,
+    /// A missing reasoning count and an explicit zero require different display estimates.
+    pub reasoning_reported: bool,
     pub finish_reason: String,
     pub truncated: bool,
     pub raw: Value,

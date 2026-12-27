@@ -293,22 +293,24 @@ impl Engine {
         prepared: Option<PreparedHistory>,
     ) -> Result<(), String> {
         let model = answer.model.clone().ok_or("回答缺少模型信息")?;
-        let dir = self.dir.clone();
-        let route = model.clone();
-        let preferences = self.preferences.clone();
-        let (client, key) = provider_setup(control, move || {
-            let proxy = settings::load(&dir)?.proxy;
-            let rules = preferences.record("preferences", "app.proxy.bypass_rules")?;
-            let (client, _) = transport::client_for(
-                proxy.as_deref(),
-                rules.as_ref().and_then(|v| v.as_str()).unwrap_or_default(),
-                &route.endpoint,
-            )
-            .map_err(|e| e.to_string())?;
-            let key = settings::api_key(&dir, &route)?;
-            Ok::<_, String>((client, key))
-        })
-        .await?;
+        let connect = |route: &ModelConfig| {
+            let dir = self.dir.clone();
+            let route = route.clone();
+            let preferences = self.preferences.clone();
+            provider_setup(control, move || {
+                let proxy = settings::load(&dir)?.proxy;
+                let rules = preferences.record("preferences", "app.proxy.bypass_rules")?;
+                let (client, _) = transport::client_for(
+                    proxy.as_deref(),
+                    rules.as_ref().and_then(|v| v.as_str()).unwrap_or_default(),
+                    &route.endpoint,
+                )
+                .map_err(|e| e.to_string())?;
+                let key = settings::api_key(&dir, &route)?;
+                Ok::<_, String>((client, key))
+            })
+        };
+        let (client, key) = connect(&model).await?;
         let (history, mut initial) = match prepared {
             Some(previous) => (previous.turns, previous.first),
             None => (
@@ -327,14 +329,30 @@ impl Engine {
                 None => self.request_for(answer, &model, history, false)?,
             };
             note_compression(answer, count);
+            let secondary = tokio::sync::OnceCell::new();
             return pro::run_streamed(
                 base,
                 answer,
                 control.cancel.clone(),
                 |req, token, sink| {
-                    let client = &client;
-                    let key = &key;
-                    async move { provider::invoke(client, key, &req, token, sink).await }
+                    let primary = (&client, &key);
+                    let same_account = req.model.id == model.id
+                        && req.model.endpoint == model.endpoint
+                        && req.model.protocol == model.protocol;
+                    let secondary = &secondary;
+                    async move {
+                        let (client, key) = if same_account {
+                            primary
+                        } else {
+                            let (client, key) = secondary
+                                .get_or_init(|| connect(&req.model))
+                                .await
+                                .as_ref()
+                                .map_err(|e| TransportError::Protocol(e.clone()))?;
+                            (client, key)
+                        };
+                        provider::invoke(client, key, &req, token, sink).await
+                    }
                 },
                 |msg| self.checkpoint(msg),
             )

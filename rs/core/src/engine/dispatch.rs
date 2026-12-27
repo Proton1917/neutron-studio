@@ -17,6 +17,7 @@ pub struct ChatSubmission {
     pub attachments: Vec<Attachment>,
     pub models: Vec<ModelConfig>,
     pub pro: bool,
+    pub pro_summary_model: Option<ModelConfig>,
     pub system: Option<String>,
     pub max_messages: Option<usize>,
     pub tool_names: Option<Vec<String>>,
@@ -84,6 +85,10 @@ impl Engine {
                 return Err("模型原生 Pro 不能与协同推理同时启用".into());
             }
         }
+        let summary = input
+            .pro_summary_model
+            .as_ref()
+            .filter(|model| input.pro && check_model(model, &saved).is_ok());
         let mut waiting = self.waiting.lock().unwrap();
         let topic = self.store.topic(&input.topic_id)?;
         if topic.archived {
@@ -150,7 +155,14 @@ impl Engine {
         }
         for model in input.models {
             attachments::validate_model(&model, &question.attachments)?;
-            let mut answer = answer_for(&question, model, system.clone(), input.pro, group.clone());
+            let mut answer = answer_for(
+                &question,
+                model,
+                system.clone(),
+                input.pro,
+                summary,
+                group.clone(),
+            );
             answer.tool_names = input.tool_names.clone();
             answer.max_messages = input.max_messages.filter(|v| *v > 0);
             answers.push(answer);

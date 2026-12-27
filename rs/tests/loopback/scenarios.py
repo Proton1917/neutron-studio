@@ -96,9 +96,18 @@ class Session:
         if case in ("compare", "compare-mcp"):
             from compare_flow import compare
             return compare(self, event, turns, names, serial)
-        if case not in ("parallel", "text") and n > 1:
-            ok["route"] = all(event.get(k) == self.events[0].get(k)
+        prior = self.events[0] if n > 1 else None
+        pro = self.pro(ok, turns, names, serial) if case in ("pro", "pro-drop") else None
+        if pro and pro.action == "summary":
+            prior = next((item for item in self.events if item.get("action") == "summary"), None)
+            ok["summary_prompt"] = len(turns) == 1 and turns[0].get("role") == "user"
+            if self.limit is not None:
+                ok["limit"] = event["limit"] == min(self.limit or 480, 480)
+        if case not in ("parallel", "text") and prior:
+            ok["route"] = all(event.get(k) == prior.get(k)
                               for k in ("protocol", "model", "router", "limit"))
+        if pro:
+            return pro
         if case == "unsupported":
             ok["once"] = n == 1
             return Reply("unsupported", http=422)
@@ -125,8 +134,6 @@ class Session:
         if case == "compressed" and n == 2:
             event["compressed"] = "条历史记录摘录，仅作背景。" in encode(turns)
             ok["compressed"] = event["compressed"]
-        if case in ("pro", "pro-drop"):
-            return self.pro(ok, turns, names, serial)
         if case in ("slow", "thinking", "retry", "length", "missing"):
             if n == 1:
                 return {

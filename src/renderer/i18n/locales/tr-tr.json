@@ -3189,6 +3189,7 @@
   "settings.developer.client_id": "İstemci Kimliği",
   "settings.developer.enable_developer_mode": "Geliştirici Modunu Etkinleştir",
   "settings.developer.help": "Geliştirici modu etkinleştirildikten sonra, model çağrısı sırasındaki veri akışını görüntülemek için izleme özelliği kullanılabilir. Değişiklikler uygulama yeniden başlatıldıktan sonra geçerli olur.",
+  "settings.developer.pro_branch_view": "Pro dal görünümü",
   "settings.display.custom.css.label": "Özel CSS",
   "settings.display.custom.css.migration_notice": "Bu stil sayfası v1'den taşındı ve şu anda devre dışı. v2'ye uyarlayın, ardından etkinleştirmek için ilk satırı kaldırın.",
   "settings.display.custom.css.placeholder": "/* Özel CSS'yi buraya yerleştirin */",

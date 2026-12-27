@@ -17,6 +17,7 @@ from web_streams import wire, rows, active, await_row
 from evidence import prepare, require, IDS, ENTRY
 from live import body, loopback
 from pro_flows import Replay, PRO, PRO_NAME, SLOW, FAST, legacy
+from pro_stages import ANSWER, Stage, StageHandler, check_stages
 from sample import FLASH, HELPER
 
 PURPOSE = "proresume"
@@ -27,6 +28,8 @@ SPEED = """document.querySelector('button[aria-label="响应设置"]')"""
 SLIDER = """document.querySelector('[role=slider][aria-label="强度"]')"""
 BUTTONS = """[...document.querySelectorAll('button,[role=button]')].filter(b=>!b.disabled&&b.getAttribute('aria-disabled')!=='true'&&b.getClientRects().length)"""
 COMPOSER = "document.querySelector('.composer-tiptap')"
+SWITCH = "document.querySelector('[role=switch][aria-label=\"Pro 分支视图\"]')"
+PANEL = BUTTONS + ".find(b=>b.textContent.includes('协作 Pro') && b.textContent.includes('分支'))"
 SCREEN = """(()=>{
  const summary=b=>{const r=b.getBoundingClientRect();return {name:b.ariaLabel||b.textContent?.trim().slice(0,65),
  hittable:b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
@@ -147,7 +150,7 @@ def parallel(view, server, config, out):
     return pair
 
 
-def pro(view, server, config, out):
+def send_pro(view, server, config, out):
     press(view, SPEED)
     view.wait("!!" + SLIDER)
     key(view, SLIDER, "End")
@@ -156,11 +159,65 @@ def pro(view, server, config, out):
     key(view, SLIDER, "Escape")
     view.wait(SPEED + ".getAttribute('aria-expanded')==='false'")
     send(view, server, config)
+
+
+def stages(view, server, config, out):
+    send_pro(view, server, config, out)
+    wait_for(lambda: wire(server)["requests"] == 4)
+    time.sleep(1)
+    before = capture(view, server, out, "stage-before")
+    require("Reasoning" not in before["screen"]["text"] and not view.js("!!(" + PANEL + ")"),
+            "第一段摘要前出现多余面板")
+    branch_view(view, server, out, True)
+    branch_view(view, server, out, False)
+    view.wait("document.body.innerText.includes('核对素数定义') && document.body.innerText.includes('Reasoning')")
+    capture(view, server, out, "stage-progress")
+    final = await_row(view, "complete", ANSWER)
+    view.wait("document.body.innerText.includes('Reasoned') && document.body.innerText.includes('25 tokens')")
+    check_stages(final, wire(server))
+    capture(view, server, out, "stage-done")
+    return final
+
+
+def open_stages(view, server, out, key):
+    summary = BUTTONS + ".filter(b=>b.textContent.includes('Reasoned'))"
+    view.wait(summary + ".length===1")
+    press(view, summary + "[0]")
+    view.wait("document.body.innerText.includes('核对素数定义') && document.body.innerText.includes('核实偶数反例')")
+    view.wait("document.querySelectorAll('.message-assistant .katex').length===5")
+    capture(view, server, out, key)
+
+
+def pro(view, server, config, out):
+    send_pro(view, server, config, out)
     interrupted = await_row(view, "interrupted", legacy.PREFIX, 15)
     view.wait("!!" + named("继续生成"))
     capture(view, server, out, "pro-interrupted")
     legacy.check_pro(interrupted, wire(server), False)
     return interrupted
+
+
+def branch_view(view, server, out, enable):
+    receipt, before = wire(server), active(view)
+    press(view, named("设置"))
+    press(view, named("通用"))
+    view.wait("!!" + SWITCH)
+    view.js(SWITCH + ".scrollIntoView({block:'center',behavior:'instant'})")
+    expected = json.dumps(str(enable).lower())
+    require(view.js(SWITCH + ".getAttribute('aria-checked')!==" + expected), "分支视图选择不符合预期")
+    press(view, SWITCH)
+    view.wait(SWITCH + ".getAttribute('aria-checked')===" + expected)
+    capture(view, server, out, "pro-setting-" + ("on" if enable else "off"))
+    press(view, named("返回"))
+    view.wait("!!" + COMPOSER + "&&!!document.querySelector('.message-assistant')")
+    view.wait("!!(" + PANEL + ")===" + json.dumps(enable))
+    after = active(view)
+    if before["status"] == "streaming":
+        require(all(after[k] == before[k] for k in ("id", "topicId", "parentId", "attemptId", "status")),
+                "切换视图中断或重建了进行中的回答")
+    else:
+        require(after == before, "切换视图更改了已完成的消息")
+    require(wire(server) == receipt, "切换视图触发了额外请求")
 
 
 def resume(view, server, config, out, interrupted):
@@ -178,13 +235,14 @@ def resume(view, server, config, out, interrupted):
             interrupted["attemptId"] != answer["attemptId"] and interrupted["pro"]["routes"] == answer["pro"]["routes"]
             and interrupted["roundUsage"] == answer["roundUsage"][:-1], "续写时更换了原分支、模型或完成的路径")
     capture(view, server, out, "pro-resumed")
+    require(not view.js("!!(" + PANEL + ")"), "默认不应显示分支视图")
     summary = BUTTONS + ".find(b=>b.textContent.includes('Reasoned'))"
     press(view, summary)
     view.wait("document.body.innerText.includes('核实 2 是否为反例')")
     capture(view, server, out, "pro-summary")
     press(view, summary)
-    panel = BUTTONS + ".find(b=>b.textContent.includes('协作 Pro') && b.textContent.includes('分支'))"
-    press(view, panel)
+    branch_view(view, server, out, True)
+    press(view, PANEL)
     view.wait("document.body.innerText.includes('0.109375')")
     capture(view, server, out, "pro-routes")
     for route in answer["pro"]["routes"]:
@@ -205,8 +263,10 @@ def run(case):
     try:
         with loopback(0) as server:
             config = settings(server, case)
-            server.RequestHandlerClass = legacy.Receipts
-            server.session = Replay("pro-drop" if case == "pro" else "parallel")
+            server.RequestHandlerClass = StageHandler if case == "stages" else legacy.Receipts
+            server.session = Stage() if case == "stages" else Replay("pro-drop" if case == "pro" else "parallel")
+            if case == "stages":
+                config["models"][0]["name"] = "DeepSeek: DeepSeek V4.1 Flash 1214"
 
             def setup(folder):
                 folders.append(folder)
@@ -232,15 +292,26 @@ def run(case):
                 if case == "parallel":
                     parallel(view, server, config, out)
                     return
-                interrupted = pro(view, server, config, out)
+                if case == "stages":
+                    completed = stages(view, server, config, out)
+                    open_stages(view, server, out, "stage-open")
+                else:
+                    interrupted = pro(view, server, config, out)
                 old_pid = view.proc.pid
             with session() as view:
                 require(view.proc.pid != old_pid, "未重启进程")
+                if case == "stages":
+                    open_stages(view, server, out, "stage-reopened")
+                    require(active(view) == completed and wire(server)["requests"] == 7, "重开触发了额外请求或覆盖摘要")
+                    return
                 completed, panels = resume(view, server, config, out, interrupted)
             with session() as view:
                 require(active(view) == completed and wire(server)["requests"] == 7, "完成后重开时状态改变")
                 view.wait("document.body.innerText.includes('因为 2 是偶素数')")
+                view.wait("!!(" + PANEL + ")")
                 capture(view, server, out, "pro-reopened-complete")
+                branch_view(view, server, out, False)
+                capture(view, server, out, "pro-classic")
             require(all(p["rect"][3] > 0 and p["visibility"] == "visible" and p["opacity"] != "0" for p in panels)
                     and all(any(text in p["visibleText"] for p in panels) for text in ("HTTP 503", *legacy.EVIDENCE)),
                     "已打开的协作路线未显示依据或失败原因")
@@ -252,5 +323,5 @@ def run(case):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=["parallel", "pro"])
+    parser.add_argument("case", choices=["parallel", "pro", "stages"])
     run(parser.parse_args().case)

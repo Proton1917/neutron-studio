@@ -1,4 +1,4 @@
-use crate::recovery::append_text;
+use crate::recovery::{append_text, estimate_tokenx};
 use futures_util::{StreamExt, TryFutureExt, stream::FuturesUnordered};
 use std::{collections::HashMap, time::Duration};
 use tokio::{
@@ -28,12 +28,46 @@ struct Active {
     clock: timing::Invocation,
     cancel: CancellationToken,
     streamed_bytes: usize,
+    pending: String,
+    saw_reasoning: bool,
     usage: watch::Receiver<Option<Usage>>,
     recorded: Option<(usize, Usage)>,
 }
 
 impl Active {
-    fn finish_timing(&self, answer: &mut Message, end: Instant) {
+    fn observe(&mut self, job: Job, session: &mut Session, delta: &Delta, at: Instant) {
+        self.clock.observe(delta, at);
+        let text = match (job, delta) {
+            (Job::Route(..), Delta::Thinking(text)) => text,
+            (Job::Synthesis, Delta::Thinking(text)) if self.streamed_bytes == 0 => text,
+            (Job::Route(..), Delta::Text(text)) if session.draft() && !text.trim().is_empty() => {
+                session.incomplete_reasoning_usage = true;
+                text
+            }
+            _ => return,
+        };
+        self.saw_reasoning |= !text.trim().is_empty();
+        // Sample short deltas together at each checkpoint without copying large provider frames.
+        if text.len() > 4096 {
+            self.sample(session);
+            session.estimated_tokens += estimate_tokenx(text) as u64;
+        } else {
+            self.pending.push_str(text);
+        }
+    }
+
+    fn sample(&mut self, session: &mut Session) {
+        session.estimated_tokens += estimate_tokenx(&self.pending) as u64;
+        self.pending.clear();
+    }
+
+    fn finish(&self, session: &mut Session, answer: &mut Message, end: Instant, reported: bool) {
+        if self.saw_reasoning
+            && !reported
+            && self.usage.borrow().is_none_or(|usage| usage.reasoning == 0)
+        {
+            session.incomplete_reasoning_usage = true;
+        }
         if let Some((index, _)) = self.recorded {
             self.clock.record(answer, index, end);
         }
@@ -81,6 +115,7 @@ where
     let prior_rounds = answer.round_usage.len();
     let initial_ledger = session.coord.ledger.clone();
     let record = |session: &mut Session, msg: &mut Message, job: Job, child: &mut Active| {
+        child.sample(session);
         let Some(usage) = *child.usage.borrow() else {
             return;
         };
@@ -143,10 +178,14 @@ where
                     return true;
                 }
                 child.cancel.cancel();
-                child.finish_timing(answer, Instant::now());
+                child.finish(&mut session, answer, Instant::now(), false);
                 false
             });
             session.snapshot(answer, false);
+            if matches!(answer.segments.last(), Some(Segment::Thinking { text }) if !text.trim().is_empty())
+            {
+                thought.start(answer);
+            }
             if let Err(error) = save(answer) {
                 break Err(error);
             }
@@ -171,6 +210,8 @@ where
                         clock: timing::Invocation::default(),
                         cancel: token.clone(),
                         streamed_bytes: 0,
+                        pending: String::new(),
+                        saw_reasoning: false,
                         usage,
                         recorded: None,
                     },
@@ -242,18 +283,20 @@ where
             continue;
         };
         if let Event::Delta(delta) = &event {
-            child.clock.observe(delta, observed_at);
+            child.observe(job, &mut session, delta, observed_at);
         }
         match event {
             Event::Delta(Delta::Usage(_)) => dirty = true,
             Event::Delta(Delta::Text(text)) if job == Job::Synthesis => {
-                if !text.is_empty() {
+                if child.streamed_bytes == 0 && !text.is_empty() {
                     thought.stop(answer);
+                    changed = true;
                 }
                 child.streamed_bytes += text.len();
                 append_text(answer, &text);
                 dirty = true;
             }
+            Event::Delta(Delta::Thinking(_)) if job == Job::Synthesis => dirty = true,
             Event::Delta(delta) => {
                 if let Job::Route(id, step, _) = job {
                     let piece = match delta {
@@ -279,7 +322,12 @@ where
             Event::End(response) => {
                 let mut child = active.remove(&job).unwrap();
                 record(&mut session, answer, job, &mut child);
-                child.finish_timing(answer, observed_at);
+                child.finish(
+                    &mut session,
+                    answer,
+                    observed_at,
+                    response.as_ref().is_ok_and(|v| v.reasoning_reported),
+                );
                 if let Job::Route(id, step, _) = job
                     && let Ok(v) = &response
                 {
@@ -306,17 +354,8 @@ where
                     }
                     error.to_string()
                 });
-                let previous = match answer.segments.last() {
-                    Some(Segment::Thinking { text }) => text.len(),
-                    _ => 0,
-                };
                 if let Err(e) = session.finish(job, response, answer, child.streamed_bytes) {
                     break Err(e);
-                }
-                if matches!(job, Job::Summary(_))
-                    && matches!(answer.segments.last(), Some(Segment::Thinking { text }) if text.len() > previous)
-                {
-                    thought.start(answer);
                 }
                 changed = true;
             }
@@ -330,7 +369,7 @@ where
             continue;
         };
         if let Event::Delta(delta) = &event {
-            child.clock.observe(delta, observed_at);
+            child.observe(job, &mut session, delta, observed_at);
         }
         if let Event::Delta(Delta::Text(text)) = event {
             match job {
@@ -354,7 +393,7 @@ where
     }
     for (job, mut child) in active {
         record(&mut session, answer, job, &mut child);
-        child.finish_timing(answer, Instant::now());
+        child.finish(&mut session, answer, Instant::now(), false);
     }
     session.snapshot(answer, result.is_err());
     result

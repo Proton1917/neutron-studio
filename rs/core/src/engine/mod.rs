@@ -75,6 +75,7 @@ fn answer_for(
     model: ModelConfig,
     system: String,
     pro: bool,
+    summary_model: Option<&ModelConfig>,
     group_id: Option<String>,
 ) -> Message {
     Message {
@@ -89,7 +90,7 @@ fn answer_for(
         model: Some(model),
         system,
         group_id,
-        pro: pro.then(|| serde_json::json!({})),
+        pro: pro.then(|| serde_json::json!({"summaryModel":summary_model})),
         ..Default::default()
     }
 }
@@ -194,6 +195,10 @@ impl Engine {
                 model,
                 prompt.clone(),
                 input.pro,
+                settings
+                    .models
+                    .iter()
+                    .find(|m| m.id == settings.default_model),
                 group.clone(),
             ));
         }
@@ -209,11 +214,19 @@ impl Engine {
         let question = self
             .store
             .message(old.parent_id.as_deref().ok_or("找不到原始问题")?)?;
+        let settings = old
+            .pro
+            .is_some()
+            .then(|| settings::load(&self.dir))
+            .transpose()?;
         let answer = answer_for(
             &question,
             old.model.ok_or("原回答缺少模型信息")?,
             old.system,
             old.pro.is_some(),
+            settings
+                .as_ref()
+                .and_then(|s| s.models.iter().find(|m| m.id == s.default_model)),
             None,
         );
         self.store.begin(None, std::slice::from_ref(&answer))?;

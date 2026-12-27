@@ -49,6 +49,7 @@ fn seed(engine: &Engine) -> Message {
         String::new(),
         false,
         None,
+        None,
     );
     engine
         .store

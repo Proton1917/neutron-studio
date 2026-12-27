@@ -28,6 +28,8 @@ struct Routes {
     summary_usage: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     synthesis_usage: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking_tokens: Option<Value>,
 }
 
 // Read display fields in one pass. Ignored values are scanned without allocating their contents.

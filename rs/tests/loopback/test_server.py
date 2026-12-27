@@ -342,6 +342,25 @@ class SyntheticService(unittest.TestCase):
         self.assertIn("偶素数", chat_text(self.send(CHAT, prompt, ROUTER)))
         self.verify("path", "path", "path", "path_failed", "summary", "drop", "synthesis")
 
+    def test_pro_summary_has_a_separate_route_and_output_limit(self):
+        for limit, cap in ((512, 480), (128, 128), (0, 480)):
+            self.select("pro", limit)
+            route = chat(names=("submit_candidate",))
+            if limit:
+                route["max_tokens"] = limit
+            else:
+                del route["max_tokens"]
+            self.send(CHAT, route, ROUTER)
+            summary = chat("rs-fast", names=())
+            summary["messages"] = [dict(role="user", content="请站在单一思考者的视角")]
+            summary["max_tokens"] = cap
+            self.send(CHAT, summary)
+            self.send(CHAT, route, ROUTER)
+            self.verify("path", "summary", "path")
+            summary["max_tokens"] = cap + 1
+            self.send(CHAT, summary, status=422)
+            self.assertIn({"n": 4, "check": "limit"}, self.send("/status")["failures"])
+
     def test_attachment_order_and_binary_integrity(self):
         self.select("attachments")
         body = astra()

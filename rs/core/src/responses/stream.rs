@@ -13,6 +13,7 @@ pub struct Decoder {
     text: String,
     thinking: String,
     usage: Usage,
+    reasoning_reported: bool,
     error_usage: Option<Usage>,
     deadline_exceeded: bool,
     read_usage: fn(&Value) -> Usage,
@@ -117,6 +118,7 @@ impl Decoder {
             text: String::new(),
             thinking: String::new(),
             usage: Usage::default(),
+            reasoning_reported: false,
             error_usage: None,
             deadline_exceeded: false,
             read_usage: usage,
@@ -255,12 +257,10 @@ impl Decoder {
         let event = e["type"].as_str().or(frame.event.as_deref()).unwrap_or("");
         let r = &e["response"];
         let cancelled = event == "response.cancelled" || r["status"] == "cancelled";
-        let receipt = || {
-            [&r["usage"], &e["usage"]]
-                .into_iter()
-                .find(|usage| usage.is_object())
-                .map(self.read_usage)
-        };
+        let raw_usage = [&r["usage"], &e["usage"]]
+            .into_iter()
+            .find(|usage| usage.is_object());
+        let receipt = || raw_usage.map(self.read_usage);
         if cancelled
             || matches!(event, "response.failed" | "error" | "response.error")
             || frame.event.as_deref() == Some("error")
@@ -377,6 +377,10 @@ impl Decoder {
                 }
                 if let Some(usage) = self.error_usage.take() {
                     self.usage = usage;
+                    self.reasoning_reported = raw_usage.is_some_and(|u| {
+                        u["output_tokens_details"]["reasoning_tokens"].is_u64()
+                            || u["completion_tokens_details"]["reasoning_tokens"].is_u64()
+                    });
                     out.push(Delta::Usage(usage));
                 }
                 let reason = r["incomplete_details"]["reason"].as_str();
@@ -495,6 +499,7 @@ impl Decoder {
             thinking: self.thinking,
             calls,
             usage: self.usage,
+            reasoning_reported: self.reasoning_reported,
             finish_reason: reason,
             truncated: self.incomplete,
             raw,

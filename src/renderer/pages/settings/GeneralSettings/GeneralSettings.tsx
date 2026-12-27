@@ -86,6 +86,7 @@ const defaultByPassRules = 'localhost,127.0.0.1,::1'
 
 const GeneralSettings: FC = () => {
   const systemNotice = rsUnavailable('systemOptions')
+  const cdpNotice = rsUnavailable('cdp')
   const { t } = useTranslation()
   const { theme } = useTheme()
   const { setTimeoutTimer } = useTimer()
@@ -102,6 +103,7 @@ const GeneralSettings: FC = () => {
   const [storeProxyBypassRules, _setProxyBypassRules] = usePreference('app.proxy.bypass_rules')
   const [storeProxyUrl, _setProxyUrl] = usePreference('app.proxy.url')
   const [enableDeveloperMode, setEnableDeveloperMode] = usePreference('app.developer_mode.enabled')
+  const [proBranchView, setProBranchView] = usePreference('app.developer_mode.pro_branch_view')
   const [remoteDebuggingEnabled, setRemoteDebuggingEnabled] = usePreference('BootConfig.app.remote_debugging.enabled', {
     optimistic: false
   })
@@ -620,6 +622,16 @@ const GeneralSettings: FC = () => {
             aria-label={t('settings.developer.enable_developer_mode')}
           />
         </SettingRow>
+        <SettingDivider />
+        <SettingRow id="setting-general-pro-branch-view" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.developer.pro_branch_view')}</SettingRowTitle>
+          <Switch
+            checked={proBranchView}
+            disabled={isSavingDeveloperSettings}
+            onCheckedChange={(checked) => void saveDeveloperSettings(() => setProBranchView(checked))}
+            aria-label={t('settings.developer.pro_branch_view')}
+          />
+        </SettingRow>
         {enableDeveloperMode && (
           <>
             <SettingDivider />
@@ -627,12 +639,13 @@ const GeneralSettings: FC = () => {
               <div className="min-w-0 flex-1">
                 <SettingRowTitle>{t('settings.developer.cdp.title')}</SettingRowTitle>
                 <SettingDescription className="mt-1.5 leading-5">
-                  {t('settings.developer.cdp.description', { address: `127.0.0.1:${remoteDebuggingPort}` })}
+                  {cdpNotice ??
+                    t('settings.developer.cdp.description', { address: `127.0.0.1:${remoteDebuggingPort}` })}
                 </SettingDescription>
               </div>
               <Switch
                 checked={remoteDebuggingEnabled}
-                disabled={isSavingDeveloperSettings}
+                disabled={!!cdpNotice || isSavingDeveloperSettings}
                 onCheckedChange={(checked) => void handleRemoteDebuggingChange(checked)}
                 aria-label={t('settings.developer.cdp.title')}
               />
@@ -643,7 +656,7 @@ const GeneralSettings: FC = () => {
               <div className="w-28 shrink-0">
                 <InputNumber
                   value={remoteDebuggingPort}
-                  disabled={!remoteDebuggingEnabled || isSavingDeveloperSettings}
+                  disabled={!!cdpNotice || !remoteDebuggingEnabled || isSavingDeveloperSettings}
                   aria-label={t('settings.developer.cdp.port')}
                   onBlur={handleRemoteDebuggingPortChange}
                 />

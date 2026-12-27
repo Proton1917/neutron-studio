@@ -238,6 +238,9 @@ export function toMessage(message: RustMessage, options: ProjectionOptions = {})
   const { id, topicId, role, model, usage, roundUsage } = message
   const modelId = options.modelId ?? (model ? toModelId(model) : null)
   const pro = message.pro != null || model?.effort === 'pro'
+  const proDetails = toProDetails(message)
+  const thinkingTokens =
+    proDetails?.thinkingTokens ?? (usage.reasoning > 0 ? { count: usage.reasoning, estimated: false } : undefined)
   const turnOptions: AssistantTurnOptions = {}
   if (pro && isUniqueModelId(modelId)) turnOptions.proModeModelId = modelId
   else if (model?.effort) {
@@ -288,9 +291,9 @@ export function toMessage(message: RustMessage, options: ProjectionOptions = {})
       parts: toParts(message, options),
       ...(role === 'assistant' && { canResume }),
       ...(model && { modelSelection: siblingsGroupId ? 'explicit' : 'default' }),
-      ...(pro && { proMode: true, proDetails: toProDetails(message) }),
+      ...(pro && { proMode: true, proDetails }),
       ...(Object.keys(turnOptions).length && { turnOptions }),
-      ...(usage.reasoning > 0 && { thinkingTokens: { count: usage.reasoning, estimated: false } })
+      ...(thinkingTokens && { thinkingTokens })
     }
   }
 }

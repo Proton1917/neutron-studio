@@ -6,6 +6,7 @@ import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 
 import type { ModelConfig } from '../../src/types'
 import type { Bridge } from '../contract'
+import { copyForIpc } from '../preferences/cache'
 import { read, write } from '../records'
 import { catalogEndpoints, presets, projectModel, providerView, type ModelMeta, type ProviderMeta } from './catalog'
 import {
@@ -119,14 +120,18 @@ export function providerOrder(s: State) {
   return [...new Set([...s.extra.order, ...presets, ...Object.keys(s.extra.providers)])]
 }
 
+function findConfig(s: State, id: string) {
+  return s.settings.models.find((m) => m.id === id || toModelId(m) === id)
+}
+
 export function config(s: State, id: string) {
-  const result = s.settings.models.find((m) => m.id === id || toModelId(m) === id)
+  const result = findConfig(s, id)
   if (!result) throw new Error('找不到模型，请检查供应商和模型设置')
   return result
 }
 
-export function model(s: State, cfg: ModelConfig): Model {
-  return projectModel(provider(s, providerId(cfg)), cfg.model, s.extra.models[toModelId(cfg)], cfg)
+export function model(s: State, cfg: ModelConfig, owner = provider(s, providerId(cfg))): Model {
+  return projectModel(owner, cfg.model, s.extra.models[toModelId(cfg)], cfg)
 }
 
 export function providerConfig(s: State, id: string, modelId?: string): ModelConfig {
@@ -183,7 +188,7 @@ export function transact<T>(apply: (s: State) => T | Promise<T>, credentials = f
   if (credentials) editingCredentials = true
   const pending = writes.then(async () => {
     const current = await (ready ??= load())
-    const next = structuredClone(current)
+    const next = copyForIpc(current)
     const result = await apply(next)
     const changedSettings = JSON.stringify(current.settings) !== JSON.stringify(next.settings)
     const changedMeta = JSON.stringify(current.extra) !== JSON.stringify(next.extra)
@@ -219,11 +224,23 @@ export function transact<T>(apply: (s: State) => T | Promise<T>, credentials = f
 
 export async function getModelConfig(id: string) {
   if (editingCredentials) throw new Error(editingMessage)
-  return structuredClone(config(await state(), id))
+  return copyForIpc(config(await state(), id))
+}
+export async function resolveConfiguredModel(id: string | null) {
+  if (editingCredentials) throw new Error(editingMessage)
+  const s = await state()
+  const cfg = findConfig(s, id ?? s.settings.defaultModel)
+  if (!cfg) return
+  const target = provider(s, providerId(cfg))
+  return {
+    config: cfg,
+    model: model(s, cfg, target),
+    provider: target
+  }
 }
 export async function getProviderConfig(providerId: string, modelId?: string) {
   if (editingCredentials) throw new Error(editingMessage)
-  return structuredClone(providerConfig(await state(), providerId, modelId))
+  return copyForIpc(providerConfig(await state(), providerId, modelId))
 }
 export async function getDefaultModelId(): Promise<UniqueModelId> {
   const s = await state()

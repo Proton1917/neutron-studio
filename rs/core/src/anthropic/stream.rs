@@ -261,6 +261,7 @@ impl Decoder {
             thinking,
             calls,
             usage: self.usage,
+            reasoning_reported: false,
             finish_reason: reason,
             truncated,
             raw: Value::Array(self.blocks),

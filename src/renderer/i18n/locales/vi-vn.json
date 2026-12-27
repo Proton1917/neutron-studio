@@ -3189,6 +3189,7 @@
   "settings.developer.client_id": "ID khách hàng",
   "settings.developer.enable_developer_mode": "Kích hoạt Chế độ Nhà phát triển",
   "settings.developer.help": "Sau khi bật chế độ nhà phát triển, bạn có thể sử dụng tính năng dò dữ liệu để xem luồng dữ liệu trong quá trình gọi mô hình.",
+  "settings.developer.pro_branch_view": "Chế độ xem nhánh Pro",
   "settings.display.custom.css.label": "CSS Tùy chỉnh",
   "settings.display.custom.css.migration_notice": "Bảng định kiểu này đã được di chuyển từ v1 và hiện đang bị tắt. Hãy điều chỉnh cho v2, sau đó xóa dòng đầu tiên để bật.",
   "settings.display.custom.css.placeholder": "/* Đặt CSS tùy chỉnh tại đây */",

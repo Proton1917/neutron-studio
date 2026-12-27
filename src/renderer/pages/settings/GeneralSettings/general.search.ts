@@ -54,6 +54,11 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: 'settings.general.sections.developer'
   },
   {
+    anchorId: 'pro-branch-view',
+    titleKey: 'settings.developer.pro_branch_view',
+    groupKey: 'settings.general.sections.developer'
+  },
+  {
     anchorId: 'context-max-messages',
     titleKey: 'settings.models.context_management.max_messages',
     groupKey: 'settings.models.context_management.title',

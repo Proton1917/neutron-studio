@@ -100,6 +100,7 @@ it('原版协作档位通过设置、模型解析、消息与流投影保持同�
         expect(args.input).toMatchObject({
           topicId: 'pro',
           pro: true,
+          proSummaryModel: { id: config.id, model: config.model, effort: 'none', retries: 0 },
           system: '核验',
           text: '每个素数都是奇数吗？',
           toolNames: [],

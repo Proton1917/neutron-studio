@@ -3189,6 +3189,7 @@
   "settings.developer.client_id": "Client-ID",
   "settings.developer.enable_developer_mode": "Entwicklermodus aktivieren",
   "settings.developer.help": "Nach Aktivierung des Entwicklermodus kann die Aufrufkette zur Ansicht des Datenflusses verwendet werden.",
+  "settings.developer.pro_branch_view": "Verzweigungsansicht im Pro-Modus",
   "settings.display.custom.css.label": "Benutzerdefiniertes CSS",
   "settings.display.custom.css.migration_notice": "Dieses Stylesheet wurde aus v1 migriert und ist derzeit deaktiviert. Passen Sie es für v2 an und entfernen Sie anschließend die erste Zeile, um es zu aktivieren.",
   "settings.display.custom.css.placeholder": "/* Hier benutzerdefiniertes CSS einfügen */",

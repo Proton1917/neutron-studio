@@ -44,6 +44,8 @@ struct ProView<'a> {
     routes: &'a Value,
     summary_usage: &'a Value,
     synthesis_usage: &'a Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking_tokens: Option<&'a Value>,
 }
 
 impl<'a> From<&'a Message> for Update<'a> {
@@ -75,6 +77,7 @@ impl<'a> From<&'a Message> for Update<'a> {
                 routes: &p["routes"],
                 summary_usage: &p["summaryUsage"],
                 synthesis_usage: &p["synthesisUsage"],
+                thinking_tokens: p.get("thinkingTokens"),
             }),
         }
     }
@@ -220,7 +223,11 @@ mod tests {
     fn private_history_is_not_part_of_frontend_events() {
         let mut message = Message {
             system: "private system".into(),
-            pro: Some(serde_json::json!({"state":{"secret":"private pro"},"routes":[{"id":"A"}]})),
+            pro: Some(serde_json::json!({
+                "state":{"secret":"private pro"}, "routes":[{"id":"A"}],
+                "summaryModel":{"endpoint":"private route"},
+                "thinkingTokens":{"count":123,"estimated":true}
+            })),
             ..Default::default()
         };
         message.rounds.push(neutron_core::model::Turn {
@@ -231,6 +238,8 @@ mod tests {
         assert!(projection.get("rounds").is_none() && projection.get("system").is_none());
         assert!(projection.get("timings").is_none());
         assert!(projection["pro"].get("state").is_none());
+        assert!(projection["pro"].get("summaryModel").is_none());
+        assert_eq!(projection["pro"]["thinkingTokens"]["count"], 123);
         assert_eq!(projection["pro"]["routes"][0]["id"], "A");
     }
 }

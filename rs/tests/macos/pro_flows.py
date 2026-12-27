@@ -56,7 +56,9 @@ class Flow(Session):
             reply.text = SLOW if reply.slow else FAST
         else:
             ok["flash"] = event["model"] == FLASH["model"] and event["router"]
-            if reply.action != "summary":
+            if reply.action == "summary":
+                ok["summary_limit"] = event["limit"] == 480 and not names
+            else:
                 ok["question"] = any(t.get("content") == QUESTION for t in turns)
             if reply.call:
                 event["candidate"] = reply.call.args["evidence"]

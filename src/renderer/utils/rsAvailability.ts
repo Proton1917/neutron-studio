@@ -9,6 +9,7 @@ export type RsFeature =
   | 'clipboard'
   | 'dependencies'
   | 'systemOptions'
+  | 'cdp'
   | 'dataManagement'
   | 'backup'
 

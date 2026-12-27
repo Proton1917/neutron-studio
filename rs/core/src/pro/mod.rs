@@ -2221,48 +2221,50 @@ fn normalize_consensus_key(answer: &str) -> String {
         .to_lowercase()
 }
 
-fn normalize_summary_section(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
+fn split_summary_heading(line: &str, has_body: bool) -> Option<(&str, &str)> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+
+    static PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#{1,6}[ \t]+").unwrap());
+    static INLINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\*\*([^*\n]+?)\*\*[ \t]*[：:]?[ \t]*(\S.*)$").unwrap());
+    static LABELED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^([^：:\n。！？.!?*]{1,16})(?:：[ \t]*|:[ \t]+)(\S.*)$").unwrap()
+    });
+
+    let first = PREFIX.find(line).map_or(line, |m| &line[m.end()..]);
+    if let Some(captures) = INLINE.captures(first) {
+        let (_, [title, body]) = captures.extract();
+        return Some((
+            title.strip_suffix(['：', ':']).unwrap_or(title).trim(),
+            body,
+        ));
     }
-    let mut lines = trimmed.lines();
-    let Some(first_raw) = lines.next() else {
+    let content = match first.strip_prefix("**").and_then(|s| s.strip_suffix("**")) {
+        Some(inner) if has_body || inner.chars().count() <= 16 => return None,
+        Some(inner) => inner,
+        None => first,
+    };
+    let (_, [title, body]) = LABELED.captures(content)?.extract();
+    Some((title.trim(), body))
+}
+
+fn normalize_summary_section(raw: &str) -> String {
+    let mut lines = raw.trim().lines();
+    let Some(first) = lines.next().map(str::trim) else {
         return String::new();
     };
-    let first = first_raw.trim().trim_start_matches('#').trim();
     let rest = lines.collect::<Vec<_>>().join("\n");
-    let wrapped = first.strip_prefix("**").and_then(|s| s.strip_suffix("**"));
-    let content = wrapped.unwrap_or(first);
-    let split = first
-        .strip_prefix("**")
-        .and_then(|s| s.split_once("**"))
-        .filter(|(_, body)| !body.trim().is_empty())
-        .or_else(|| {
-            if wrapped.is_some() && (!rest.is_empty() || content.chars().count() <= 16) {
-                return None;
-            }
-            content
-                .split_once('：')
-                .or_else(|| content.split_once(": "))
-                .filter(|(title, body)| {
-                    (1..=16).contains(&title.chars().count())
-                        && !title.contains(['。', '！', '？', '.', '!', '?', '*'])
-                        && !body.trim().is_empty()
-                })
-        });
-    let (clean_title, rest) = match split {
-        Some((title, body)) => (
-            title.trim_end_matches(['：', ':']).trim(),
-            format!(
-                "{}\n{}",
-                body.trim().trim_start_matches(['：', ':']).trim(),
-                rest
-            )
-            .trim()
-            .to_owned(),
+    let (clean_title, rest) = match split_summary_heading(first, !rest.is_empty()) {
+        Some((title, body)) => (title, format!("{body}\n{rest}").trim().to_owned()),
+        None => (
+            first
+                .trim_start_matches('#')
+                .trim()
+                .trim_matches('*')
+                .trim(),
+            rest.trim().to_owned(),
         ),
-        None => (first.trim_matches('*').trim(), rest.trim().to_owned()),
     };
 
     if clean_title.is_empty() {
@@ -2538,6 +2540,23 @@ mod tests {
 
     #[test]
     fn summary_preserves_the_first_sentence_after_a_heading() {
+        for line in [
+            "**标题**：正文",
+            "## 标题：正文",
+            "### **标题：**正文",
+            "**标题**正文",
+            "标题:\t正文",
+        ] {
+            assert_eq!(normalize_summary_section(line), "**标题**\n\n正文");
+        }
+        assert_eq!(
+            normalize_summary_section("取值: 下界：2"),
+            "**取值**\n\n下界：2"
+        );
+        assert_eq!(
+            normalize_summary_section("12:34：发生连接"),
+            "**12:34：发生连接**"
+        );
         assert_eq!(
             normalize_summary_section("### **边界检验**：反例成立。\n继续核查。"),
             "**边界检验**\n\n反例成立。\n继续核查。"

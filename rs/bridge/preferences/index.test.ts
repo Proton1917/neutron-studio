@@ -90,6 +90,32 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test('旧资料默认隐藏 Pro 分支，显式选择在重开后保留', async () => {
+  const key = 'app.developer_mode.pro_branch_view'
+  await open()
+  expect(await window.api.preference.get(key)).toBe(false)
+  await window.api.preference.set(key, true)
+  window.dispatchEvent(new Event('pagehide'))
+  await open()
+  expect(await window.api.preference.get(key)).toBe(true)
+})
+
+test('客户端 ID 仅在开启开发者模式时本地创建，重开不变且不假报已开启 CDP', async () => {
+  const cdp = 'BootConfig.app.remote_debugging.enabled'
+  await open()
+  await window.api.preference.set('app.developer_mode.pro_branch_view', true)
+  expect(await window.api.preference.get('app.user.id')).toBe('')
+  await window.api.preference.set('app.developer_mode.enabled', true)
+  const id = await window.api.preference.get('app.user.id')
+  expect(id).toMatch(/^[0-9a-f-]{36}$/)
+  await expect(window.api.preference.set(cdp, true)).rejects.toThrow('CDP')
+  window.dispatchEvent(new Event('pagehide'))
+  profile.records.preferences[cdp] = true
+  await open()
+  expect(await window.api.preference.get(cdp)).toBe(false)
+  expect(await window.api.preference.get('app.user.id')).toBe(id)
+})
+
 test('原版 PreferenceService 预载公开默认值，收到批量变化并在重开后恢复', async () => {
   await open()
   const { preferenceService } = await import('@data/PreferenceService')

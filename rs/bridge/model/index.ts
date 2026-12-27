@@ -3,6 +3,7 @@ import * as z from 'zod'
 
 import { parseUniqueModelId, type ListedModels } from '@shared/data/types/model'
 import { LogoImageIntentSchema } from '@shared/ipc/schemas/entityImage'
+import { isNonChatModel } from '@shared/utils/model'
 
 import type { Bridge } from '../contract'
 import { getAssistant } from '../library'
@@ -13,12 +14,21 @@ import {
   getModelConfig,
   getProvider,
   getProviderConfig,
+  resolveConfiguredModel,
   setProviderLogo,
   syncMetadata
 } from '../providers'
 import { projectModel, registry } from '../providers/catalog'
 import { catalogModels, commonUpstreams, presetSchema, protocols } from './catalog'
 import { configure, type Selection } from './selection'
+
+async function resolveProSummaryModel() {
+  const selected = await resolveConfiguredModel(getPreference('feature.quick_assistant.model_id'))
+  if (!selected) return null
+  const { config, model, provider } = selected
+  if (!model.isEnabled || !provider.isEnabled || isNonChatModel(model)) return null
+  return configure(config, model, provider, { reasoningEffort: 'none' }, undefined, 0).config
+}
 
 export async function resolveModels(input: Selection, current?: Awaited<ReturnType<typeof getAssistant>>) {
   const assistant = current ?? (input.assistantId ? await getAssistant(input.assistantId) : undefined)
@@ -29,8 +39,9 @@ export async function resolveModels(input: Selection, current?: Awaited<ReturnTy
   const attempts = Math.max(1, Math.min(10, Math.trunc(getPreference('chat.retry.max_attempts'))))
   const choices = await Promise.all(
     ids.map(async (id) => {
-      const [config, model] = await Promise.all([getModelConfig(id), getModel(id)])
-      const provider = await getProvider(model.providerId)
+      const selectedModel = await resolveConfiguredModel(id)
+      if (!selectedModel) throw new Error('找不到模型，请检查供应商和模型设置')
+      const { config, model, provider } = selectedModel
       if (!model.isEnabled || !provider.isEnabled) throw new Error('当前模型或供应商已停用，请在设置中启用或切换模型')
       return configure(
         config,
@@ -42,7 +53,12 @@ export async function resolveModels(input: Selection, current?: Awaited<ReturnTy
       )
     })
   )
-  return { models: choices.map((choice) => choice.config), pro: choices.length === 1 && choices[0].pro }
+  const pro = choices.length === 1 && choices[0].pro
+  return {
+    models: choices.map((choice) => choice.config),
+    pro,
+    ...(pro && { proSummaryModel: await resolveProSummaryModel() })
+  }
 }
 
 interface Listing {

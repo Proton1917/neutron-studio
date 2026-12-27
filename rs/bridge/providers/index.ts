@@ -59,6 +59,7 @@ export {
   getProxy,
   listModels,
   listProviders,
+  resolveConfiguredModel,
   setDefaultModelId,
   setProviderLogo,
   setProxy

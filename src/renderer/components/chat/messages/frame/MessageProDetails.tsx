@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button } from '@cherrystudio/ui'
+import { usePreference } from '@data/hooks/usePreference'
 import type { ProDetails } from '@shared/data/types/message'
 
 import ChatMarkdown from '../markdown/ChatMarkdown'
@@ -28,7 +29,17 @@ function Usage({ value }: { value: ProDetails['summaryUsage'] }) {
   ].join(' · ')
 }
 
-export default function MessageProDetails({ messageId, details }: { messageId: string; details: ProDetails }) {
+interface Props {
+  messageId: string
+  details: ProDetails
+}
+
+export default function MessageProDetails(props: Props) {
+  const [enabled] = usePreference('app.developer_mode.pro_branch_view')
+  return enabled ? <Branches {...props} /> : null
+}
+
+function Branches({ messageId, details }: Props) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const failed = details.routes.filter((route) => route.status === 'failed').length
