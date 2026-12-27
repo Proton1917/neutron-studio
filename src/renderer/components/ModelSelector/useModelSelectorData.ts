@@ -25,6 +25,8 @@ import { getProviderDisplayName } from './utils'
 
 const EMPTY_TAGS: ModelSelectorTag[] = []
 function getModelSearchScore(keywords: string, model: Model, provider: Provider, providerDisplayName: string) {
+  // A pasted model name may contain a separate punctuation token between words.
+  if (model.name.toLowerCase() === keywords.trim().toLowerCase()) return 0
   return getSearchMatchScore(keywords, [
     { value: model.name, weight: 0, allowAbbreviation: true },
     { value: model.apiModelId, weight: 1, allowAbbreviation: true },

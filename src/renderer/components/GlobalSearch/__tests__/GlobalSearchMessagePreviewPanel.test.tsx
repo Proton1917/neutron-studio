@@ -375,6 +375,19 @@ describe('GlobalSearchMessagePreviewPanel', () => {
     expect(mocks.topicLoadNext).toHaveBeenCalledTimes(2)
   })
 
+  it('opens the selected message without waiting for the preview scroll frame', async () => {
+    const user = userEvent.setup()
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(42)
+    try {
+      renderPreview()
+      await screen.findByText('message-content:topic-message-2')
+      await user.click(screen.getByRole('button', { name: 'Open' }))
+      expect(mocks.onOpenMessage).toHaveBeenCalledExactlyOnceWith('topic-message-2')
+    } finally {
+      frame.mockRestore()
+    }
+  })
+
   it('cancels a pending active-message auto-scroll frame on unmount', async () => {
     const requestFrame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(42)
     const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined)

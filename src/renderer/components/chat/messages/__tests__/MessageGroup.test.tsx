@@ -1,5 +1,6 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -818,16 +819,36 @@ describe('MessageGroup', () => {
     expect(container.querySelectorAll('[data-testid="message-tail"]')).toHaveLength(1)
   })
 
-  it('makes horizontal message content keyboard focusable', () => {
+  it.each([1, 2])('keeps both horizontal replies keyboard focusable with initial count %i', (initialCount) => {
     const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
 
-    const { container } = render(<MessageGroup messages={messages} />)
+    const { container, rerender } = render(<MessageGroup messages={messages.slice(0, initialCount)} />)
+    rerender(<MessageGroup messages={messages} />)
 
-    const contentContainer = container.querySelector(
-      '#message-msg-1 .message-content-container [data-slot=scroll-area-viewport]'
-    )
-    expect(contentContainer).not.toBeNull()
-    expect(contentContainer).toHaveAttribute('tabindex', '0')
+    const viewports = container.querySelectorAll('.message-content-container [data-slot=scroll-area-viewport]')
+    expect(viewports).toHaveLength(2)
+    viewports.forEach((viewport) => expect(viewport).toHaveAttribute('tabindex', '0'))
+  })
+
+  it('stops only the selected reply when parallel answers arrive in a different order', async () => {
+    const user = userEvent.setup()
+    const stopGeneration = vi.fn()
+    mocks.messageListActions.mockReturnValue({ stopGeneration })
+    mocks.messageListUiSelectors.mockReturnValue({
+      getMessageActivityState: (message: MessageListItem) => ({ isStreamTarget: message.status === 'pending' })
+    })
+    const pair = ['fast', 'slow'].map((name, index) => ({
+      ...createMessage('reply-' + name, index, 'horizontal'),
+      model: { name, id: name, provider: 'local' },
+      status: 'pending' as const
+    }))
+    const { rerender } = render(<MessageGroup messages={[pair[0]]} />)
+    rerender(<MessageGroup messages={pair} />)
+    await user.click(screen.getByRole('button', { name: /slow$/ }))
+    expect(stopGeneration.mock.calls).toEqual([['reply-slow']])
+    rerender(<MessageGroup messages={[pair[0], { ...pair[1], status: 'paused' }]} />)
+    expect(screen.queryByRole('button', { name: /slow$/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /fast$/ })).toBeEnabled()
   })
 
   it('lets vertical wheel input on non-content areas bubble to the outer chat scroll in horizontal layout', () => {

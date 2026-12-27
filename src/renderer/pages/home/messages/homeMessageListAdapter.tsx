@@ -123,7 +123,9 @@ export function useHomeMessageListProviderValue({
   const [messageNavigation] = usePreference('chat.message.navigation_mode')
   const { t } = useTranslation()
   const normalInteractionsEnabled = imageActionConsumer !== 'capture'
-  const [translationLanguagesRequested, setTranslationLanguagesRequested] = useState(false)
+  const [translationLanguagesRequested, setTranslationLanguagesRequested] = useState(
+    () => '__TAURI_INTERNALS__' in window
+  )
   const {
     languages: translationLanguages,
     getLabel: getTranslationLanguageLabel,
@@ -874,6 +876,17 @@ export function useHomeMessageListProviderValue({
     [topicId]
   )
 
+  const stopGeneration = useCallback(
+    async (messageId: string) => {
+      try {
+        await ipcApi.request('ai.stream.abort', { topicId, messageId })
+      } catch (error) {
+        toast.errorFromException(error)
+      }
+    },
+    [topicId]
+  )
+
   const actions = useMemo<MessageListActions>(
     () => ({
       loadOlder,
@@ -907,6 +920,7 @@ export function useHomeMessageListProviderValue({
       deleteMessageGroup,
       deleteMessageGroupWithConfirm,
       continueGeneration: normalInteractionsEnabled ? chatWrite?.continueGeneration : undefined,
+      stopGeneration: normalInteractionsEnabled ? stopGeneration : undefined,
       regenerateMessage,
       regenerateMessageUsingModel,
       requestTranslationLanguages: normalInteractionsEnabled ? requestTranslationLanguages : undefined,
@@ -925,6 +939,7 @@ export function useHomeMessageListProviderValue({
       bindRuntime,
       canStartNewContext,
       chatWrite?.continueGeneration,
+      stopGeneration,
       addGeneratedImageToComposer,
       copyBranchToNewTopic,
       getMessageDeleteAvailability,

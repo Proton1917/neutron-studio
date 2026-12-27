@@ -161,31 +161,75 @@ const DeleteToolbarAction = ({
   )
 }
 
+function languageItems(items: MessageMenuBarTranslationItem[]): CommandContextMenuExtraItem[] {
+  return items.map((item) =>
+    isMessageMenuBarTranslationDivider(item)
+      ? { type: 'separator' as const }
+      : {
+          type: 'item' as const,
+          id: item.key,
+          label: item.label,
+          enabled: item.enabled,
+          executeImmediately: true,
+          onSelect: () => {
+            void item.onSelect()
+          }
+        }
+  )
+}
+
+function translationEntry({
+  actionContext: ctx,
+  hasTranslationItems,
+  getTranslationItems
+}: MessageMenuBarToolbarRenderContext): CommandContextMenuExtraItem | undefined {
+  if (!('__TAURI_INTERNALS__' in window) || !ctx.isAssistantMessage || !hasTranslationItems) return
+  if (ctx.isTranslating) {
+    return {
+      type: 'item',
+      id: 'translate-stop',
+      label: ctx.t('translate.stop'),
+      executeImmediately: true,
+      onSelect: () => void ctx.actions.abortMessageTranslation?.(ctx.message.id)
+    }
+  }
+  if (ctx.isProcessing || !ctx.mainTextContent.trim()) return
+  return {
+    type: 'submenu',
+    id: 'translate',
+    label: ctx.t('translate.button.translate'),
+    children: languageItems(getTranslationItems())
+  }
+}
+
 const MessageActionMenuPopover = ({
   getMenuActions,
+  getTranslation,
   align = 'end',
   children,
   onAction,
   onOpenChange
 }: {
   getMenuActions: () => MessageMenuBarResolvedAction[]
+  getTranslation: () => CommandContextMenuExtraItem | undefined
   align?: 'start' | 'center' | 'end'
   children: ReactNode
   onAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
   onOpenChange?: (open: boolean) => void
 }) => {
-  const getExtraItems = useCallback(
-    () =>
-      actionsToCommandMenuExtraItems(getMenuActions(), (action) => {
-        void onAction(action)
-      }).map((item) => (item.type === 'item' && item.id === 'edit' ? { ...item, executeImmediately: true } : item)),
-    [getMenuActions, onAction]
-  )
+  const getExtraItems = useCallback(() => {
+    const items = actionsToCommandMenuExtraItems(getMenuActions(), (action) => {
+      void onAction(action)
+    }).map((item) => (item.type === 'item' && item.id === 'edit' ? { ...item, executeImmediately: true } : item))
+    const translation = getTranslation()
+    if (translation) items.push(translation)
+    return items
+  }, [getMenuActions, getTranslation, onAction])
 
   return (
     <CommandPopupMenu
       location="webcontents.context"
-      nativeOnMac
+      nativeOnMac={document.documentElement.dataset.rsMenuMode !== 'cherry'}
       getExtraItems={getExtraItems}
       align={align}
       side="top"
@@ -208,28 +252,12 @@ const TranslateMenuPopover = ({
   align?: 'start' | 'center' | 'end'
   onOpenChange?: (open: boolean) => void
 }) => {
-  const getExtraItems = useCallback<() => readonly CommandContextMenuExtraItem[]>(
-    () =>
-      getTranslationItems().map((item) =>
-        isMessageMenuBarTranslationDivider(item)
-          ? { type: 'separator' as const }
-          : {
-              type: 'item' as const,
-              id: item.key,
-              label: item.label,
-              enabled: item.enabled,
-              onSelect: () => {
-                void item.onSelect()
-              }
-            }
-      ),
-    [getTranslationItems]
-  )
+  const getExtraItems = useCallback(() => languageItems(getTranslationItems()), [getTranslationItems])
 
   return (
     <CommandPopupMenu
       location="webcontents.context"
-      nativeOnMac
+      nativeOnMac={document.documentElement.dataset.rsMenuMode !== 'cherry'}
       getExtraItems={getExtraItems}
       align={align}
       side="top"
@@ -279,7 +307,7 @@ export function renderContinueToolbarAction({ action, executeAction }: MessageMe
     <Button
       size="sm"
       variant="outline"
-      className="h-6.5 gap-1 rounded-full px-2.5 text-xs"
+      className="h-6.5 gap-1 rounded-full px-2.5 text-xs transition-colors"
       disabled={!action.availability.enabled}
       onClick={(event) => {
         event.stopPropagation()
@@ -401,14 +429,8 @@ const TranslateToolbarAction = ({
   )
 }
 
-export function renderMoreMenuToolbarAction({
-  action,
-  executeAction,
-  hasMenuActions,
-  getMenuActions,
-  softHoverBg,
-  onMenuOpenChange
-}: MessageMenuBarToolbarRenderContext) {
+export function renderMoreMenuToolbarAction(context: MessageMenuBarToolbarRenderContext) {
+  const { action, executeAction, hasMenuActions, getMenuActions, softHoverBg, onMenuOpenChange } = context
   if (!hasMenuActions) return null
 
   return (
@@ -416,6 +438,7 @@ export function renderMoreMenuToolbarAction({
       action={action}
       executeAction={executeAction}
       getMenuActions={getMenuActions}
+      getTranslation={() => translationEntry(context)}
       softHoverBg={softHoverBg}
       onMenuOpenChange={onMenuOpenChange}
     />
@@ -426,12 +449,14 @@ const MoreMenuToolbarAction = ({
   action,
   executeAction,
   getMenuActions,
+  getTranslation,
   softHoverBg,
   onMenuOpenChange
 }: {
   action: MessageMenuBarResolvedAction
   executeAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
   getMenuActions: () => MessageMenuBarResolvedAction[]
+  getTranslation: () => CommandContextMenuExtraItem | undefined
   softHoverBg: boolean
   onMenuOpenChange?: (open: boolean) => void
 }) => {
@@ -443,6 +468,7 @@ const MoreMenuToolbarAction = ({
     <Tooltip content={action.label} delay={800} isOpen={tooltipOpen} onOpenChange={handleTooltipOpenChange}>
       <MessageActionMenuPopover
         getMenuActions={getMenuActions}
+        getTranslation={getTranslation}
         align="end"
         onAction={executeAction}
         onOpenChange={handleMenuOpenChange}>

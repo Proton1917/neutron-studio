@@ -1,0 +1,339 @@
+// @vitest-environment jsdom
+import { beforeEach, expect, test, vi } from 'vitest'
+
+import type { DataRequest, DataResponse } from '@shared/data/api/types'
+import { ModelSchema } from '@shared/data/types/model'
+import { ProviderSchema } from '@shared/data/types/provider'
+import { resolveOpenAIProMode } from '@shared/utils/openAIProMode'
+
+import type { ModelConfig } from '../../src/types'
+import { createBridge } from '../runtime'
+import {
+  getDefaultModelId,
+  getModel,
+  getModelConfig,
+  getProvider,
+  getProviderConfig,
+  install,
+  listModels,
+  listProviders,
+  setDefaultModelId,
+  setProxy
+} from './index'
+
+const backend = vi.hoisted(() => ({
+  settings: { defaultModel: 'router-flash', models: [] as ModelConfig[], proxy: null as string | null },
+  records: null as unknown,
+  entries: new Map<string, unknown[]>(),
+  writes: [] as unknown[]
+}))
+
+vi.mock('@tauri-apps/api/core', () => ({
+  async invoke(name: string, args: any) {
+    if (name === 'get_settings') return structuredClone(backend.settings)
+    if (name === 'read_records') return structuredClone(backend.records)
+    if (name === 'has_api_key') return false
+    if (name === 'save_settings') {
+      backend.writes.push(args)
+      backend.settings = structuredClone(args.settings)
+      return structuredClone(backend.settings)
+    }
+    if (name === 'patch_records') {
+      backend.writes.push(args)
+      backend.records = structuredClone(args.updates.metadata)
+      return
+    }
+    if (name === 'update_provider_keys' || name === 'provider_keys') {
+      const target = [args.model.id.split('/')[1], args.model.protocol, args.model.endpoint].join('/')
+      if (args.keys)
+        backend.entries.set(
+          target,
+          args.keys.map((k: any) => ({
+            id: k.id,
+            isEnabled: k.isEnabled,
+            label: k.label,
+            key: 'RS-KEYCHAIN-' + k.id,
+            keychainOnly: true
+          }))
+        )
+      return structuredClone(backend.entries.get(target) ?? [])
+    }
+    throw new Error(name)
+  }
+}))
+
+async function open() {
+  const runtime = createBridge()
+  install(runtime.bridge)
+  await runtime.start()
+}
+
+function request(method: DataRequest['method'], path: string, body?: unknown, params?: DataRequest['params']) {
+  const api = (window as unknown as { api: { dataApi: { request: (req: DataRequest) => Promise<DataResponse> } } }).api
+  return api.dataApi.request({ id: 'request', method, path, body, params })
+}
+
+const flash = 'deepseek/deepseek-v4.1-flash-1214'
+const uid = 'openrouter::' + flash
+const router = 'https://openrouter.ai/api/v1'
+const endpoint = 'openai-chat-completions'
+const base: ModelConfig = {
+  id: 'router-flash',
+  name: 'DeepSeek Flash 1214 · OpenRouter',
+  model: flash,
+  protocol: 'openRouter',
+  endpoint: router,
+  tools: true,
+  vision: true,
+  pdf: false,
+  contextWindow: 1048576,
+  maxTokens: null,
+  provider: null,
+  temperature: null,
+  effort: null,
+  retries: 0,
+  maxToolRounds: 100
+}
+beforeEach(async () => {
+  backend.records = null
+  backend.entries.clear()
+  backend.writes = []
+  backend.settings = {
+    defaultModel: base.id,
+    models: [
+      base,
+      { ...base, id: 'router-astra', model: 'openai/gpt-6.3-astra', name: 'Astra', pdf: true },
+      {
+        ...base,
+        id: 'astra',
+        protocol: 'responses',
+        model: 'gpt-6.3-astra',
+        endpoint: 'https://api.openai.com/v1',
+        pdf: true
+      }
+    ],
+    proxy: null
+  }
+  await open()
+})
+
+test('原有自定义配置与官方模型同名时按原 ID 取回端点，不补写此前未使用的版本路径', async () => {
+  const alias = { ...base, id: crypto.randomUUID(), endpoint: 'https://custom.invalid/compat' }
+  backend.settings.models.push(alias)
+  backend.settings.defaultModel = alias.id
+  await open()
+  const raw = await getDefaultModelId()
+  expect(raw).not.toBe(uid)
+  expect((await getModelConfig(raw)).endpoint).toBe(alias.endpoint)
+  expect((await getProviderConfig((await getModel(raw)).providerId)).id).toBe(alias.id)
+  expect((await getModelConfig(uid)).endpoint).toBe(router)
+})
+
+test('原版模型和供应商可直接用于两条 Astra Pro 路径，斜杠 ID 和用户限额重开后保留', async () => {
+  for (const p of await listProviders()) ProviderSchema.parse(p)
+  for (const m of await listModels()) ModelSchema.parse(m)
+  expect(await getDefaultModelId()).toBe(uid)
+  expect((await request('GET', '/models/' + encodeURIComponent(uid))).data).toMatchObject({
+    id: uid,
+    apiModelId: flash
+  })
+  for (const id of ['openrouter::openai/gpt-6.3-astra', 'openai::gpt-6.3-astra']) {
+    const model = await getModel(id)
+    const provider = await getProvider(model.providerId)
+    expect(model.capabilities).not.toContain('audio-recognition')
+    expect(model.inputModalities).not.toContain('audio')
+    expect(resolveOpenAIProMode(provider, model)).toEqual({ kind: 'request', transport: 'persistent' })
+  }
+  expect(
+    (await request('PATCH', '/models/' + uid, { maxOutputTokens: 180000, reasoning: { defaultEffort: 'high' } })).status
+  ).toBe(200)
+  await Promise.all([setDefaultModelId('openai::gpt-6.3-astra'), setProxy('')])
+  await open()
+  expect(await getModelConfig(uid)).toMatchObject({ id: 'router-flash', maxTokens: 180000, effort: 'high' })
+  expect(backend.settings).toMatchObject({ proxy: '', defaultModel: 'astra' })
+  await request('PATCH', '/models/' + uid, { maxOutputTokens: null })
+  expect((await getModelConfig(uid)).maxTokens).toBeNull()
+})
+
+test('同地址独立服务商先设密钥再加模型，重开后可分别编辑。换地址及改回均不带旧密钥', async () => {
+  const address = 'https://service.invalid/v1'
+  for (const id of ['one', 'two']) {
+    const result = await request('POST', '/providers', {
+      providerId: id,
+      name: id,
+      endpointConfigs: { [endpoint]: { baseUrl: address } },
+      defaultChatEndpoint: endpoint,
+      apiKeys: [{ id: 'first', key: 'test-credential-' + id, isEnabled: true }]
+    })
+    expect(result.status).toBe(201)
+    expect(JSON.stringify(result)).not.toContain('test-credential')
+    expect(
+      (await request('POST', '/models', [{ providerId: id, modelId: 'a/b', capabilities: ['function-call'] }])).status
+    ).toBe(201)
+  }
+  expect(backend.entries.size).toBe(2)
+  await open()
+  const first = await getModelConfig('one::a/b')
+  expect(first.id).not.toBe((await getModelConfig('two::a/b')).id)
+  const url = '/providers/one/api-keys'
+  expect((await request('GET', url)).data).toMatchObject({ keys: [{ id: 'first', keychainOnly: true }] })
+  await request('PATCH', url + '/first', { key: 'test-credential-edited', isEnabled: false })
+  expect((await request('GET', url, undefined, { enabled: true })).data).toEqual({ keys: [] })
+  for (const baseUrl of ['https://different.invalid/v1', address]) {
+    expect((await request('PATCH', '/providers/one', { endpointConfigs: { [endpoint]: { baseUrl } } })).status).toBe(
+      200
+    )
+    await open()
+    expect((await request('GET', url)).data).toEqual({ keys: [] })
+    expect((await getModelConfig('one::a/b')).id).not.toBe(first.id)
+    expect((await getModelConfig('one::a/b')).endpoint).toBe(baseUrl)
+  }
+  expect((await request('GET', '/providers/two/api-keys')).data).toMatchObject({
+    keys: [{ id: 'first', isEnabled: true }]
+  })
+  expect(JSON.stringify(backend.writes)).not.toContain('test-credential')
+})
+
+test('批量更新中途失败不提交，拒绝明文凭据、跨供应商同步删除及删除当前默认模型', async () => {
+  const bad = await request('PATCH', '/models', [
+    { uniqueModelId: uid, patch: { name: '错误' } },
+    { uniqueModelId: 'openrouter::missing', patch: { name: '无效' } }
+  ])
+  expect(bad.status).toBe(400)
+  expect((await getModel(uid)).name).toBe(base.name)
+  for (const patch of [
+    { endpointConfigs: { [endpoint]: { baseUrl: 'https://host.invalid/?token=private-input' } } },
+    { providerSettings: { extraHeaders: { Authorization: 'private-input' } } }
+  ]) {
+    const failure = await request('PATCH', '/providers/openrouter', patch)
+    expect(failure.status).toBe(400)
+    expect(JSON.stringify(failure)).not.toContain('private-input')
+  }
+  expect((await request('DELETE', '/models/' + uid)).status).toBe(400)
+  expect((await request('POST', '/providers/openai/models:reconcile', { toAdd: [], toRemove: [uid] })).status).toBe(400)
+  expect(backend.writes).toEqual([])
+})
+
+test('指定的首选协议不可用时拒绝新建，不得将凭据绑定到其他候选地址', async () => {
+  for (const primary of ['google-generate-content', 'anthropic-messages']) {
+    const result = await request('POST', '/providers', {
+      providerId: 'custom-' + primary,
+      name: '测试',
+      defaultChatEndpoint: primary,
+      endpointConfigs: {
+        [endpoint]: { baseUrl: 'https://other.invalid/v1' },
+        'google-generate-content': { baseUrl: 'https://chosen.invalid/v1' }
+      },
+      apiKeys: [{ id: 'a', key: 'test-only', isEnabled: true }]
+    })
+    expect(result.status).toBe(400)
+    expect(backend.entries.size).toBe(0)
+    expect(backend.writes).toEqual([])
+  }
+})
+
+test('向已有服务商添加第二个协议端点不会清空原地址密钥或改写原模型目标', async () => {
+  const primary = 'https://custom.invalid/v1'
+  const secondary = 'https://secondary.invalid/v1'
+  const providerId = 'local-two'
+  const endpointConfigs = { [endpoint]: { baseUrl: primary } }
+  await request('POST', '/providers', {
+    providerId,
+    name: '自定义',
+    endpointConfigs,
+    defaultChatEndpoint: endpoint,
+    apiKeys: [{ id: 'primary', key: 'example-credential', isEnabled: true }]
+  })
+  await request('POST', '/models', [{ providerId, modelId: 'base', endpointTypes: [endpoint] }])
+  const initial = await getModelConfig('local-two::base')
+  const update = await request('PATCH', '/providers/local-two', {
+    endpointConfigs: { ...endpointConfigs, 'anthropic-messages': { baseUrl: secondary } },
+    defaultChatEndpoint: endpoint,
+    providerSettings: { extraHeaders: {} }
+  })
+  expect(update.status).toBe(200)
+  expect(
+    (await request('POST', '/models', [{ providerId, modelId: 'other', endpointTypes: ['anthropic-messages'] }])).status
+  ).toBe(201)
+  await open()
+  expect(await getModelConfig('local-two::base')).toEqual(initial)
+  expect(await getModelConfig('local-two::other')).toMatchObject({ protocol: 'anthropic', endpoint: secondary })
+  expect((await request('GET', '/providers/local-two/api-keys')).data).toMatchObject({
+    keys: [{ id: 'primary', isEnabled: true }]
+  })
+})
+
+test('上游配置与协议同时到达 Rust 模型，切回自动后不残留上游约束', async () => {
+  await request('PATCH', '/providers/openrouter', {
+    providerSettings: { openRouterUpstreams: { [flash]: 'DeepSeek' } }
+  })
+  await request('PATCH', '/models/' + uid, { endpointTypes: ['openai-responses'] })
+  await open()
+  expect(await getModelConfig(uid)).toMatchObject({
+    protocol: 'openRouter',
+    options: { openRouterProtocol: 'openai-responses' },
+    provider: { only: ['DeepSeek'], order: ['DeepSeek'], allow_fallbacks: false }
+  })
+  await request('PATCH', '/providers/openrouter', { providerSettings: { openRouterUpstreams: { [flash]: null } } })
+  expect((await getModelConfig(uid)).provider).toBeNull()
+})
+
+test('原版预设投影、目录补全、排序和同步删除遵守 DataApi 范围', async () => {
+  for (const id of ['openrouter', 'deepseek', 'openai', 'anthropic', 'grok']) {
+    const preset = await request('GET', '/providers/' + id + '/preset', undefined, { fields: ['models'] })
+    expect(preset.status).toBe(200)
+    const value = preset.data as { models: unknown[] }
+    expect(value).not.toHaveProperty('endpointConfigs')
+    for (const item of value.models) ModelSchema.parse(item)
+  }
+  const resolved = await request('GET', '/providers/openai/models:resolve', undefined, {
+    ids: ['gpt-6.3-astra', 'my-vendor/id']
+  })
+  expect(resolved.data).toMatchObject([
+    { id: 'openai::gpt-6.3-astra', supportsFastMode: true },
+    { id: 'openai::my-vendor/id' }
+  ])
+  await request('PATCH', '/providers/order:batch', { moves: [{ id: 'anthropic', anchor: { position: 'first' } }] })
+  await request('POST', '/providers/openai/models:reconcile', {
+    toAdd: [{ providerId: 'openai', modelId: 'my-vendor/id' }],
+    toRemove: []
+  })
+  await open()
+  expect((await listProviders())[0].id).toBe('anthropic')
+  expect((await request('DELETE', '/models', undefined, { ids: 'openai::my-vendor/id' })).status).toBe(204)
+  expect((await request('GET', '/models/openai::my-vendor/id')).status).toBeGreaterThanOrEqual(400)
+})
+
+test('兼容地址使用原版版本后缀约定，图片地址保持隔离，修改后重开不退回聊天端点', async () => {
+  const created = await request('POST', '/providers', {
+    providerId: 'local',
+    name: '本机',
+    defaultChatEndpoint: endpoint,
+    endpointConfigs: {
+      [endpoint]: { baseUrl: 'https://local.invalid/custom#' },
+      'openai-image-generation': { baseUrl: 'https://image.invalid/api' }
+    }
+  })
+  expect(created.status).toBe(201)
+  const result = await request('POST', '/models', [
+    { providerId: 'local', modelId: 'chat' },
+    {
+      providerId: 'local',
+      modelId: 'image',
+      endpointTypes: ['openai-image-generation'],
+      capabilities: ['image-generation']
+    }
+  ])
+  expect(result.status).toBe(201)
+  await open()
+  expect((await getModelConfig('local::chat')).endpoint).toBe('https://local.invalid/custom')
+  expect((await getModelConfig('local::image')).endpoint).toBe('https://image.invalid/api/v1')
+  expect((await getModel('local::image')).capabilities).toContain('image-generation')
+  expect(
+    (
+      await request('PATCH', '/providers/local', {
+        endpointConfigs: { [endpoint]: { baseUrl: 'https://host.invalid/#sensitive' } }
+      })
+    ).status
+  ).toBe(400)
+})

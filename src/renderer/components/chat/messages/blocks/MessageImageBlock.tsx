@@ -40,8 +40,9 @@ function useImageSourceUrls(sources: readonly MessageImageSource[]): string[] {
       .then((paths) => {
         if (cancelled) return
         const urls: Record<string, string> = {}
+        const api = window.api?.file as typeof window.api.file & { getPreviewUrl?(path: string): string | undefined }
         for (const [id, path] of Object.entries(paths)) {
-          if (path) urls[id] = toFileUrl(path)
+          if (path) urls[id] = api?.getPreviewUrl?.(path) ?? toFileUrl(path)
         }
         setResolved((current) => ({ ...current, ...urls }))
       })

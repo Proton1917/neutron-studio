@@ -19,6 +19,7 @@ import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
 import { isMac, isWin } from '@renderer/utils/platform'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY } from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 import { commandShortcutPreferenceKey } from '@shared/utils/command'
@@ -127,7 +128,8 @@ const ScreenshotSettings: FC = () => {
 
   const permissionView = resolvePermissionView(permissionStatus, restartRequired, promptUnavailable)
   const systemOcrAvailable = isMac || isWin
-  const ocrReady = systemOcrAvailable || ocrModel.status === 'ready'
+  const unavailable = rsUnavailable('ocr')
+  const ocrReady = !unavailable && (systemOcrAvailable || ocrModel.status === 'ready')
 
   return (
     <SettingsContentColumn theme={theme}>
@@ -221,13 +223,17 @@ const ScreenshotSettings: FC = () => {
           <Switch
             size="sm"
             aria-label={t('settings.screenshot.ocr.auto.title')}
-            checked={autoOcr}
+            checked={!unavailable && autoOcr}
             disabled={!ocrReady}
             onCheckedChange={(checked) => void setAutoOcr(checked)}
           />
         </SettingRow>
         <div className="mt-2">
-          {systemOcrAvailable ? (
+          {unavailable ? (
+            <p role="status" className="text-xs leading-5 text-muted-foreground">
+              {unavailable}
+            </p>
+          ) : systemOcrAvailable ? (
             <Badge variant="secondary">{t('provider.system')}</Badge>
           ) : ocrReady ? (
             <Badge variant="secondary">{t('settings.screenshot.ocr.model.ready')}</Badge>

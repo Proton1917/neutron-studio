@@ -26,6 +26,7 @@ interface DraftState {
   key: string
   label: string
   isNew: boolean
+  storedReference?: string
 }
 
 const createEmptyDraft = (): DraftState => ({
@@ -42,9 +43,11 @@ function normalizeApiKeyValue(value: string) {
 }
 
 function toDraft(entry: ApiKeyEntry): DraftState {
+  const keychainOnly = 'keychainOnly' in entry && entry.keychainOnly === true
   return {
     id: entry.id,
-    key: entry.key,
+    key: keychainOnly ? '' : entry.key,
+    storedReference: keychainOnly ? entry.key : undefined,
     label: entry.label ?? '',
     isNew: false
   }
@@ -94,7 +97,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
 
   const validateDraft = useCallback(
     (nextDraft: DraftState) => {
-      const key = normalizeApiKeyValue(nextDraft.key)
+      const key = normalizeApiKeyValue(nextDraft.key) || nextDraft.storedReference
       if (!key) {
         toast.warning(t('settings.provider.api.key.error.empty'))
         return null
@@ -247,7 +250,7 @@ function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDra
         />
         <Input
           value={draft.key}
-          placeholder={t('settings.provider.api.key.new_key.placeholder')}
+          placeholder={draft.storedReference ? t('common.saved') : t('settings.provider.api.key.new_key.placeholder')}
           className={apiKeyListClasses.keyDraftInput}
           disabled={saving}
           spellCheck={false}
@@ -302,6 +305,7 @@ interface ApiKeyDisplayRowProps {
 function ApiKeyDisplayRow({ entry, saving, onEdit, onRemove, onToggleEnabled }: ApiKeyDisplayRowProps) {
   const { t } = useTranslation()
   const maskedKey = maskApiKey(entry.key)
+  const keychainOnly = 'keychainOnly' in entry && entry.keychainOnly === true
   const [copied, copy] = useCopyToClipboard()
   const handleCopy = useCallback(() => {
     void copy(entry.key)
@@ -311,25 +315,31 @@ function ApiKeyDisplayRow({ entry, saving, onEdit, onRemove, onToggleEnabled }: 
     <div className={apiKeyListClasses.keyDisplayRow}>
       <div className={apiKeyListClasses.keyTextBlock}>
         {entry.label ? <div className={apiKeyListClasses.keyLabel}>{entry.label}</div> : null}
-        <button
-          type="button"
-          title={t('settings.provider.api_key.copy')}
-          className={`${apiKeyListClasses.keyValue} block cursor-pointer text-left transition-colors hover:text-foreground`}
-          onClick={handleCopy}>
-          {maskedKey === entry.key ? '••••••••' : maskedKey}
-        </button>
-      </div>
-      <div className={apiKeyListClasses.keyRowActions}>
-        <Tooltip content={t('settings.provider.api_key.copy')}>
+        {keychainOnly ? (
+          <span className={apiKeyListClasses.keyValue}>{t('common.saved')}</span>
+        ) : (
           <button
             type="button"
-            className={apiKeyListClasses.keyIconButton}
-            aria-label={t('settings.provider.api_key.copy')}
-            disabled={saving}
+            title={t('settings.provider.api_key.copy')}
+            className={`${apiKeyListClasses.keyValue} block cursor-pointer text-left transition-colors hover:text-foreground`}
             onClick={handleCopy}>
-            {copied ? <Check className="text-success" /> : <Copy />}
+            {maskedKey === entry.key ? '••••••••' : maskedKey}
           </button>
-        </Tooltip>
+        )}
+      </div>
+      <div className={apiKeyListClasses.keyRowActions}>
+        {!keychainOnly && (
+          <Tooltip content={t('settings.provider.api_key.copy')}>
+            <button
+              type="button"
+              className={apiKeyListClasses.keyIconButton}
+              aria-label={t('settings.provider.api_key.copy')}
+              disabled={saving}
+              onClick={handleCopy}>
+              {copied ? <Check className="text-success" /> : <Copy />}
+            </button>
+          </Tooltip>
+        )}
         <Tooltip content={t('common.edit')}>
           <button
             type="button"

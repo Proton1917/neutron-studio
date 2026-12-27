@@ -2,9 +2,15 @@ import type { FC } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
+import {
+  SettingDescription,
+  SettingGroup,
+  SettingsContentColumn,
+  SettingTitle
+} from '@renderer/components/SettingsPrimitives'
 import { useAvailableFileProcessors } from '@renderer/hooks/useAvailableFileProcessors'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 
 import { ProcessorPanel } from './components/ProcessorPanel'
 import { useFileProcessingPreferences } from './hooks/useFileProcessingPreferences'
@@ -20,6 +26,7 @@ const documentProcessingFieldClassName =
 const DocumentProcessingSettings: FC = () => {
   const { t } = useTranslation()
   const { theme: themeMode } = useTheme()
+  const unavailable = rsUnavailable('documents')
   const {
     defaultDocumentProcessor,
     processors,
@@ -58,7 +65,12 @@ const DocumentProcessingSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={themeMode} innerClassName={documentProcessingFieldClassName}>
-      {activeEntry ? (
+      {unavailable ? (
+        <SettingGroup theme={themeMode}>
+          <SettingTitle>{t('settings.tool.file_processing.features.document_to_markdown.title')}</SettingTitle>
+          <SettingDescription role="status">{unavailable}</SettingDescription>
+        </SettingGroup>
+      ) : activeEntry ? (
         <ProcessorPanel
           entry={activeEntry}
           entries={menuEntries}

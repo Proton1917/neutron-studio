@@ -100,7 +100,9 @@ function MarkdownContent({
         <StreamingMarkdown
           {...commonProps}
           preserveRelativeImageSrcs={Boolean(resolveImageSrc)}
-          animated={isStreaming && content.length <= MAX_ANIMATED_CONTENT_LENGTH ? undefined : false}
+          animated={
+            isStreaming && !document.hidden && content.length <= MAX_ANIMATED_CONTENT_LENGTH ? undefined : false
+          }
           parseIncompleteMarkdown={isStreaming}
           parseMarkdownIntoBlocksFn={parseMarkdownBlocks}>
           {content}

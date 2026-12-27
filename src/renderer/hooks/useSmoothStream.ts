@@ -324,9 +324,18 @@ export const useSmoothStream = ({
 
   const ensureLoop = useCallback(() => {
     if (animationFrameRef.current === null && chunkQueueRef.current.length - queueHeadRef.current > 0) {
-      animationFrameRef.current = requestAnimationFrame(renderLoop)
+      const frame = requestAnimationFrame(renderLoop)
+      animationFrameRef.current = frame
+      if (streamDone) {
+        // A background WebView can suspend rAF indefinitely. Only drain this exact pending final frame.
+        window.setTimeout(() => {
+          if (animationFrameRef.current !== frame) return
+          cancelAnimationFrame(frame)
+          renderLoop()
+        }, MAX_FRAME_DT_MS)
+      }
     }
-  }, [renderLoop])
+  }, [renderLoop, streamDone])
   const ensureLoopRef = useRef(ensureLoop)
   useEffect(() => {
     ensureLoopRef.current = ensureLoop

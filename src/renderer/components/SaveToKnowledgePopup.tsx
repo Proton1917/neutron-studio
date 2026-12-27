@@ -38,6 +38,7 @@ import {
   resolveKnowledgeFileMetadataEntryData,
   selectKnowledgeFileBatchOutcome
 } from '@renderer/utils/knowledgeFileEntry'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import type { KnowledgeAddItemInput } from '@shared/data/types/knowledge'
 
 const logger = loggerService.withContext('SaveToKnowledgePopup')
@@ -147,9 +148,11 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
   const isTopicMode = source?.type === 'topic'
   const isMessagesMode = source?.type === 'messages'
   const isConversationMode = isTopicMode || isMessagesMode
+  const unavailable = rsUnavailable('knowledge')
 
   // 异步分析内容统计
   useEffect(() => {
+    if (unavailable) return
     const analyze = async () => {
       setAnalysisLoading(true)
       setContentStats(null)
@@ -179,7 +182,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
       }
     }
     void analyze()
-  }, [source, isTopicMode, isMessagesMode, isConversationMode])
+  }, [source, isTopicMode, isMessagesMode, isConversationMode, unavailable])
 
   // 生成内容类型选项
   const contentTypeOptions: ContentTypeOption[] = useMemo(() => {
@@ -279,6 +282,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
 
   // UI状态
   const uiState = useMemo(() => {
+    if (unavailable) return { type: 'empty', message: unavailable }
     if (analysisLoading) {
       return { type: 'loading', message: t('chat.save.topic.knowledge.loading') }
     }
@@ -297,7 +301,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
     }
 
     return { type: 'form' }
-  }, [analysisLoading, formState.hasContent, bases.length, t, isConversationMode])
+  }, [analysisLoading, formState.hasContent, bases.length, t, isConversationMode, unavailable])
 
   const handleContentTypeToggle = (type: ContentType) => {
     setSelectedTypes((prev) => (prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type]))

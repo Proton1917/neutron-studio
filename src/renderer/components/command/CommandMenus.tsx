@@ -992,7 +992,12 @@ function CommandDropdownExtraItemView({
             viewportProps={{ className: 'overflow-x-hidden' }}
             className="-mr-1 max-h-72">
             {item.children.map((child, index) => (
-              <CommandDropdownExtraItemView key={`${child.type}-${index}`} item={child} onSelectItem={onSelectItem} />
+              <CommandDropdownExtraItemView
+                key={`${child.type}-${index}`}
+                item={child}
+                onSelectItem={onSelectItem}
+                onSelectImmediate={onSelectImmediate}
+              />
             ))}
           </ScrollArea>
         </DropdownMenuSubContent>

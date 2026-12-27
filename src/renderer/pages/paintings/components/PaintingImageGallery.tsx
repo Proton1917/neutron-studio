@@ -14,7 +14,8 @@ import { toSafeFileUrl } from '@shared/utils/file'
 import { downloadImages } from '../utils/downloadImages'
 
 function imagePreviewUrl(path: AbsoluteFilePath, ext: string): string {
-  return toSafeFileUrl(path, ext.replace(/^\./, '').toLowerCase() || null)
+  const api = window.api?.file as typeof window.api.file & { getPreviewUrl?(path: string): string | undefined }
+  return api?.getPreviewUrl?.(path) ?? toSafeFileUrl(path, ext.replace(/^\./, '').toLowerCase() || null)
 }
 
 // Stop button clicks from bubbling to the tile (which would open the viewer) or the input frame.

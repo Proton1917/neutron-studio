@@ -80,6 +80,7 @@ export default function ApiKey({
   }
 
   const primaryApiKey = apiKeys.find((entry) => entry.isEnabled) ?? apiKeys[0]
+  const keychainOnly = primaryApiKey && 'keychainOnly' in primaryApiKey && primaryApiKey.keychainOnly === true
   const requiresApiKey = provider.authOptional !== true
 
   return (
@@ -122,28 +123,34 @@ export default function ApiKey({
                     aria-expanded={keyListOpen}
                     onClick={() => setKeyListOpen(true)}>
                     <span className="min-w-0 truncate font-mono text-sm text-foreground">
-                      {showApiKey ? primaryApiKey.key : maskStoredApiKey(primaryApiKey.key)}
+                      {keychainOnly
+                        ? t('common.saved')
+                        : showApiKey
+                          ? primaryApiKey.key
+                          : maskStoredApiKey(primaryApiKey.key)}
                     </span>
                     {apiKeys.length > 1 ? (
                       <span className="shrink-0 text-xs text-muted-foreground">+{apiKeys.length - 1}</span>
                     ) : null}
                   </button>
                   <div className="pointer-events-none flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/api-key:pointer-events-auto group-focus-within/api-key:opacity-100 group-hover/api-key:pointer-events-auto group-hover/api-key:opacity-100">
-                    <Tooltip content={t('settings.provider.api_key.copy')}>
-                      <button
-                        type="button"
-                        className={apiKeyListClasses.keyIconButton}
-                        aria-label={t('settings.provider.api_key.copy')}
-                        onClick={() => void copyApiKey(primaryApiKey.key)}>
-                        {apiKeyCopied ? <Check className="text-success" /> : <Copy />}
-                      </button>
-                    </Tooltip>
+                    {!keychainOnly && (
+                      <Tooltip content={t('settings.provider.api_key.copy')}>
+                        <button
+                          type="button"
+                          className={apiKeyListClasses.keyIconButton}
+                          aria-label={t('settings.provider.api_key.copy')}
+                          onClick={() => void copyApiKey(primaryApiKey.key)}>
+                          {apiKeyCopied ? <Check className="text-success" /> : <Copy />}
+                        </button>
+                      </Tooltip>
+                    )}
                     <Tooltip content={t('common.edit')}>
                       <button
                         type="button"
                         className={apiKeyListClasses.keyIconButton}
                         aria-label={t('common.edit')}
-                        onClick={onOpenApiSetup}>
+                        onClick={keychainOnly ? () => setKeyListOpen(true) : onOpenApiSetup}>
                         <Edit3 />
                       </button>
                     </Tooltip>
@@ -160,20 +167,22 @@ export default function ApiKey({
                       </Tooltip>
                     ) : null}
                   </div>
-                  <Tooltip
-                    content={
-                      showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
-                    }>
-                    <button
-                      type="button"
-                      className={fieldClasses.apiKeyVisibilityToggle}
-                      aria-label={
+                  {!keychainOnly && (
+                    <Tooltip
+                      content={
                         showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
-                      }
-                      onClick={() => setShowApiKey((value) => !value)}>
-                      {showApiKey ? <EyeOff size={12} /> : <Eye size={12} />}
-                    </button>
-                  </Tooltip>
+                      }>
+                      <button
+                        type="button"
+                        className={fieldClasses.apiKeyVisibilityToggle}
+                        aria-label={
+                          showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
+                        }
+                        onClick={() => setShowApiKey((value) => !value)}>
+                        {showApiKey ? <EyeOff size={12} /> : <Eye size={12} />}
+                      </button>
+                    </Tooltip>
+                  )}
                 </div>
                 <Tooltip content={t('settings.provider.api.key.list.title')}>
                   <span className="inline-flex shrink-0">

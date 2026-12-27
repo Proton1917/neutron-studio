@@ -1,8 +1,21 @@
+.rs-legacy-dialog[data-slot='dialog-content'] {
+  width: min(900px, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  height: min(800px, calc(100vh - 2rem));
+  max-height: calc(100vh - 2rem);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.rs-legacy-dialog [data-slot='dialog-header'] {
+  padding-right: 24px;
+}
 .legacy {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  height: min(720px, calc(100vh - 152px));
+  min-height: 0;
+  overflow: auto;
+  color: var(--foreground);
   min-width: 0;
   overflow-wrap: anywhere;
   user-select: text;
@@ -21,6 +34,14 @@
   min-width: 0;
   max-width: 100%;
   text-overflow: ellipsis;
+}
+.legacy-nav select {
+  height: 2.25rem;
+  padding-inline: 10px;
+  border-radius: 10px;
+  background: var(--muted);
+  color: var(--foreground);
+  font: inherit;
 }
 .legacy-nav .legacy-topic {
   flex-grow: 2;
@@ -46,8 +67,13 @@
   padding: 8px 10px;
   text-align: left;
 }
-.legacy-catalog button:hover {
-  background: var(--mac-glass-row-hover-fill);
+.legacy-catalog button[data-selected='true'] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.legacy-catalog button:hover,
+.legacy-catalog button:focus-visible {
+  background: var(--mac-glass-row-hover-fill, var(--accent));
 }
 .legacy-branches {
   display: flex;
@@ -57,6 +83,7 @@
 }
 .legacy-pages {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   align-items: center;
   font-variant-numeric: tabular-nums;
@@ -83,6 +110,39 @@
   margin: 0 auto;
   padding: 12px 0;
 }
+.legacy-history .msg-line,
+.legacy-history .msg-tool-title,
+.legacy-history .message-identity-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.legacy-history .msg-line,
+.legacy-history .msg-tool {
+  margin-block: 8px;
+}
+.legacy-history .message-identity-pill {
+  max-width: 100%;
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+.legacy-history .msg-small,
+.legacy-history .msg-status,
+.legacy-history time,
+.legacy-history .message-identity-pill span {
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+.legacy-history [data-role='user'] .msg-parts {
+  margin-inline-start: min(8%, 48px);
+  border-radius: 18px;
+  padding: 10px 16px;
+  background: var(--muted);
+}
+.legacy-history .msg-actions {
+  justify-content: flex-end;
+}
 .legacy-history .msg-tool-title::-webkit-details-marker {
   display: none;
 }
@@ -104,6 +164,13 @@
 .legacy-history details[open] > summary {
   margin-bottom: 8px;
 }
+.legacy-code > button {
+  float: right;
+}
+.legacy-code summary {
+  min-height: 28px;
+}
+.legacy-code pre,
 .legacy-history .msg-tool-body > pre,
 .legacy-note pre {
   margin: 4px 0 8px;
@@ -114,4 +181,27 @@
   font-family: var(--font-mono);
   white-space: pre-wrap;
   overflow: auto;
+}
+
+@media (max-width: 640px), (max-height: 480px) {
+  .rs-legacy-dialog[data-slot='dialog-content'] {
+    width: calc(100vw - 1rem);
+    max-width: calc(100vw - 1rem);
+    height: calc(100vh - 1rem);
+    max-height: calc(100vh - 1rem);
+    gap: 8px;
+    padding: 12px;
+  }
+  .legacy {
+    gap: 8px;
+  }
+  .legacy-catalog {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .legacy-catalog nav:first-child {
+    display: none;
+  }
+  .legacy-history {
+    padding-inline: 0;
+  }
 }

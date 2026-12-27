@@ -251,7 +251,9 @@ export interface MessageListItem {
   localTurnUsage?: LocalAgentTurnUsage
   stats?: MessageStats
   proMode?: boolean
+  proDetails?: CherryUIMessageMetadata['proDetails']
   hasPersistentCheckpoint?: boolean
+  canResume?: boolean
   thinkingTokens?: CherryUIMessageMetadata['thinkingTokens']
   delivery?: AgentSessionDelivery
   waitingForModel?: boolean
@@ -400,7 +402,8 @@ export interface MessageListState {
 
 /** Shared list mechanics; page adapters provide data and capabilities, not separate geometry or loading timing. */
 export const DEFAULT_MESSAGE_LIST_CONFIG = {
-  estimateSize: 400,
+  // Virtua estimates each message group separately. Large guesses leave gaps on jumps into unmeasured history.
+  estimateSize: 120,
   overscan: 6,
   loadOlderDelayMs: 0,
   loadingResetDelayMs: 600
@@ -510,6 +513,7 @@ export interface MessageListActions {
   deleteMessageGroup?: (messageIds: readonly string[]) => void | Promise<void>
   deleteMessageGroupWithConfirm?: (messageIds: readonly string[]) => void | Promise<void>
   continueGeneration?: (messageId: string) => void | Promise<void>
+  stopGeneration?: (messageId: string) => void | Promise<void>
   regenerateMessage?: (messageId: string) => void | Promise<void>
   /** Regenerate a specific reply with an explicit model (per-reply retry identity). */
   regenerateMessageUsingModel?: (messageId: string, modelId: UniqueModelId) => void | Promise<void>

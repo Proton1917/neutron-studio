@@ -8,11 +8,15 @@ import { useCommandHandler } from '@renderer/hooks/command'
 import { useDictationShortcuts } from '@renderer/hooks/useDictationShortcuts'
 import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type * as PlatformUtils from '@renderer/utils/platform'
+import * as availability from '@renderer/utils/rsAvailability'
 import { commandShortcutPreferenceKey } from '@shared/utils/command'
 
 const platform = vi.hoisted(() => ({ isMac: false }))
 vi.mock('@renderer/utils/platform', async (importOriginal) => ({
   ...(await importOriginal<typeof PlatformUtils>()),
+  get platform() {
+    return platform.isMac ? 'darwin' : 'linux'
+  },
   get isMac() {
     return platform.isMac
   }
@@ -33,8 +37,8 @@ function Host({ onKeyDown }: { onKeyDown?: KeyboardEventHandler<HTMLTextAreaElem
   )
 }
 
-function CommandHost({ onClose }: { onClose: () => void }) {
-  useCommandHandler('tab.close', onClose)
+function CommandHost({ onCommand }: { onCommand: () => void }) {
+  useCommandHandler(platform.isMac ? 'app.search' : 'tab.close', onCommand)
   return <Host />
 }
 
@@ -93,6 +97,18 @@ describe('application-local dictation shortcuts', () => {
     render(<Host />)
     screen.getByRole('textbox', { name: 'Dictation input' }).focus()
   }
+
+  it('leaves both shortcuts available to the editor when RS cannot start dictation', () => {
+    vi.spyOn(availability, 'rsUnavailable').mockImplementation((feature) =>
+      feature === 'voice' ? 'unavailable' : undefined
+    )
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'asr')
+    mount()
+    expect(down('AltLeft')).toBe(true)
+    void act(() => vi.advanceTimersByTime(350))
+    expect(down('ControlLeft')).toBe(true)
+    expect(start).not.toHaveBeenCalled()
+  })
 
   it('leaves hold and toggle keys unconsumed while Off and restores shortcuts on On', () => {
     MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'off')
@@ -185,7 +201,7 @@ describe('application-local dictation shortcuts', () => {
     const closeTab = vi.fn()
     const tree = () => (
       <CommandProvider>
-        <CommandHost onClose={closeTab} />
+        <CommandHost onCommand={closeTab} />
       </CommandProvider>
     )
     const { rerender } = render(tree())
@@ -234,14 +250,14 @@ describe('application-local dictation shortcuts', () => {
       binding: ['CommandOrControl', 'I'],
       enabled: false
     })
-    MockUsePreferenceUtils.setPreferenceValue(commandShortcutPreferenceKey('tab.close'), {
+    MockUsePreferenceUtils.setPreferenceValue(commandShortcutPreferenceKey('app.search'), {
       binding: ['CommandOrControl', 'I'],
       enabled: true
     })
-    const closeTab = vi.fn()
+    const search = vi.fn()
     const tree = () => (
       <CommandProvider>
-        <CommandHost onClose={closeTab} />
+        <CommandHost onCommand={search} />
       </CommandProvider>
     )
     const { rerender } = render(tree())
@@ -254,19 +270,19 @@ describe('application-local dictation shortcuts', () => {
     }
     press()
     void act(() => vi.advanceTimersByTime(350))
-    expect(closeTab).toHaveBeenCalledOnce()
+    expect(search).toHaveBeenCalledOnce()
     expect(start).not.toHaveBeenCalled()
     fireEvent.keyUp(input, { code: 'KeyG', key: 'i', metaKey: true })
     fireEvent.keyUp(input, { code: 'MetaLeft', key: 'Meta' })
 
-    MockUsePreferenceUtils.setPreferenceValue(commandShortcutPreferenceKey('tab.close'), {
+    MockUsePreferenceUtils.setPreferenceValue(commandShortcutPreferenceKey('app.search'), {
       binding: ['CommandOrControl', 'G'],
       enabled: true
     })
     rerender(tree())
     press(true)
     void act(() => vi.advanceTimersByTime(350))
-    expect(closeTab).toHaveBeenCalledOnce()
+    expect(search).toHaveBeenCalledOnce()
     expect(start).toHaveBeenCalledOnce()
   })
 
@@ -274,7 +290,7 @@ describe('application-local dictation shortcuts', () => {
     platform.isMac = true
     MockUsePreferenceUtils.setPreferenceValue('feature.voice.dictation.hold_shortcut', 'MetaLeft')
     MockUsePreferenceUtils.setPreferenceValue('feature.voice.dictation.toggle_shortcut', 'MetaLeft+ShiftRight+KeyG')
-    MockUsePreferenceUtils.setPreferenceValue(commandShortcutPreferenceKey('tab.close'), {
+    MockUsePreferenceUtils.setPreferenceValue(commandShortcutPreferenceKey('app.search'), {
       binding: ['CommandOrControl', 'Shift', 'G'],
       enabled: true
     })
@@ -282,10 +298,10 @@ describe('application-local dictation shortcuts', () => {
       binding: ['CommandOrControl', 'I'],
       enabled: false
     })
-    const closeTab = vi.fn()
+    const search = vi.fn()
     render(
       <CommandProvider>
-        <CommandHost onClose={closeTab} />
+        <CommandHost onCommand={search} />
       </CommandProvider>
     )
     const input = screen.getByRole('textbox', { name: 'Dictation input' })
@@ -301,7 +317,7 @@ describe('application-local dictation shortcuts', () => {
     fireEvent.keyUp(input, { code: 'MetaLeft', key: 'Meta' })
     expect(stop).not.toHaveBeenCalled()
     expect(start).toHaveBeenCalledOnce()
-    expect(closeTab).not.toHaveBeenCalled()
+    expect(search).not.toHaveBeenCalled()
   })
 
   it('rechecks a Dvorak hold against changed command preferences before starting', () => {
@@ -312,10 +328,10 @@ describe('application-local dictation shortcuts', () => {
       binding: ['CommandOrControl', 'I'],
       enabled: false
     })
-    const closeTab = vi.fn()
+    const search = vi.fn()
     const tree = () => (
       <CommandProvider>
-        <CommandHost onClose={closeTab} />
+        <CommandHost onCommand={search} />
       </CommandProvider>
     )
     const { rerender } = render(tree())
@@ -324,7 +340,7 @@ describe('application-local dictation shortcuts', () => {
     fireEvent.keyDown(input, { code: 'MetaLeft', key: 'Meta', metaKey: true })
     fireEvent.keyDown(input, { code: 'KeyG', key: 'i', metaKey: true })
     void act(() => vi.advanceTimersByTime(100))
-    MockUsePreferenceUtils.setPreferenceValue(commandShortcutPreferenceKey('tab.close'), {
+    MockUsePreferenceUtils.setPreferenceValue(commandShortcutPreferenceKey('app.search'), {
       binding: ['CommandOrControl', 'I'],
       enabled: true
     })
@@ -335,7 +351,7 @@ describe('application-local dictation shortcuts', () => {
     fireEvent.keyUp(input, { code: 'MetaLeft', key: 'Meta' })
     fireEvent.keyDown(input, { code: 'MetaLeft', key: 'Meta', metaKey: true })
     fireEvent.keyDown(input, { code: 'KeyG', key: 'i', metaKey: true })
-    expect(closeTab).toHaveBeenCalledOnce()
+    expect(search).toHaveBeenCalledOnce()
     expect(start).not.toHaveBeenCalled()
   })
 
@@ -345,7 +361,7 @@ describe('application-local dictation shortcuts', () => {
     const closeTab = vi.fn()
     const tree = () => (
       <CommandProvider>
-        <CommandHost onClose={closeTab} />
+        <CommandHost onCommand={closeTab} />
       </CommandProvider>
     )
     const { rerender } = render(tree())

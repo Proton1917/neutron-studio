@@ -857,7 +857,12 @@ export function FileComposerToken(props: FileComposerTokenProps) {
   const label = file?.origin_name || file?.name || token.label
   const imagePreviewUrl = readOnlyFilePreview?.mediaType?.startsWith('image/') ? readOnlyFilePreview.url : undefined
   const [blobPreview, setBlobPreview] = useState<{ blob: Blob; url: string }>()
-  const blob = file?.blob
+  const fileApi = window.api?.file as typeof window.api.file & {
+    getDraftBlob?(path: string): Blob | undefined
+    getPreviewUrl?(path: string): string | undefined
+  }
+  const blob =
+    file?.blob ?? (file?.type === FILE_TYPE.IMAGE && file.path ? fileApi?.getDraftBlob?.(file.path) : undefined)
   useEffect(() => {
     if (!blob) return
     const url = URL.createObjectURL(blob)
@@ -867,7 +872,9 @@ export function FileComposerToken(props: FileComposerTokenProps) {
   const presentation = getFileTokenPresentation(
     file,
     label,
-    imagePreviewUrl ?? (blobPreview?.blob === blob ? blobPreview?.url : undefined)
+    imagePreviewUrl ??
+      (blobPreview?.blob === blob ? blobPreview?.url : undefined) ??
+      (!blob && file?.path ? fileApi?.getPreviewUrl?.(file.path) : undefined)
   )
   const openImagePreview = useCallback(() => {
     if (!presentation.previewUrl) return

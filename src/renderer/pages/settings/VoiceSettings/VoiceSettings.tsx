@@ -39,6 +39,7 @@ import {
   VoiceDomainError,
   voiceService
 } from '@renderer/services/voice'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { isVoiceRecognitionOff, VOICE_RECOGNITION_OFF } from '@renderer/utils/voiceRecognitionPreference'
 import {
   FUNASR_MODEL_ID,
@@ -194,6 +195,7 @@ async function settleSettingsInspections(pending: Set<Promise<unknown>>) {
 
 function VoiceSettings() {
   const { t, i18n } = useTranslation()
+  const unavailable = rsUnavailable('voice')
   const { theme } = useTheme()
   const navigate = useNavigate()
   const [recognitionPreferences, setRecognitionPreferences] = useMultiplePreferences(RECOGNITION_PREFERENCE_KEYS)
@@ -259,9 +261,10 @@ function VoiceSettings() {
   const loadedCatalogs = useRef(new Set<string>())
   const catalogAttempt = useRef(-1)
   const [queryRevision, setQueryRevision] = useState(0)
-  const [catalogLoading, setCatalogLoading] = useState(true)
+  const [catalogLoading, setCatalogLoading] = useState(!unavailable)
 
   useEffect(() => {
+    if (unavailable) return
     let current = true
     if (catalogAttempt.current === queryRevision) loadedCatalogs.current.clear()
     catalogAttempt.current = queryRevision
@@ -302,7 +305,7 @@ function VoiceSettings() {
     return () => {
       current = false
     }
-  }, [queryRevision])
+  }, [queryRevision, unavailable])
 
   useEffect(() => {
     if (installingRecognitionLocaleRef.current) return
@@ -331,11 +334,12 @@ function VoiceSettings() {
   const configuredRecognitionModel =
     recognitionModel && isTranscriptionModelId(recognitionModel) ? recognitionModel : undefined
   const hasConfiguredRecognitionModel = optionalValue(recognitionModel) !== undefined
-  const effectiveRecognitionModel = recognitionOff
-    ? undefined
-    : hasConfiguredRecognitionModel
-      ? configuredRecognitionModel
-      : defaultAsrModel
+  const effectiveRecognitionModel =
+    recognitionOff || unavailable
+      ? undefined
+      : hasConfiguredRecognitionModel
+        ? configuredRecognitionModel
+        : defaultAsrModel
   const recognitionDescriptor = models.find((model) => model.id === effectiveRecognitionModel)
   const automaticLanguage = recognitionDescriptor?.localeSelection === null
   const incompatibleLanguage = automaticLanguage ? languageValue(recognitionLanguage) : undefined
@@ -380,7 +384,13 @@ function VoiceSettings() {
           defaultVoice?.status.status === 'ready'
             ? (voices.find((voice) => voice.id === defaultVoice.voice)?.name ??
               t(voicesLoading ? 'common.loading' : 'settings.voice.status.voice_unavailable'))
-            : t(defaultVoice ? statusKey(defaultVoice.status) : 'common.loading')
+            : t(
+                unavailable
+                  ? 'settings.voice.status.unsupported'
+                  : defaultVoice
+                    ? statusKey(defaultVoice.status)
+                    : 'common.loading'
+              )
       })
     },
     ...voices
@@ -430,11 +440,8 @@ function VoiceSettings() {
             queriedRecognitionStatus.language === effectiveRecognitionLanguage
           ? queriedRecognitionStatus.result
           : { status: 'loading' }
-  const configuredSpeechModel = speechModel
-    ? isSpeechModelId(speechModel)
-      ? speechModel
-      : undefined
-    : defaultSpeechModel
+  const configuredSpeechModel =
+    !unavailable && speechModel ? (isSpeechModelId(speechModel) ? speechModel : undefined) : defaultSpeechModel
   const configuredSpeechLanguage = languageValue(speechLanguage)
   const configuredSpeechVoice = optionalValue(speechVoice)
   const speechStatus: StatusState =
@@ -448,7 +455,7 @@ function VoiceSettings() {
         : { status: !configuredSpeechModel && !catalogLoading ? 'unsupported' : 'loading' }
 
   useEffect(() => {
-    if (recognitionOff) {
+    if (recognitionOff || unavailable) {
       setQueriedRecognitionStatus(undefined)
       return
     }
@@ -487,6 +494,7 @@ function VoiceSettings() {
     }
   }, [
     recognitionOff,
+    unavailable,
     configuredRecognitionModel,
     hasConfiguredRecognitionModel,
     recognitionLanguage,
@@ -593,6 +601,7 @@ function VoiceSettings() {
   }, [configuredSpeechModel, models, queryRevision])
 
   useEffect(() => {
+    if (unavailable) return
     let disposed = false
     const refresh = () => {
       const query = ++microphoneQueryGeneration.current
@@ -614,7 +623,7 @@ function VoiceSettings() {
       unsubscribe()
       window.removeEventListener('focus', refresh)
     }
-  }, [queryRevision])
+  }, [queryRevision, unavailable])
 
   useEffect(
     () => () => {
@@ -832,7 +841,10 @@ function VoiceSettings() {
   )
 
   return (
-    <SettingsContentColumn theme={theme} className="[&_[data-slot=select-trigger]]:max-w-full">
+    <SettingsContentColumn
+      theme={theme}
+      className="[&_[data-slot=select-trigger]]:max-w-full"
+      unavailable={unavailable}>
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.voice.recognition.title')}</SettingTitle>
         <SettingDivider />

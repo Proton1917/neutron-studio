@@ -47,6 +47,7 @@ import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { isValidProxyUrl } from '@renderer/utils/url'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
@@ -84,6 +85,7 @@ function getRetryFallbackModelsTriggerLabel(
 const defaultByPassRules = 'localhost,127.0.0.1,::1'
 
 const GeneralSettings: FC = () => {
+  const systemNotice = rsUnavailable('systemOptions')
   const { t } = useTranslation()
   const { theme } = useTheme()
   const { setTimeoutTimer } = useTimer()
@@ -369,10 +371,15 @@ const GeneralSettings: FC = () => {
       </SettingGroup>
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.general.sections.startup')}</SettingTitle>
+        {systemNotice && <SettingDescription role="status">{systemNotice}</SettingDescription>}
         <SettingDivider />
         <SettingRow id="setting-general-launch-onboot" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.launch.onboot')}</SettingRowTitle>
-          <Switch checked={launchOnBoot} onCheckedChange={(checked) => void setLaunchOnBoot(checked)} />
+          <Switch
+            disabled={!!systemNotice}
+            checked={launchOnBoot}
+            onCheckedChange={(checked) => void setLaunchOnBoot(checked)}
+          />
         </SettingRow>
       </SettingGroup>
       <SettingGroup theme={theme}>
@@ -473,12 +480,20 @@ const GeneralSettings: FC = () => {
         <SettingDivider />
         <SettingRow id="setting-general-hardware-acceleration" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.hardware_acceleration.title')}</SettingRowTitle>
-          <Switch checked={disableHardwareAcceleration} onCheckedChange={handleHardwareAccelerationChange} />
+          <Switch
+            disabled={!!systemNotice}
+            checked={disableHardwareAcceleration}
+            onCheckedChange={handleHardwareAccelerationChange}
+          />
         </SettingRow>
         <SettingDivider />
         <SettingRow id="setting-general-prevent-sleep-when-busy" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.power.prevent_sleep_when_busy')}</SettingRowTitle>
-          <Switch checked={preventSleepWhenBusy} onCheckedChange={(checked) => void setPreventSleepWhenBusy(checked)} />
+          <Switch
+            disabled={!!systemNotice}
+            checked={preventSleepWhenBusy}
+            onCheckedChange={(checked) => void setPreventSleepWhenBusy(checked)}
+          />
         </SettingRow>
       </SettingGroup>
       <ContextManagementSettings />

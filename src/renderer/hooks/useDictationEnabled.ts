@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { preferenceService } from '@data/PreferenceService'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { isVoiceRecognitionOff } from '@renderer/utils/voiceRecognitionPreference'
 
 export function useDictationEnabled(): boolean {
@@ -9,5 +10,5 @@ export function useDictationEnabled(): boolean {
   useEffect(() => {
     void preferenceService.ensureFreshSubscription('feature.voice.recognition.model_id').catch(() => undefined)
   }, [])
-  return !isVoiceRecognitionOff(modelId)
+  return !rsUnavailable('voice') && !isVoiceRecognitionOff(modelId)
 }

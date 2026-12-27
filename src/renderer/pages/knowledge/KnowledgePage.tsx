@@ -1,5 +1,8 @@
 import { useTranslation } from 'react-i18next'
 
+import { EmptyState } from '@cherrystudio/ui'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
+
 import { KnowledgePageProvider, useKnowledgePage } from './KnowledgePageProvider'
 import KnowledgePageDetailSection from './sections/KnowledgePageDetailSection'
 import KnowledgePageDialogSection from './sections/KnowledgePageDialogSection'
@@ -42,6 +45,15 @@ interface KnowledgePageProps {
 }
 
 const KnowledgePage = ({ baseId, onBaseIdChange }: KnowledgePageProps) => {
+  const { t } = useTranslation()
+  const unavailable = rsUnavailable('knowledge')
+  if (unavailable) {
+    return (
+      <main data-ui="knowledge.view" className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <EmptyState illustration="book" title={t('title.knowledge')} description={unavailable} />
+      </main>
+    )
+  }
   return (
     <KnowledgePageProvider baseId={baseId} onBaseIdChange={onBaseIdChange}>
       <KnowledgePageContent />

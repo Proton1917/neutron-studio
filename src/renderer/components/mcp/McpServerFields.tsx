@@ -343,7 +343,7 @@ export function McpIdentityFields({ form, onServerTypeChange, isBuiltin, singleC
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="stdio">{t('settings.mcp.stdio')}</SelectItem>
-                    <SelectItem value="sse">{t('settings.mcp.sse')}</SelectItem>
+                    {!('__TAURI_INTERNALS__' in window) && <SelectItem value="sse">{t('settings.mcp.sse')}</SelectItem>}
                     <SelectItem value="streamableHttp">{t('settings.mcp.streamableHttp')}</SelectItem>
                   </SelectContent>
                 </Select>
@@ -444,7 +444,13 @@ export function McpArgsField({ form }: Pick<FieldsProps, 'form'>) {
             <InfoTooltip content={t('settings.mcp.argsTooltip')} />
           </FormLabel>
           <FormControl>
-            <Textarea.Input rows={3} placeholder={`arg1\narg2`} className={codeAreaClassName} {...field} />
+            <Textarea.Input
+              rows={3}
+              spellCheck={false}
+              placeholder={`arg1\narg2`}
+              className={codeAreaClassName}
+              {...field}
+            />
           </FormControl>
         </FormItem>
       )}
@@ -463,6 +469,10 @@ export function McpTransportFields({
 }: FieldsProps) {
   const { t } = useTranslation()
   const { registry, selectedRegistryType, customRegistryUrl, onSelectRegistry, onCustomRegistryChange } = registryState
+
+  if ('__TAURI_INTERNALS__' in window) {
+    return serverType === 'stdio' && includeArgs ? <McpArgsField form={form} /> : null
+  }
 
   return (
     <McpFieldGroup singleColumn={singleColumn}>
@@ -557,29 +567,33 @@ export function McpTransportFields({
 }
 
 /** Runtime behaviour: long-running flag and request timeout. */
-export function McpRuntimeFields({ form, singleColumn, inlineCards = true }: FieldsProps) {
+export function McpRuntimeFields({ form, serverType, singleColumn, inlineCards = true }: FieldsProps) {
   const { t } = useTranslation()
+  const native = '__TAURI_INTERNALS__' in window
+  if (native && serverType === 'inMemory') return null
   const rowClassName = inlineCards
     ? inlineSettingItemClassName
     : 'flex min-w-0 flex-row items-center justify-between gap-4'
 
   return (
     <McpFormGrid className={singleColumn ? singleColumnGridClassName : undefined}>
-      <FormField
-        control={form.control}
-        name="longRunning"
-        render={({ field }) => (
-          <FormItem className={rowClassName}>
-            <FormLabel className="flex items-center gap-1">
-              {t('settings.mcp.longRunning')}
-              <InfoTooltip content={t('settings.mcp.longRunningTooltip')} />
-            </FormLabel>
-            <FormControl>
-              <Switch size="sm" checked={!!field.value} onCheckedChange={field.onChange} />
-            </FormControl>
-          </FormItem>
-        )}
-      />
+      {!native && (
+        <FormField
+          control={form.control}
+          name="longRunning"
+          render={({ field }) => (
+            <FormItem className={rowClassName}>
+              <FormLabel className="flex items-center gap-1">
+                {t('settings.mcp.longRunning')}
+                <InfoTooltip content={t('settings.mcp.longRunningTooltip')} />
+              </FormLabel>
+              <FormControl>
+                <Switch size="sm" checked={!!field.value} onCheckedChange={field.onChange} />
+              </FormControl>
+            </FormItem>
+          )}
+        />
+      )}
       <FormField
         control={form.control}
         name="timeout"

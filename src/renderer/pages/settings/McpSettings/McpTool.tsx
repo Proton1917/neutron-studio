@@ -44,21 +44,26 @@ const AutoApproveCell = ({
   onToggle: (tool: McpTool, autoApprove: boolean) => void
 }) => {
   const { t } = useTranslation()
-  const isAutoApproved = useIsToolAutoApproved(tool)
+  const preference = useIsToolAutoApproved(tool)
+  const isAutoApproved = '__TAURI_INTERNALS__' in window ? tool._meta?.['neutron/automatic'] === true : preference
+  const manualOnly =
+    '__TAURI_INTERNALS__' in window && (tool.id === 'python_execute' || tool._meta?.['neutron/canApprove'] !== true)
   return (
     <Tooltip
       content={
-        !enabled
-          ? t('settings.mcp.tools.autoApprove.tooltip.howToEnable')
-          : isAutoApproved
-            ? t('settings.mcp.tools.autoApprove.tooltip.enabled')
-            : t('settings.mcp.tools.autoApprove.tooltip.disabled')
+        manualOnly
+          ? t('settings.mcp.tools.autoApprove.tooltip.disabled')
+          : !enabled
+            ? t('settings.mcp.tools.autoApprove.tooltip.howToEnable')
+            : isAutoApproved
+              ? t('settings.mcp.tools.autoApprove.tooltip.enabled')
+              : t('settings.mcp.tools.autoApprove.tooltip.disabled')
       }>
       <Switch
         size="xs"
         aria-label={`${t('settings.mcp.tools.autoApprove.label')}: ${tool.name}`}
-        checked={isAutoApproved}
-        disabled={!enabled}
+        checked={!manualOnly && isAutoApproved}
+        disabled={!enabled || manualOnly}
         onCheckedChange={(checked) => onToggle(tool, checked)}
       />
     </Tooltip>
@@ -71,6 +76,7 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
 
   // Check if a tool is enabled (not in the disabledTools array)
   const isToolEnabled = (tool: McpTool) => {
+    if ('__TAURI_INTERNALS__' in window) return tool._meta?.['neutron/enabled'] === true
     return !server.disabledTools?.includes(tool.name)
   }
 

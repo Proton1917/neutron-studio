@@ -1,11 +1,21 @@
 import { invoke } from '@tauri-apps/api/core'
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, List, RefreshCw, Wrench } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Check,
+  Copy,
+  CopyX,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  List,
+  RefreshCw,
+  Wrench
+} from 'lucide-react'
+import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { CodeBlock, Markdown } from '../messages/Markdown'
+import { Button, Input } from '@cherrystudio/ui'
 
-import '../messages/messages.css'
-import { Button, IconButton } from '../shell'
+import { ReadOnlyMarkdown } from './ReadOnlyMarkdown'
 
 import './legacy.css'
 
@@ -67,13 +77,45 @@ const toolStates: Record<string, string> = {
 const statuses = { success: '', pending: '未完成', paused: '已暂停', error: '出错' }
 const walNotice = '旧版仍有写入日志，最新记录可能尚未显示。退出旧版后可刷新。'
 
+function IconButton({ label, ...props }: Omit<ComponentProps<typeof Button>, 'size'> & { label: string }) {
+  return <Button type="button" variant="ghost" size="icon-sm" title={label} aria-label={label} {...props} />
+}
+
+function ToolCode({ code }: { code: string }) {
+  const [copied, setCopied] = useState<boolean>()
+  const Icon = copied === undefined ? Copy : copied ? Check : CopyX
+  const label = copied === undefined ? '复制代码' : copied ? '已复制' : '复制失败，请手动复制'
+  return (
+    <div className="legacy-code">
+      <IconButton
+        label={label}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(code)
+            setCopied(true)
+          } catch {
+            setCopied(false)
+          }
+        }}>
+        <Icon size={14} />
+      </IconButton>
+      <details open>
+        <summary>Python</summary>
+        <pre>
+          <code>{code}</code>
+        </pre>
+      </details>
+    </div>
+  )
+}
+
 function ToolInput({ input }: { input: string }) {
   // 只有单一 code 参数才拆出代码，保留含超时等额外字段的原始记录。
   if (input.startsWith('{"code":')) {
     try {
       const args = JSON.parse(input)
       if (typeof args.code === 'string' && Object.keys(args).length === 1) {
-        return <CodeBlock language="python" code={args.code} />
+        return <ToolCode code={args.code} />
       }
     } catch {
       /* 旧版可以只保存了半段参数。 */
@@ -85,12 +127,12 @@ function ToolInput({ input }: { input: string }) {
 function Piece({ part }: { part: Part }) {
   switch (part.kind) {
     case 'text':
-      return <Markdown source={part.text} />
+      return <ReadOnlyMarkdown source={part.text} />
     case 'thinking':
       return (
         <details>
           <summary>思考过程</summary>
-          <Markdown source={part.text} />
+          <ReadOnlyMarkdown source={part.text} />
         </details>
       )
     case 'note':
@@ -183,11 +225,7 @@ function History({ topicId, wal }: { topicId: string; wal: boolean }) {
       <div className="legacy-nav">
         {branches.length > 1 && (
           <nav className="legacy-branches" aria-label="分支">
-            <IconButton
-              label="上一分支"
-              size="sm"
-              disabled={index <= 0}
-              onClick={() => changeBranch(branches[index - 1].id)}>
+            <IconButton label="上一分支" disabled={index <= 0} onClick={() => changeBranch(branches[index - 1].id)}>
               <ChevronLeft size={14} />
             </IconButton>
             <select aria-label="历史分支" value={selected ?? ''} onChange={(e) => changeBranch(e.target.value)}>
@@ -200,7 +238,6 @@ function History({ topicId, wal }: { topicId: string; wal: boolean }) {
             </select>
             <IconButton
               label="下一分支"
-              size="sm"
               disabled={index + 1 >= branches.length}
               onClick={() => changeBranch(branches[index + 1].id)}>
               <ChevronRight size={14} />
@@ -211,21 +248,21 @@ function History({ topicId, wal }: { topicId: string; wal: boolean }) {
         {pages > 1 && (
           <div className="legacy-pages">
             {pages > 2 && (
-              <IconButton label="最早一页" size="sm" disabled={page + 1 >= pages} onClick={() => goToPage(pages - 1)}>
+              <IconButton label="最早一页" disabled={page + 1 >= pages} onClick={() => goToPage(pages - 1)}>
                 <ChevronsLeft size={15} />
               </IconButton>
             )}
-            <Button size="sm" disabled={page + 1 >= pages} onClick={() => goToPage(page + 1)}>
+            <Button variant="secondary" size="sm" disabled={page + 1 >= pages} onClick={() => goToPage(page + 1)}>
               更早
             </Button>
             <span>
               {pages - page} / {pages}
             </span>
-            <Button size="sm" disabled={!page} onClick={() => goToPage(page - 1)}>
+            <Button variant="secondary" size="sm" disabled={!page} onClick={() => goToPage(page - 1)}>
               更晚
             </Button>
             {pages > 2 && (
-              <IconButton label="最新一页" size="sm" disabled={!page} onClick={() => goToPage(0)}>
+              <IconButton label="最新一页" disabled={!page} onClick={() => goToPage(0)}>
                 <ChevronsRight size={15} />
               </IconButton>
             )}
@@ -327,7 +364,7 @@ export function Legacy() {
                 </option>
               ))}
             </select>
-            <input
+            <Input
               aria-label="筛选旧话题"
               type="search"
               placeholder="筛选话题"
@@ -376,6 +413,7 @@ export function Legacy() {
           <div className="legacy-catalog">
             <nav aria-label="助手列表">
               <button
+                type="button"
                 className="mac-resource-row"
                 aria-pressed={!owner}
                 data-selected={!owner}
@@ -384,6 +422,7 @@ export function Legacy() {
               </button>
               {catalog.assistants.map((a) => (
                 <button
+                  type="button"
                   className="mac-resource-row"
                   key={a.id}
                   aria-pressed={owner === a}
@@ -395,7 +434,7 @@ export function Legacy() {
             </nav>
             <nav aria-label="话题列表">
               {topics.map((t) => (
-                <button className="mac-resource-row" key={t.id} onClick={() => setTopic(t.id)}>
+                <button type="button" className="mac-resource-row" key={t.id} onClick={() => setTopic(t.id)}>
                   {entryLabel(t)}
                 </button>
               ))}

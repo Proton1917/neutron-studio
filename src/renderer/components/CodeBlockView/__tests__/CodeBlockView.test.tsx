@@ -192,6 +192,37 @@ describe('CodeBlockView', () => {
     expect(await screen.findByText('completed')).toBeInTheDocument()
   })
 
+  it('stops a cancellable Python task and allows the same block to run again', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.execution.enabled', true)
+    const task = Promise.withResolvers<{ text: string }>()
+    const cancel = vi.fn(() => task.resolve({ text: 'Python 执行已取消' }))
+    mocks.runScript.mockReturnValueOnce(Object.assign(task.promise, { cancel })).mockResolvedValueOnce({ text: '42' })
+    render(<CodeBlockView language="python">6 * 7</CodeBlockView>)
+
+    await user.click(screen.getByRole('button', { name: 'code_block.more' }))
+    await user.click(screen.getByRole('button', { name: 'code_block.run' }))
+    await user.click(await screen.findByRole('button', { name: 'common.stop' }))
+    expect(await screen.findByText('Python 执行已取消')).toBeInTheDocument()
+    expect(cancel).toHaveBeenCalledOnce()
+    await user.click(await screen.findByRole('button', { name: 'code_block.run' }))
+    expect(await screen.findByText('42')).toBeInTheDocument()
+    expect(screen.queryByText('Python 执行已取消')).toBeNull()
+  })
+
+  it('releases its Python task on unmount so it does not keep the shared queue busy', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.execution.enabled', true)
+    const cancel = vi.fn()
+    mocks.runScript.mockReturnValueOnce(Object.assign(new Promise(() => {}), { cancel }))
+    const { unmount } = render(<CodeBlockView language="python">while True: pass</CodeBlockView>)
+    await user.click(screen.getByRole('button', { name: 'code_block.more' }))
+    await user.click(screen.getByRole('button', { name: 'code_block.run' }))
+    await screen.findByRole('button', { name: 'common.stop' })
+    unmount()
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it('hides the wrap toggle when wrap is forced even if chat wrap is on', () => {
     MockUsePreferenceUtils.setMultiplePreferenceValues({
       'chat.code.wrappable': true,

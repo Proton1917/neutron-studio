@@ -3,7 +3,7 @@ import type { FC } from 'react'
 import React, { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Separator } from '@cherrystudio/ui'
+import { Button, Separator } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
@@ -21,6 +21,7 @@ import type { ExecutionFinishEvent } from '@renderer/types/message'
 import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import { projectedReplies } from '@renderer/utils/message/projectedReplies'
 import { isMac } from '@renderer/utils/platform'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { cn } from '@renderer/utils/style'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -76,6 +77,8 @@ export function finalizeReply(msg: CherryUIMessage): CherryUIMessage {
 
 interface QuickAssistantViewProps {
   draggable?: boolean
+  onSaved?: (topicId: string, title: string) => void
+  onSavingChange?: (saving: boolean) => void
   windowControls?: {
     setPinned: (pinned: boolean) => void
     hide: () => void
@@ -83,7 +86,12 @@ interface QuickAssistantViewProps {
   }
 }
 
-const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, windowControls }) => {
+const QuickAssistantView: FC<QuickAssistantViewProps> = ({
+  draggable = false,
+  windowControls,
+  onSaved,
+  onSavingChange
+}) => {
   const [readClipboardAtStartup] = usePreference('feature.quick_assistant.read_clipboard_at_startup')
   const [quickAssistantId] = usePreference('feature.quick_assistant.assistant_id')
   const [autoReadEnabled] = usePreference('feature.voice.auto_read.enabled')
@@ -121,8 +129,10 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const {
     topicId: temporaryTopicId,
     ready: isTopicReady,
-    reset: resetTemporaryTopic
-  } = useTemporaryTopic({ enabled: true, assistantId: chosenAssistant?.id })
+    reset: resetTemporaryTopic,
+    persist
+  } = useTemporaryTopic({ enabled: !isAssistantMode || !!chosenAssistant, assistantId: chosenAssistant?.id })
+  const [saving, setSaving] = useState(false)
 
   const requestText = useMemo(() => {
     const trimmedUserInput = userInputText.trim()
@@ -145,7 +155,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   })
 
   // Local inputs and projected assistant messages share the existing message list.
-  const { activeExecutions, isPending } = useTopicStreamStatus(temporaryTopicId ?? '')
+  const { activeExecutions, isPending, status } = useTopicStreamStatus(temporaryTopicId ?? '')
   const [lastCompletedVoiceMessage, setLastCompletedVoiceMessage] = useState<CherryUIMessage | null>(null)
   const voiceScopeGenerationRef = useRef(0)
   const voiceScopeTopicRef = useRef(temporaryTopicId)
@@ -229,6 +239,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   })
   useTopicCompletion(topicId, activeExecutions, (executionId, event) => {
     if (event.attemptId <= clearedThrough) return
+    setIsPreparing(false)
     latestAttempt.current = Math.max(latestAttempt.current, event.attemptId)
     setTranscript((previous) => {
       const saved = previous?.topicId === topicId ? previous.replies : undefined
@@ -318,6 +329,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   const isLoading = isPreparing || isStreaming
   const isOutputted = messageItems.some((message) => message.role === 'assistant')
+  const canSave = isOutputted && !isLoading && !saving && status !== 'awaiting-approval'
   const dictationTargetId =
     temporaryTopicId && (route === 'home' || route === 'chat') ? `quick-assistant-input:${temporaryTopicId}` : undefined
 
@@ -354,11 +366,18 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   }, [route, clear])
 
   const focusInput = useCallback(() => {
-    inputRef.current?.focus()
+    const target = inputRef.current ?? viewRef.current
+    target?.focus({ preventScroll: true })
   }, [])
 
+  const embedded = !!windowControls && !draggable
+  useEffect(() => {
+    // Summary, explanation and translation unmount the input. Keep their shortcuts in this panel.
+    if (embedded && !inputRef.current) focusInput()
+  }, [embedded, focusInput, route])
+
   const readClipboard = useCallback(async () => {
-    if (!readClipboardAtStartup || !document.hasFocus()) return
+    if (rsUnavailable('clipboard') || !readClipboardAtStartup || !document.hasFocus()) return
 
     try {
       const text = await navigator.clipboard.readText()
@@ -437,6 +456,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   }, [clear, resetTemporaryTopic])
 
   const handleEsc = useCallback(() => {
+    if (saving) return
     if (isLoading) {
       handlePause()
       return
@@ -452,7 +472,23 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     setFlowError(null)
     setRoute('home')
     setUserInputText('')
-  }, [windowControls, handlePause, isLoading, resetConversation, route])
+  }, [windowControls, handlePause, isLoading, resetConversation, route, saving])
+
+  async function saveConversation() {
+    if (!onSaved || !temporaryTopicId || !canSave) return
+    setSaving(true)
+    onSavingChange?.(true)
+    const title = getTextFromParts(userMessages[0]?.parts ?? []).trim()
+    try {
+      await persist(title)
+      onSaved(temporaryTopicId, title)
+    } catch (error) {
+      setFlowError(error instanceof Error ? error.message : String(error))
+    } finally {
+      onSavingChange?.(false)
+      setSaving(false)
+    }
+  }
 
   const handleCopy = useCallback(() => {
     if (!content) return
@@ -470,7 +506,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   }, [focusInput, isLoading, lastCompletedVoiceMessage])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing || e.key === 'Process') {
+    if (saving || e.nativeEvent.isComposing || e.key === 'Process' || e.keyCode === 229) {
       return
     }
 
@@ -542,9 +578,9 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       onEsc: handleEsc,
       setIsPinned,
       isPinned,
-      shortcutScopeRef: windowControls ? undefined : viewRef
+      shortcutScopeRef: windowControls && draggable ? undefined : viewRef
     }),
-    [route, isLoading, handleEsc, setIsPinned, isPinned, windowControls]
+    [route, isLoading, handleEsc, setIsPinned, isPinned, windowControls, draggable]
   )
 
   switch (route) {
@@ -554,6 +590,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       return (
         <div
           ref={viewRef}
+          tabIndex={embedded ? -1 : undefined}
           data-ui="quick-assistant.view"
           className={containerClassName(draggable)}
           style={{ backgroundColor }}>
@@ -594,11 +631,21 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           )}
 
           <Separator className="my-2.5" />
+          {onSaved && isOutputted && (
+            <Button
+              className="self-end"
+              size="sm"
+              variant="secondary"
+              disabled={!canSave}
+              onClick={() => void saveConversation()}>
+              保存到话题
+            </Button>
+          )}
           <Footer
             key="footer"
             {...baseFooterProps}
             onCopy={handleCopy}
-            onReadAloud={lastCompletedVoiceMessage ? handleReadAloud : undefined}
+            onReadAloud={lastCompletedVoiceMessage && !rsUnavailable('voice') ? handleReadAloud : undefined}
           />
         </div>
       )
@@ -607,11 +654,12 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       return (
         <div
           ref={viewRef}
+          tabIndex={embedded ? -1 : undefined}
           data-ui="quick-assistant.view"
           className={containerClassName(draggable)}
           style={{ backgroundColor }}>
           <Suspense fallback={<LazyBranchFallback />}>
-            <TranslateWindow text={requestText} />
+            <TranslateWindow text={requestText} shortcutScopeRef={baseFooterProps.shortcutScopeRef} />
           </Suspense>
           <Separator className="my-2.5" />
           <Footer key="footer" {...baseFooterProps} />

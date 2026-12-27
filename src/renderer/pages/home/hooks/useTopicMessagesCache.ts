@@ -18,6 +18,25 @@ function branchWithoutIds(items: BranchMessage[], removedIds: Set<string>): Bran
     )
 }
 
+/** Match the branch endpoint before the first refresh. A new leaf replaces the path below its question. */
+function regeneratedBranch(pages: BranchMessagesResponse[], reply: SharedMessage) {
+  if (reply.role !== 'assistant' || !reply.parentId || !reply.modelId) return
+  for (const [pageIndex, page] of pages.entries()) {
+    const peers = page.items.filter(
+      ({ message }) => message.role === 'assistant' && message.parentId === reply.parentId
+    )
+    if (!peers.length) continue
+    const [current] = peers
+    const siblingsGroup = [current.message, ...(current.siblingsGroup ?? [])]
+    if (peers.length > 1 || siblingsGroup.some((message) => message.modelId !== reply.modelId)) return
+
+    const items = page.items.slice(0, page.items.indexOf(current))
+    items.push({ message: reply, siblingsGroup })
+    return [{ ...page, items, activeNodeId: reply.id }, ...pages.slice(pageIndex + 1)]
+  }
+  return undefined
+}
+
 function reservedUIMessageToBranchMessage(topicId: string, message: CherryUIMessage): BranchMessage {
   const metadata = message.metadata ?? {}
   const createdAt = metadata.createdAt ?? new Date().toISOString()
@@ -32,6 +51,7 @@ function reservedUIMessageToBranchMessage(topicId: string, message: CherryUIMess
         modelSelection: metadata.modelSelection,
         turnOptions: metadata.turnOptions,
         proMode: metadata.proMode,
+        proDetails: metadata.proDetails,
         thinkingTokens: metadata.thinkingTokens
       },
       searchableText: '',
@@ -148,6 +168,10 @@ export function useTopicMessagesCache({ topicId, mutate }: UseTopicMessagesCache
           }))
           const newItems = reservedItems.filter((item) => !consumedIds.has(item.message.id))
           if (!replaced && newItems.length === 0) return pages
+          if (newItems.length === 1 && !options.preserveActiveNode) {
+            const branch = regeneratedBranch(nextPages, newItems[0].message)
+            if (branch) return branch
+          }
 
           const firstPage = nextPages[0]
           nextPages[0] = {

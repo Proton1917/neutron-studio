@@ -70,6 +70,19 @@ export function CommandProvider({ children }: { children: ReactNode }) {
   const runtime = useMemo(() => host.forScope(host.rootScope), [host])
 
   useEffect(() => {
+    const handleMenu = (event: Event) => {
+      const command: unknown = (event as CustomEvent).detail
+      if (command !== 'app.search' && command !== 'app.sidebar.toggle' && command !== 'topic.create') return
+      // A native menu command follows the focused scope even if the user remapped its keys.
+      const scope = host.registry.resolve(event as KeyboardEvent, host.rootScope)
+      const entry = findScopeHandler(scope, command)
+      if (entry) runCommandHandler(command, readRegisteredHandler(entry))
+    }
+    window.addEventListener('neutron:menu-command', handleMenu)
+    return () => window.removeEventListener('neutron:menu-command', handleMenu)
+  }, [host])
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return
       const editable = isEditableEvent(event)

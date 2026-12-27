@@ -105,14 +105,31 @@ function KnowledgeBasesSection({ assistant, onManage }: { assistant: Assistant; 
 
 /** Opening questions generated from who the Assistant is; left out when they cannot be generated. */
 function TryAskingSection({ assistant, topicId }: { assistant: Assistant; topicId?: string }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const [requested, setRequested] = useState<string>()
+  const identity = `${assistant.id}:${assistant.updatedAt}:${i18n.language}`
+  const ready = !('__TAURI_INTERNALS__' in window) || requested === identity
   const starters = useProfileStarters({
     ownerId: assistant.id,
     mode: 'assistant',
     identity: { name: assistant.name, description: assistant.description, prompt: assistant.prompt },
-    enabled: !!topicId
+    enabled: !!topicId,
+    ready
   })
   if (!topicId || starters.hidden || starters.status === 'unavailable') return null
+  if (!ready && starters.items.length === 0) {
+    return (
+      <ProfilePaneSection title={t('chat.profile_pane.try_asking.title')} framed={false}>
+        <ProfilePaneSectionAction onClick={() => setRequested(identity)}>
+          {t('chat.profile_pane.try_asking.generate', {
+            defaultValue: i18n.language.startsWith('zh')
+              ? '使用默认模型生成开场问题'
+              : 'Generate questions with the default model'
+          })}
+        </ProfilePaneSectionAction>
+      </ProfilePaneSection>
+    )
+  }
 
   return (
     <ProfileStartersSection

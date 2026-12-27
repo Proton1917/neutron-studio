@@ -289,7 +289,7 @@ const AnimatedBlockWrapper: React.FC<{
       className={wrapperClassName}
       data-message-part-id={messagePartId}
       variants={variants}
-      initial={enableAnimation ? 'hidden' : false}
+      initial={enableAnimation && !document.hidden ? 'hidden' : false}
       animate={enableAnimation ? 'visible' : 'static'}>
       <ErrorBoundary fallbackComponent={BlockErrorFallback}>{children}</ErrorBoundary>
     </motion.div>

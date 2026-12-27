@@ -75,6 +75,9 @@ vi.mock('@tanstack/react-virtual', () => ({
 }))
 
 vi.mock('@renderer/utils/platform', () => ({
+  get platform() {
+    return platformState.isMac ? 'darwin' : 'win32'
+  },
   get isMac() {
     return platformState.isMac
   }
@@ -259,7 +262,10 @@ function createStableInfiniteFlatItemsMock() {
   }
 }
 
+let originalApi: typeof window.api
+
 beforeEach(() => {
+  originalApi = window.api
   platformState.isMac = true
   ipcMocks.request.mockReturnValue(new Promise(() => {}))
   vi.mocked(popup.confirm).mockResolvedValue(true)
@@ -269,9 +275,19 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  window.api = originalApi
   vi.useRealTimers()
   vi.clearAllMocks()
 })
+
+function selectNativeAction(label: string) {
+  const showNativePopupMenu = vi.fn<typeof window.api.command.showNativePopupMenu>(async ({ items }) => {
+    const action = items.find((item) => item.type === 'custom' && item.label === label)
+    return action?.type === 'custom' ? { type: 'custom', id: action.id } : undefined
+  })
+  window.api = { ...window.api, command: { showNativePopupMenu } }
+  return showNativePopupMenu
+}
 
 describe('FilesPage navigation', () => {
   it('keeps trashed files in the unified recycle bin instead of exposing a second Files view', () => {
@@ -1934,10 +1950,12 @@ describe('FilesPage file operations', () => {
     expect(screen.queryByLabelText('files.rename')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('files.show_in_folder')).not.toBeInTheDocument()
 
+    const nativeMenu = selectNativeAction('files.remove_from_library')
     fireEvent.contextMenu(screen.getByText('external.txt'))
-    expect(screen.queryByText('files.rename')).not.toBeInTheDocument()
-    expect(screen.queryByText('files.show_in_folder')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByText('files.remove_from_library'))
+    await waitFor(() => expect(nativeMenu).toHaveBeenCalledOnce())
+    const { items } = nativeMenu.mock.calls[0][0]
+    expect(items).not.toContainEqual(expect.objectContaining({ label: 'files.rename' }))
+    expect(items).not.toContainEqual(expect.objectContaining({ label: 'files.show_in_folder' }))
 
     await waitFor(() => {
       expect(popup.confirm).toHaveBeenCalledWith({
@@ -2001,9 +2019,9 @@ describe('FilesPage file operations', () => {
 
     expect(await screen.findByAltText('photo.png')).toBeInTheDocument()
 
+    selectNativeAction('files.rename')
     fireEvent.contextMenu(screen.getByAltText('photo.png'))
-    fireEvent.click(screen.getByText('files.rename'))
-    expect(screen.getByDisplayValue('photo.png')).toBeInTheDocument()
+    expect(await screen.findByDisplayValue('photo.png')).toBeInTheDocument()
   })
 
   it('opens the shared image preview when clicking an image in the image grid', async () => {

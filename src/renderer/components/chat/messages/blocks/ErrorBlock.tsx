@@ -252,7 +252,7 @@ const MessageErrorInfo: React.FC<{
   return (
     <div
       className={cn(
-        'group relative my-2 rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-all duration-200',
+        'group relative my-2 rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-colors duration-200',
         canOpenDetail && 'cursor-pointer'
       )}
       onClick={canOpenDetail ? showErrorDetail : undefined}>
@@ -295,7 +295,13 @@ const MessageErrorInfo: React.FC<{
       <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
         {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
         {canDiagnose && (
-          <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
+          <Button
+            size="sm"
+            type="button"
+            variant="outline"
+            className="transition-colors"
+            disabled={isDiagnosing}
+            onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}
           </Button>
         )}
@@ -304,7 +310,7 @@ const MessageErrorInfo: React.FC<{
             size="sm"
             type="button"
             variant="outline"
-            className="rounded-[5px] text-muted-foreground hover:border-border-strong hover:bg-accent hover:text-foreground"
+            className="rounded-[5px] text-muted-foreground transition-colors hover:border-border-strong hover:bg-accent hover:text-foreground"
             onClick={onNavigate}>
             {t('error.diagnosis.go_to_settings')}
           </Button>

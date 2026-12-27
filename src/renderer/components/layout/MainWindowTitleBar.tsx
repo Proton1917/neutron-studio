@@ -66,10 +66,11 @@ export function MainWindowTitleBar({
     }
   }, [])
   const leadingWindowControlsWidth =
-    isMac && macWindowControls ? `${macWindowControls.width}px` : 'env(titlebar-area-x, 0px)'
+    isMac && macWindowControls ? `${macWindowControls.width}px` : 'var(--rs-traffic-lights, env(titlebar-area-x, 0px))'
   return (
     <header
       data-ui="app.title-bar"
+      data-tauri-drag-region="deep"
       className={cn(
         'flex h-11 w-full shrink-0 items-center select-none [-webkit-app-region:drag]',
         transparent ? 'bg-transparent' : 'bg-sidebar'

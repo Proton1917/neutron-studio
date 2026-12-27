@@ -1,0 +1,18 @@
+{
+  "extends": "../config/tsconfig.web.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tsbuildinfo/neutron-rs.tsbuildinfo",
+    "types": ["vite/client", "node"]
+  },
+  "include": [
+    "bridge/**/*",
+    "../src/renderer/**/*.d.ts",
+    "../src/shared/**/*.d.ts",
+    "../src/preload/globals.d.ts",
+    "../src/renderer/windows/main/entryPoint.tsx",
+    "../vite.rs.config.ts"
+  ]
+}

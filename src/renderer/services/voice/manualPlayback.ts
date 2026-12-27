@@ -2,6 +2,7 @@ import i18n from '@renderer/i18n/resolver'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
 import { normalizeReadableText, type ReadableTextMode } from './readableText'
@@ -69,6 +70,11 @@ export async function readTextAloud({
   signal
 }: ReadTextAloudInput): Promise<void> {
   if (!text.trim() || signal?.aborted || isCurrent?.() === false) return
+  const unavailable = rsUnavailable('voice')
+  if (unavailable) {
+    toast.warning(unavailable)
+    return
+  }
 
   const startInput = {
     text,

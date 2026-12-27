@@ -56,6 +56,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { interpretBinarySnapshot } from '@renderer/utils/binarySnapshot'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { formatFileSize } from '@renderer/utils/file'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { cn } from '@renderer/utils/style'
 import type { BinaryInstallSettings, CustomToolDefinition } from '@shared/data/preference/preferenceTypes'
 import {
@@ -121,6 +122,7 @@ interface EnvironmentDependenciesProps {
 }
 
 const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = false }) => {
+  const unavailable = rsUnavailable('dependencies')
   const [snapshots, setSnapshots] = useState<Record<string, BinaryToolSnapshot>>({})
   const [installedSizes, setInstalledSizes] = useState<BinaryToolInstalledSizes>({})
   const [sizeSnapshotGeneration, setSizeSnapshotGeneration] = useState(-1)
@@ -218,17 +220,18 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   )
 
   useEffect(() => {
-    void refreshState()
-  }, [refreshState])
+    if (!unavailable) void refreshState()
+  }, [refreshState, unavailable])
 
   useEffect(() => {
     // Update-version data is only rendered in the full view; mini mode (mounted
     // by McpServersList) skips the fetch to avoid hitting rate-limited registries.
-    if (mini) return
+    if (mini || unavailable) return
     void fetchLatestVersions(false)
-  }, [fetchLatestVersions, mini])
+  }, [fetchLatestVersions, mini, unavailable])
 
   useIpcOn('binary.availability_changed', () => {
+    if (unavailable) return
     latestRequestIdRef.current++
     setLatestVersions(null)
     setCheckingUpdates(false)
@@ -395,7 +398,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
               size="icon-sm"
               className="text-muted-foreground hover:text-foreground"
               onClick={() => void fetchLatestVersions(true)}
-              disabled={checkingUpdates}
+              disabled={!!unavailable || checkingUpdates}
               aria-label={t('settings.dependencies.checkUpdates')}
               title={t('settings.dependencies.checkUpdates')}>
               {checkingUpdates ? (
@@ -408,18 +411,24 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
               variant="ghost"
               size="icon-sm"
               className="text-muted-foreground hover:text-foreground"
+              disabled={!!unavailable}
               onClick={() => setShowInstallSettings(true)}
               aria-label={t('settings.dependencies.installSettings.title')}
               title={t('settings.dependencies.installSettings.title')}>
               <Settings2 className="size-3" />
             </Button>
-            <Button onClick={() => setShowAddDialog(true)}>
+            <Button disabled={!!unavailable} onClick={() => setShowAddDialog(true)}>
               <Plus size={16} />
               {t('settings.dependencies.addTool')}
             </Button>
           </>
         }
       />
+      {unavailable && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {unavailable}
+        </p>
+      )}
       <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {PRESETS_BINARY_TOOLS.map((tool) => {
           const snapshot = snapshots[tool.name]

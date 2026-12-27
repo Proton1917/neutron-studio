@@ -906,6 +906,8 @@ export default function ComposerSurfaceRuntime({
     frameRef,
     isComposing: isEditorComposing
   })
+  // WebKit can retain the old grid row height after a width change. Let wrapping size the unfixed editor.
+  const autoHeight = !isCompact && frameStyle.height === undefined
   const createEditorFocusRestoreSnapshot = useCallback<() => ComposerFocusRestoreSnapshot>(
     () => ({
       activeElement: document.activeElement,
@@ -2662,7 +2664,8 @@ export default function ComposerSurfaceRuntime({
           data-ui="part:composer-input"
           data-composer-editor-frame=""
           className={cn(
-            'group/composer-editor relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
+            'group/composer-editor relative min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
+            !autoHeight && 'flex',
             editingState && 'mt-2'
           )}
           onTransitionEnd={handleTransitionEnd}
@@ -2671,17 +2674,20 @@ export default function ComposerSurfaceRuntime({
             type="auto"
             className={cn(
               'min-w-0 flex-1 [-webkit-app-region:no-drag]',
+              autoHeight && 'block',
               isCompact && '[&>[data-slot=scroll-area-scrollbar]]:hidden'
             )}
             style={{
               ...(markdownLivePreview && codeBlockStyle),
               ...(isCompact ? compactEditorContentStyle : editorContentStyle)
             }}
-            viewportProps={{ style: isCompact ? { overflowY: 'hidden' } : undefined }}
-            contentProps={{ className: 'grid min-h-full' }}>
+            viewportProps={{
+              style: isCompact ? { overflowY: 'hidden' } : autoHeight ? { maxHeight: editorMaxHeight } : undefined
+            }}
+            contentProps={autoHeight ? undefined : { className: 'grid min-h-full' }}>
             <EditorContent
               editor={editor}
-              className="grid min-w-0"
+              className={cn('min-w-0', !autoHeight && 'grid')}
               onFocus={() => {
                 onVoiceTargetInteraction?.()
                 onFocus?.()

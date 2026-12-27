@@ -297,9 +297,7 @@ export function GlobalSearchMessagePreviewPanel({
   const openPreviewMessage = useCallback(
     (messageId: string) => {
       setActiveMessageId(messageId)
-      window.requestAnimationFrame(() => {
-        onOpenMessage(messageId)
-      })
+      onOpenMessage(messageId)
     },
     [onOpenMessage]
   )

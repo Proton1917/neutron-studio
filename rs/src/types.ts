@@ -11,6 +11,14 @@ export interface ModelConfig {
   contextWindow: number | null
   effort: string | null
   provider: Record<string, unknown> | null
+  options?: {
+    openRouterProtocol?: 'openai-responses' | 'anthropic-messages'
+    topP?: number
+    serviceTier?: string
+    reasoningSummary?: string
+    fastMode?: boolean
+    customParameters?: Record<string, unknown>
+  }
   vision: boolean
   pdf: boolean
   tools: boolean
@@ -43,6 +51,25 @@ export interface Usage {
   cached: number
   cost: number | null
 }
+export interface RoundTiming {
+  completedAt: number
+  timeCompletionMs: number
+  timeFirstTokenMs: number | null
+  timeThinkingMs: number | null
+}
+export interface MessageTimings {
+  startedAt: number | null
+  completedAt: number | null
+  rounds: (RoundTiming | null)[]
+  thinking: { startedAt: number | null; durationMs: number | null }[]
+  spans: {
+    kind: 'approval-wait' | 'tool-execution'
+    toolCallId: string
+    toolName: string
+    startedAt: number
+    completedAt: number | null
+  }[]
+}
 export interface ToolCall {
   id: string
   name: string
@@ -74,15 +101,18 @@ export interface Message {
   attemptId: string
   sequence: number
   awaitingInput?: boolean
+  contextBoundary?: boolean
   groupId: string | null
   model: ModelConfig | null
   segments: Segment[]
+  translations?: unknown[]
   attachments: Attachment[]
   status: Status
   error: string | null
   finishReason: string | null
   usage: Usage
   roundUsage: Usage[]
+  timings?: MessageTimings
   remainingRounds: number
   pro: unknown | null
 }

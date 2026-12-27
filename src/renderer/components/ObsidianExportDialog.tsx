@@ -293,14 +293,18 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
         toast.error(i18n.t('chat.topics.export.obsidian_export_failed'))
         return
       }
-      await navigator.clipboard.writeText(content)
-      const success = await exportMarkdownToObsidian({
-        ...note,
-        destination: selection?.entry,
-        vault: selectedVault
-      })
-      if (!success) {
-        return
+      const params = { ...note, destination: selection?.entry, vault: selectedVault }
+      if ('__TAURI_INTERNALS__' in window) {
+        try {
+          await window.electron.ipcRenderer.invoke('export:obsidian', { ...params, content })
+          toast.success(i18n.t('chat.topics.export.obsidian_export_success'))
+        } catch {
+          toast.error(i18n.t('chat.topics.export.obsidian_export_failed'))
+          return
+        }
+      } else {
+        await navigator.clipboard.writeText(content)
+        if (!(await exportMarkdownToObsidian(params))) return
       }
       setOpen(false)
       resolve(true)
@@ -339,6 +343,17 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
   const handleVaultChange = (value: string) => {
     setSelection(undefined)
     setChosenVault(value)
+  }
+
+  const chooseVault = async () => {
+    try {
+      const vault = await window.electron.ipcRenderer.invoke('export:choose-vault')
+      if (!vault) return
+      setVaults(await ipcApi.request('export.obsidian.get_vaults'))
+      handleVaultChange(vault.name)
+    } catch {
+      toast.error(i18n.t('chat.topics.export.obsidian_fetch_error'))
+    }
   }
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -429,7 +444,18 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
               placeholder={i18n.t('chat.topics.export.obsidian_title_placeholder')}
             />
           </FormRow>
-          <FormRow label={i18n.t('chat.topics.export.obsidian_vault')}>{renderVaultSelector()}</FormRow>
+          <FormRow label={i18n.t('chat.topics.export.obsidian_vault')}>
+            {'__TAURI_INTERNALS__' in window ? (
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">{renderVaultSelector()}</div>
+                <Button variant="outline" disabled={submitting} onClick={chooseVault}>
+                  {i18n.t('common.browse')}
+                </Button>
+              </div>
+            ) : (
+              renderVaultSelector()
+            )}
+          </FormRow>
           <FormRow label={i18n.t('chat.topics.export.obsidian_path')}>{renderPathSelector()}</FormRow>
           <FormRow label={i18n.t('chat.topics.export.obsidian_tags')}>
             <Input

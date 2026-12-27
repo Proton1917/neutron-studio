@@ -6,6 +6,7 @@ import React, {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -55,6 +56,7 @@ import { useCodeBlockWrapLines } from './wrapLinesContext'
 
 const logger = loggerService.withContext('CodeBlockView')
 const HIGHLIGHTED_CODE_VIEWER_OPTIONS = { highlight: true } as const
+type PythonTask = ReturnType<typeof pyodideService.runScript> & { cancel?: () => Promise<void> }
 
 interface Props {
   children: string
@@ -176,7 +178,11 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
     })
   }, [])
 
-  const [isRunning, setIsRunning] = useState(false)
+  const [runningTask, setRunningTask] = useState<PythonTask>()
+  const cancelOnUnmount = useEffectEvent(() => {
+    void runningTask?.cancel?.()
+  })
+  useEffect(() => () => cancelOnUnmount(), [])
   const [executionResult, setExecutionResult] = useState<{ text: string; image?: string } | null>(null)
   const [tools, setTools] = useState<ActionTool[]>([])
 
@@ -276,11 +282,11 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
       sourceViewRef.current?.getContent?.() ??
       latestActionContextRef.current.stateRef.current?.sliceDoc() ??
       latestActionContextRef.current.source
-    setIsRunning(true)
+    const task = pyodideService.runScript(source, {}, codeExecutionTimeoutMinutes * 60000)
+    setRunningTask(task)
     setExecutionResult(null)
 
-    pyodideService
-      .runScript(source, {}, codeExecutionTimeoutMinutes * 60000)
+    task
       .then((result) => {
         setExecutionResult(result)
       })
@@ -291,7 +297,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
         })
       })
       .finally(() => {
-        setIsRunning(false)
+        setRunningTask(undefined)
       })
   }, [codeExecutionTimeoutMinutes])
 
@@ -339,7 +345,8 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
 
   useRunTool({
     enabled: isExecutable,
-    isRunning,
+    isRunning: !!runningTask,
+    onStop: runningTask?.cancel,
     onRun: handleRunScript,
     setTools
   })

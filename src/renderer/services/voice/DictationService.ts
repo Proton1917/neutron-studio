@@ -1,5 +1,7 @@
 import { loggerService } from '@logger'
 import { preferenceService } from '@renderer/data/PreferenceService'
+import { toast } from '@renderer/services/toast'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { isVoiceRecognitionOff } from '@renderer/utils/voiceRecognitionPreference'
 import type { TranscriptRevision, SpeechPcmChunk } from '@shared/ai/voice'
 import { voiceErrorCodes, type VoiceErrorReason } from '@shared/ipc/errors/voice'
@@ -250,6 +252,11 @@ export class DictationService {
   }
 
   private async startRun(runToken: symbol, generation: number, target: CapturedVoiceTarget | null): Promise<void> {
+    const unavailable = rsUnavailable('voice')
+    if (unavailable) {
+      toast.warning(unavailable)
+      return
+    }
     if (await this.cleanupActive()) return
     if (!this.isRunCurrent(runToken, generation)) return
     let preferences: ResolvedTranscriptionPreferences | null

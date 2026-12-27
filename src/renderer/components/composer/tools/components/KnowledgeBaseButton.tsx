@@ -20,6 +20,7 @@ import {
 } from '@renderer/components/QuickPanel'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 
 interface Props {
@@ -76,11 +77,13 @@ const useKnowledgeBaseToolController = ({
   tRef.current = t
 
   const isEnabled = (selectedBases?.length ?? 0) > 0
-  const isDisabled = disabled || (knowledgeBasesEnabled && !isKnowledgeBasesLoading && configuredBases.length === 0)
+  const unavailable = rsUnavailable('knowledge')
+  const isDisabled =
+    !!unavailable || disabled || (knowledgeBasesEnabled && !isKnowledgeBasesLoading && configuredBases.length === 0)
   const fallbackDisabledReason = disabled
     ? t('chat.input.knowledge_base_disabled_by_files')
     : t('chat.save.knowledge.empty.no_knowledge_base')
-  const resolvedDisabledReason = isDisabled ? (disabledReason ?? fallbackDisabledReason) : undefined
+  const resolvedDisabledReason = isDisabled ? (unavailable ?? disabledReason ?? fallbackDisabledReason) : undefined
   const selectedBaseIds = useMemo(() => new Set((selectedBases ?? []).map((base) => base.id)), [selectedBases])
 
   const disposeCloseOnInputAfterSelection = useCallback(() => {

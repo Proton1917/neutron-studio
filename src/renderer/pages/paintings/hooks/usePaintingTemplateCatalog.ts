@@ -85,12 +85,15 @@ async function loadPaintingTemplateCatalog(resourcesPath: string, language: stri
 }
 
 export function usePaintingTemplateCatalog() {
+  const embedded = (window.api as typeof window.api & { paintingTemplates?(): PaintingTemplatePreset[] })
+    ?.paintingTemplates
   const { items: templates } = useBundledCatalog({
+    enabled: !embedded,
     catalog: 'painting templates',
     load: loadPaintingTemplateCatalog
   })
 
   return {
-    templates
+    templates: embedded?.() ?? templates
   }
 }

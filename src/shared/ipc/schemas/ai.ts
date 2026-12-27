@@ -271,7 +271,7 @@ export const aiRequestSchemas = {
     output: z.custom<AiStreamOpenResponse>()
   }),
   'ai.stream.abort': defineRoute({
-    input: z.strictObject({ topicId: z.string().min(1) }),
+    input: z.strictObject({ topicId: z.string().min(1), messageId: z.string().min(1).optional() }),
     output: z.void()
   }),
 

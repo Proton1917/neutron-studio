@@ -1,6 +1,6 @@
 import { isEmpty } from 'es-toolkit/compat'
 import { ArrowLeftRight } from 'lucide-react'
-import type { FC } from 'react'
+import type { FC, RefObject } from 'react'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
@@ -15,9 +15,10 @@ import { toast } from '@renderer/services/toast'
 
 interface Props {
   text: string
+  shortcutScopeRef?: RefObject<HTMLDivElement | null>
 }
 
-const Translate: FC<Props> = ({ text }) => {
+const Translate: FC<Props> = ({ text, shortcutScopeRef }) => {
   const [result, setResult] = useState('')
   const [targetLanguage, setTargetLanguage] = usePreference('feature.translate.mini_window.target_lang')
   const { translateModel } = useDefaultModel()
@@ -48,7 +49,8 @@ const Translate: FC<Props> = ({ text }) => {
     translateCurrentText()
   }, [text, targetLanguage, translateModel?.id])
 
-  useHotkeys('c', () => {
+  useHotkeys('c', (event) => {
+    if (shortcutScopeRef && !(event.target instanceof Node && shortcutScopeRef.current?.contains(event.target))) return
     void navigator.clipboard.writeText(result)
     toast.success(t('message.copy.success'))
   })

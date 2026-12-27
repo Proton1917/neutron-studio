@@ -5,6 +5,7 @@ import { useReorder } from '@data/hooks/useReorder'
 import { loggerService } from '@logger'
 import { reorderLocally } from '@renderer/data/utils/reorder'
 import { ipcApi } from '@renderer/ipc'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import type { KnowledgeBaseListItem, UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
 import { KNOWLEDGE_BASES_MAX_LIMIT } from '@shared/data/api/schemas/knowledges'
 import type { CreateKnowledgeBaseDto, RestoreKnowledgeBaseDto } from '@shared/data/types/knowledge'
@@ -31,12 +32,12 @@ export type RestoreKnowledgeBaseInput = Pick<
 >
 
 export const useKnowledgeBases = (options: { enabled?: boolean; revalidateOnFocus?: boolean } = {}) => {
-  const enabled = options.enabled !== false
+  const enabled = options.enabled !== false && !rsUnavailable('knowledge')
   const [revalidateAllPages, setRevalidateAllPages] = useState(false)
   const { pages, isLoading, isRefreshing, error, hasNext, loadNext, refresh } = useInfiniteQuery('/knowledge-bases', {
     query: KNOWLEDGE_BASES_QUERY,
     limit: KNOWLEDGE_BASES_MAX_LIMIT,
-    enabled: options.enabled,
+    enabled,
     swrOptions: {
       revalidateAll: revalidateAllPages,
       revalidateFirstPage: false,

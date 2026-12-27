@@ -448,6 +448,29 @@ describe('invalidatePathPatterns with live useSWRInfinite', () => {
     return ['/foo', { limit: 10 }]
   }
 
+  it.each(['/topics', '/topics/t/messages'])(
+    'never shows the previous branch on remount after %s was invalidated',
+    async (path) => {
+      const { Wrapper, cache } = makeWrapper()
+      const key = (index: number) => (index === 0 ? [path, { limit: 20 }] : null)
+      let selected = 'old'
+      const fetcher = async () => ({ items: [selected] })
+      const { result: cfg } = renderHook(() => useSWRConfig(), { wrapper: Wrapper })
+      const mount = () =>
+        renderHook(() => useSWRInfinite(key, fetcher, { dedupingInterval: 5000, revalidateFirstPage: false }), {
+          wrapper: Wrapper
+        })
+      const previous = mount()
+      await waitFor(() => expect(previous.result.current.data?.[0].items).toEqual(['old']))
+      previous.unmount()
+      selected = 'selected'
+      await invalidatePathPatterns(cache, cfg.current.mutate, [path])
+      const next = mount()
+      expect(next.result.current.data?.[0]?.items).not.toEqual(['old'])
+      await waitFor(() => expect(next.result.current.data?.[0].items).toEqual(['selected']))
+    }
+  )
+
   it('triggers useSWRInfinite revalidation for matching paths', async () => {
     const { Wrapper, cache } = makeWrapper()
     const fetcher = vi.fn(async () => ({ items: [], nextCursor: null }))

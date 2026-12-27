@@ -119,10 +119,8 @@ const MessageGroup = ({
     [isHistoricalProcessGroup, messages, partsByMessageId]
   )
 
-  // States — initialize from Cache, then tracked in React state
-  const [_multiModelMessageStyle, setMultiModelMessageStyle] = useState<MultiModelMessageStyle>(() =>
-    getEffectiveMultiModelMessageStyle(messages, getMessageUiState, multiModelMessageStyleSetting)
-  )
+  // The first streaming reply can arrive before its peers. Its single-row layout is not a group preference.
+  const [chosenLayout, setMultiModelMessageStyle] = useState<MultiModelMessageStyle>()
   const previousMessageIdsRef = useRef(messages.map((message) => message.id))
   const activeBranchSelectionQueueRef = useRef<Promise<void>>(Promise.resolve())
   const horizontalGroupRef = useRef<HTMLDivElement>(null)
@@ -146,10 +144,10 @@ const MessageGroup = ({
     [messages, registerRenderedMessageElement]
   )
 
-  const multiModelMessageStyle = useMemo(
-    () => (messageLength < 2 ? 'fold' : _multiModelMessageStyle),
-    [_multiModelMessageStyle, messageLength]
-  )
+  const multiModelMessageStyle =
+    messageLength < 2
+      ? 'fold'
+      : (chosenLayout ?? getEffectiveMultiModelMessageStyle(messages, getMessageUiState, multiModelMessageStyleSetting))
 
   const isGrid = multiModelMessageStyle === 'grid'
 

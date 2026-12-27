@@ -337,6 +337,30 @@ describe('AssistantProfilePane', () => {
       renderInRightPane(<AssistantProfilePane assistantId={assistant.id} activeTopicId="topic-1" />)
     const section = () => screen.queryByRole('region', { name: 'Try asking' })
 
+    it('only sends a Tauri profile to the default model on request, and reuses the saved questions', async () => {
+      Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true })
+      try {
+        fetchGenerate.mockResolvedValue(reply(QUESTIONS))
+        const first = renderPane()
+        const generate = { name: 'Generate questions with the default model' }
+        const start = await screen.findByRole('button', generate)
+        expect(fetchGenerate).not.toHaveBeenCalled()
+        fireEvent.click(start)
+        await screen.findByText('Outline a blog post')
+        first.unmount()
+
+        const second = renderPane()
+        expect(await screen.findByText('Outline a blog post')).toBeInTheDocument()
+        second.unmount()
+        current = { ...assistant, prompt: 'Another task' }
+        renderPane()
+        await screen.findByRole('button', generate)
+        expect(fetchGenerate).toHaveBeenCalledTimes(1)
+      } finally {
+        Reflect.deleteProperty(window, '__TAURI_INTERNALS__')
+      }
+    })
+
     it('shows 4 generated questions and puts a clicked one into the composer', async () => {
       fetchGenerate.mockResolvedValue(reply([...QUESTIONS, 'A fifth question']))
       renderPane()

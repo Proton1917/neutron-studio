@@ -449,6 +449,7 @@ registerToolbarAction({
       message.status === 'pending'
     )
       return false
+    if (message.canResume !== undefined) return message.canResume
     if (message.hasPersistentCheckpoint) return message.status === 'error' || message.status === 'paused'
     return !message.proMode && canContinueReply(message.status, readLiveParts(messageParts))
   })

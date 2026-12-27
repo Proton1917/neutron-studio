@@ -21,6 +21,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
+import { formatErrorMessage } from '@renderer/utils/error'
 
 const logger = loggerService.withContext('LocalBackupSettings')
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
@@ -39,7 +40,10 @@ const LocalBackupSettings: React.FC = () => {
   const [appInfo, setAppInfo] = useState<AppInfo>()
 
   useEffect(() => {
-    void ipcApi.request('app.get_info').then(setAppInfo)
+    void ipcApi.request('app.get_info').then(setAppInfo, (error) => {
+      logger.warn('Could not load application paths', error)
+      toast.error(formatErrorMessage(error))
+    })
   }, [])
 
   useEffect(() => {

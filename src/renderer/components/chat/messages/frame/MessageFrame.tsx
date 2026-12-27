@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircle, Square } from 'lucide-react'
 import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -35,6 +35,7 @@ import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
 import MessageHeader, { AgentSessionDeliveryBadge } from './MessageHeader'
 import MessageMenuBar from './MessageMenuBar'
+import MessageProDetails from './MessageProDetails'
 import { MessageUserLayout } from './MessageUserLayout'
 
 const USER_MESSAGE_FOOTER_ACTIONS_CLASS =
@@ -222,6 +223,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   }
   const messageBody = (
     <MessageErrorBoundary>
+      {message.proDetails && <MessageProDetails messageId={message.id} details={message.proDetails} />}
       <MessageContent message={message} />
     </MessageErrorBoundary>
   )
@@ -257,6 +259,22 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       {isAssistantMessage ? messageTail : <UserMessageNotice message={message} />}
     </>
   )
+
+  const stopFooter =
+    isGrouped && isAssistantMessage && !hideMenuBar && isStreamTarget && actions.stopGeneration ? (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="transition-colors"
+        aria-label={`${t('common.stop')} ${model?.name ?? message.modelId ?? ''}`.trim()}
+        onClick={(event) => {
+          event.stopPropagation()
+          void actions.stopGeneration?.(message.id)
+        }}>
+        <Square size={12} fill="currentColor" />
+        {t('common.stop')}
+      </Button>
+    ) : undefined
 
   const userFooter = showUserFooterActions ? (
     <div className="MessageFooter relative mt-1 flex min-h-6.5 max-w-full shrink-0 items-center text-xs leading-none text-foreground-tertiary">
@@ -342,7 +360,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           showModelIdentity={showModelIdentity}
           showHeader={message.showHeader}
           contentSlot={plainMessageContent}
-          footerSlot={userFooter ?? assistantFooter}
+          footerSlot={userFooter ?? assistantFooter ?? stopFooter}
         />
       )}
     </div>

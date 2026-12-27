@@ -10,6 +10,15 @@ import { parseDataUrl } from '@shared/utils/dataUrl'
 import { createFilePathHandle, fileUrlToPath } from '@shared/utils/file'
 
 const logger = loggerService.withContext('Utils:image')
+type SharingCapture = {
+  fontSource(url: string): Promise<string | undefined>
+  renderSvg(
+    svg: string,
+    size: { width: number; height: number; pixelRatio: number; backgroundColor: string }
+  ): Promise<HTMLCanvasElement>
+}
+const sharingCapture = () =>
+  window.api && 'sharing' in window.api ? (window.api.sharing as SharingCapture) : undefined
 const TRANSPARENT_IMAGE_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
 /**
  * Marker applied to the capture root while html-to-image clones it. Capture-only
@@ -199,7 +208,7 @@ async function inlineLocalImageSources(root: HTMLElement): Promise<() => void> {
   const images = [
     ...(root instanceof HTMLImageElement ? [root] : []),
     ...root.querySelectorAll<HTMLImageElement>('img')
-  ].filter((image) => image.src.startsWith('file://'))
+  ].filter((image) => image.src.startsWith('file://') || image.src.startsWith('rsfile://localhost/'))
 
   const originalSources = images.map((image) => ({
     image,
@@ -393,11 +402,13 @@ async function captureScrollableElement(el: HTMLElement | null, backdropVariable
       }
 
       const fontEmbedCSS = await buildFontEmbedCSS()
+      const sharing = sharingCapture()
       const captureOptions = {
         filter: filterHiddenElements,
         backgroundColor: getComputedStyle(el).getPropertyValue(backdropVariable),
         cacheBust: true,
-        fontEmbedCSS,
+        // WebKit otherwise reflows already measured table columns and clips the last row.
+        fontEmbedCSS: sharing ? fontEmbedCSS + '\ntable{table-layout:fixed!important}' : fontEmbedCSS,
         imagePlaceholder: TRANSPARENT_IMAGE_PLACEHOLDER,
         pixelRatio: window.devicePixelRatio,
         skipAutoScale: true,
@@ -417,10 +428,14 @@ async function captureScrollableElement(el: HTMLElement | null, backdropVariable
       }
 
       // Warm up html-to-image resource caches before taking the final canvas.
-      const warmupCanvas = await htmlToImage.toCanvas(el, captureOptions)
+      const render = async () =>
+        sharing
+          ? sharing.renderSvg(await htmlToImage.toSvg(el, captureOptions), captureOptions)
+          : htmlToImage.toCanvas(el, captureOptions)
+      const warmupCanvas = await render()
       warmupCanvas.width = 0
       warmupCanvas.height = 0
-      return await htmlToImage.toCanvas(el, captureOptions)
+      return await render()
     } catch (error) {
       logger.error('Error capturing scrollable element:', error as Error)
       throw error
@@ -486,7 +501,7 @@ async function buildFontEmbedCSS(): Promise<string> {
   const readAsDataUrl = async (url: string, base: string): Promise<string | undefined> => {
     try {
       const abs = new URL(url, base).href
-      if (!abs.startsWith('file:')) return undefined
+      if (!abs.startsWith('file:')) return await sharingCapture()?.fontSource(abs)
       const path = fileUrlToPath(abs as FileUrlString)
       let b64 = b64ByPath.get(path)
       if (b64 === undefined) {
@@ -595,12 +610,12 @@ export function dataUrlToBlob(dataUrl: string): Blob {
  */
 export const captureScrollableAsBlob = async (
   elRef: React.RefObject<HTMLElement | null>,
-  func: BlobCallback,
+  func: (blob: Blob) => void | Promise<void>,
   backdropVariable?: string
 ) => {
   const dataUrl = await captureScrollableImage(elRef, backdropVariable)
   if (dataUrl) {
-    func(dataUrlToBlob(dataUrl))
+    await func(dataUrlToBlob(dataUrl))
   }
 }
 
@@ -1315,8 +1330,11 @@ export async function getImageBlobFromSource(src: string, options?: { signal?: A
     return assertImageBlob(new Blob([byteArray.slice()], { type: parseResult.mediaType }), src)
   }
 
-  if (src.startsWith('file://')) {
-    const path = AbsoluteFilePathSchema.parse(fileUrlToPath(src as FileUrlString))
+  const managed = src.startsWith('rsfile://localhost/') && window.api?.file && 'getPreviewUrl' in window.api.file
+  if (managed || src.startsWith('file://')) {
+    const path = AbsoluteFilePathSchema.parse(
+      managed ? (await window.api.file.get(src))?.path : fileUrlToPath(src as FileUrlString)
+    )
     const { content, mime } = await ipcApi.request('file.read', {
       handle: createFilePathHandle(path),
       options: { mode: 'full', encoding: 'binary' }

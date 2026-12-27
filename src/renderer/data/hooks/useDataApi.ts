@@ -38,7 +38,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Cache, KeyedMutator, ScopedMutator, SWRConfiguration } from 'swr'
 import useSWR, { preload, unstable_serialize, useSWRConfig } from 'swr'
-import { createCacheHelper } from 'swr/_internal'
+import { createCacheHelper, SWRGlobalState } from 'swr/_internal'
 import type { SWRInfiniteConfiguration, SWRInfiniteKeyedMutator } from 'swr/infinite'
 import useSWRInfinite, { unstable_serialize as unstable_serialize_infinite } from 'swr/infinite'
 import type { SWRMutationConfiguration } from 'swr/mutation'
@@ -1615,7 +1615,23 @@ async function invalidatePathPatterns(cache: Cache, globalMutate: ScopedMutator,
   await globalMutate(createMultiKeyMatcher(patterns))
   const infiniteKeys = findMatchingInfiniteKeys(cache, patterns)
   if (infiniteKeys.length > 0) {
-    await Promise.all(infiniteKeys.map((k) => globalMutate(k)))
+    const subscriptions = SWRGlobalState.get(cache)?.[0]
+    await Promise.all(
+      infiniteKeys.map((key) => {
+        const path = extractInfinitePath(key)
+        // An unmounted query has no SWR revalidator. A branch or list change invalidates its cursor chain.
+        if (
+          subscriptions &&
+          !subscriptions[key]?.length &&
+          (path === '/topics' || /^\/topics\/[^/]+\/messages$/.test(path ?? ''))
+        ) {
+          cache.delete(key)
+          cache.delete(key.slice(INFINITE_PREFIX.length))
+        }
+        // This also clears SWR's completed request marker, even with no subscriber.
+        return globalMutate(key)
+      })
+    )
   }
 }
 

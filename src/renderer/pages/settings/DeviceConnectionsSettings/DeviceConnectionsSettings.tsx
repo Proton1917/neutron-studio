@@ -41,6 +41,7 @@ import { useApiGateway } from '@renderer/hooks/useApiGateway'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
 
@@ -64,6 +65,7 @@ const DeviceConnectionsSettings: FC = () => {
   const navigate = useNavigate()
   const [step, setStep] = usePersistCache('settings.device_connections.step')
   const { apiGatewayConfig, apiGatewayRunning, apiGatewayLoading } = useApiGateway()
+  const unavailable = rsUnavailable('pairing')
   const [advertisedEndpoint, setAdvertisedEndpoint] = usePreference(
     'feature.remote_access.advertised_endpoint',
     ENDPOINT_PREFERENCE_OPTIONS
@@ -81,7 +83,7 @@ const DeviceConnectionsSettings: FC = () => {
     isRefreshing: isRefreshingDevices,
     error: devicesError,
     refetch: refetchDevices
-  } = useQuery('/api-gateway/paired-devices')
+  } = useQuery('/api-gateway/paired-devices', { enabled: !unavailable })
   const { trigger: deleteDevice, isLoading: isRevoking } = useMutation('DELETE', '/api-gateway/paired-devices/:id', {
     refresh: ['/api-gateway/paired-devices']
   })
@@ -94,7 +96,7 @@ const DeviceConnectionsSettings: FC = () => {
   }, [devices.length, step, setStep])
 
   const lanEnabled = apiGatewayConfig.host === LAN_HOST
-  const gatewayAvailable = apiGatewayConfig.enabled && apiGatewayRunning
+  const gatewayAvailable = !unavailable && apiGatewayConfig.enabled && apiGatewayRunning
   const connectionReady = lanEnabled && lanRunning && gatewayAvailable
   const [invitation, setInvitation] = useState<Invitation>()
   const [selectedAddress, setSelectedAddress] = useState('auto')
@@ -294,6 +296,11 @@ const DeviceConnectionsSettings: FC = () => {
         }
         help={t('deviceConnections.description')}
       />
+      {unavailable && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {unavailable}
+        </p>
+      )}
       <Dialog open={endpointDialogOpen} onOpenChange={setEndpointDialogOpen}>
         <DialogContent closeLabel={t('common.close')}>
           <RemoteEndpointSettings

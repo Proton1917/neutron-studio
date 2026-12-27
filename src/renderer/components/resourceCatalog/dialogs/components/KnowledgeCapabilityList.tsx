@@ -6,6 +6,7 @@ import CreateKnowledgeBaseDialog from '@renderer/components/knowledge/CreateKnow
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useGroups } from '@renderer/hooks/useGroups'
 import { useCreateKnowledgeBase, useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 
 import { type CapabilityItem, CapabilityList } from './CapabilityList'
 import { KnowledgeBaseAvatar } from './EditDialogShared'
@@ -23,6 +24,7 @@ export function KnowledgeCapabilityList({
   disabled?: boolean
 }) {
   const { t } = useTranslation()
+  const unavailable = rsUnavailable('knowledge')
   const { bases, isLoading } = useKnowledgeBases({ revalidateOnFocus: true })
   const [createOpen, setCreateOpen] = useState(false)
   const { groups } = useGroups('knowledge', { enabled: createOpen })
@@ -51,10 +53,10 @@ export function KnowledgeCapabilityList({
       addActions={[
         { id: 'create', label: t('knowledge.add.title'), icon: <Plus />, onSelect: () => setCreateOpen(true) }
       ]}
-      emptyLabel={t('library.config.knowledge.none')}
+      emptyLabel={unavailable ?? t('library.config.knowledge.none')}
       portalContainer={portalContainer}
       loading={isLoading}
-      disabled={disabled}>
+      disabled={disabled || !!unavailable}>
       {createDialog.isPresent ? (
         <CreateKnowledgeBaseDialog
           open={createOpen}

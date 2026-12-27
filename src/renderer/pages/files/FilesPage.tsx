@@ -148,6 +148,11 @@ function useStableFileEntries(entries: FileEntry[]): FileEntry[] {
   return stableRef.current
 }
 
+function imageSource(path: AbsoluteFilePath, ext: string | null) {
+  const api = window.api?.file as typeof window.api.file & { getPreviewUrl?(path: string): string | undefined }
+  return api?.getPreviewUrl?.(path) ?? toSafeFileUrl(path, ext)
+}
+
 function toFileItem(
   entry: FileEntry,
   metadataById: FileMetadataById,
@@ -186,7 +191,7 @@ function toFileItem(
       ...base,
       ...originFields,
       type,
-      previewUrl: imagePath ? toSafeFileUrl(imagePath, entry.ext) : undefined
+      previewUrl: imagePath ? imageSource(imagePath, entry.ext) : undefined
     }
   }
 
@@ -439,7 +444,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
           if (!filePath) throw new Error(`Physical path is unavailable for file ${file.id}`)
           const normalizedPath = normalizeFilePreviewPath(filePath)
           if (file.type === 'image') {
-            void ImagePreviewService.show(toSafeFileUrl(normalizedPath, file.format)).catch((error: unknown) => {
+            void ImagePreviewService.show(imageSource(normalizedPath, file.format)).catch((error: unknown) => {
               const normalized = error instanceof Error ? error : new Error(String(error))
               logger.error('Failed to open image preview', normalized)
               toast.error(t('files.preview.error'))
@@ -934,7 +939,9 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
   return (
     <div data-ui="files.view" className="relative flex min-h-0 flex-1 overflow-hidden">
-      <div className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${embeddedPreview ? 'invisible' : ''}`}>
+      <div
+        inert={!!embeddedPreview}
+        className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${embeddedPreview ? 'opacity-0' : ''}`}>
         <FileSidebar
           filter={filter}
           onFilterChange={(f) => {

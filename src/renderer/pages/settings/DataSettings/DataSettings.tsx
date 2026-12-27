@@ -16,6 +16,7 @@ import {
   settingsSubmenuSectionTitleClassName
 } from '@renderer/pages/settings/settingsStyles'
 import type { AppRouter } from '@renderer/types/router'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 
 import BasicDataSettings from './BasicDataSettings'
 import { JoplinIcon, NotionIcon, NutstoreIcon, ObsidianIcon, SiyuanIcon } from './DataIntegrationIcons'
@@ -51,6 +52,7 @@ const DataSettings: FC = () => {
   const rawPanel = typeof search.panel === 'string' ? search.panel : undefined
   const panelParam = rawPanel && (DATA_PANEL_KEYS as readonly string[]).includes(rawPanel) ? rawPanel : undefined
   const menu = panelParam ?? DEFAULT_DATA_PANEL
+  const backupNotice = ['local_backup', 'webdav', 's3', 'nutstore'].includes(menu) ? rsUnavailable('backup') : undefined
 
   const menuItems: DataMenuItem[] = [
     { key: 'data', title: t('settings.data.data.title'), icon: <FolderCog size={16} /> },
@@ -111,7 +113,7 @@ const DataSettings: FC = () => {
           </MenuList>
         </ScrollArea>
       </div>
-      <SettingsContentColumn theme={theme}>
+      <SettingsContentColumn theme={theme} unavailable={backupNotice}>
         {menu === 'data' ? (
           <BasicDataSettings />
         ) : (

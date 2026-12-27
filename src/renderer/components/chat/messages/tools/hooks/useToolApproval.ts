@@ -136,11 +136,12 @@ export function useToolApproval(
     // `disabledAutoApproveTools`). Non-MCP (Claude-Agent) tools have no such store, so
     // expose the action only when there's an `mcpTool` — otherwise the card renders a
     // dead affordance that approves once and persists nothing.
-    ...(mcpTool && {
-      autoApprove: () => {
-        void respond(true)
-        persistAutoApprove()
-      }
-    })
+    ...(mcpTool &&
+      !('__TAURI_INTERNALS__' in window) && {
+        autoApprove: () => {
+          void respond(true)
+          persistAutoApprove()
+        }
+      })
   }
 }

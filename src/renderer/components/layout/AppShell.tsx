@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { GlassSelection } from '@cherrystudio/ui/components/primitives/glass-selection'
+import { usePreference } from '@data/hooks/usePreference'
 import { SidebarIcon } from '@renderer/components/app/sidebarIcons'
 import { isMarkdownFilePreview, useOpenFilePreviewTab } from '@renderer/components/FilePreview'
 import { useCommandHandler } from '@renderer/hooks/command'
@@ -12,6 +13,11 @@ import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { ipcApi } from '@renderer/ipc'
 import { isMac } from '@renderer/utils/platform'
+import {
+  createSidebarShortcutTarget,
+  isSidebarShortcutPinned,
+  SIDEBAR_SHORTCUT_PROVIDER_IDS
+} from '@renderer/utils/sidebar'
 import { cn } from '@renderer/utils/style'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -27,12 +33,14 @@ import { WindowPageRouter } from './WindowPageRouter'
 // Routes whose pages stay usable below the global minimum window width.
 const isCompactMinWidthRoute = (url?: string): boolean => !!url && url.startsWith('/app/chat')
 
-const workspaceApps = [
+const defaultApps = [
   { route: '/app/chat', icon: 'assistants', label: 'agent.session.group.conversation' },
   { route: '/app/translate', icon: 'translate', label: 'title.translate' },
   { route: '/app/paintings', icon: 'paintings', label: 'title.paintings' },
   { route: '/app/knowledge', icon: 'knowledge', label: 'title.knowledge' }
 ] as const
+const fileShortcut = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.APP, 'files')
+const fileApp = { route: '/app/files', icon: 'files', label: 'title.files' } as const
 
 export const AppShell = () => (
   <NotificationCenterProvider>
@@ -68,6 +76,8 @@ const AppShellContent = () => {
     }
   }, [openFilePreviewTab])
   const { t } = useTranslation()
+  const [shortcuts] = usePreference('ui.sidebar_shortcut')
+  const workspaceApps = isSidebarShortcutPinned(shortcuts, fileShortcut) ? [...defaultApps, fileApp] : defaultApps
   const { activeTab, closeTab, detachTab, openTab } = useTabs()
   const activeApp = workspaceApps.find(({ route }) => activeTab?.url.startsWith(route))
   const isSettingsTabActive = isSettingsPath(activeTab?.url)

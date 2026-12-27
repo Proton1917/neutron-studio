@@ -34,7 +34,7 @@ export function supportsPdf(model: ModelConfig) {
   return model.pdf && model.protocol !== 'deepSeek' && model.protocol !== 'xai'
 }
 
-export function attachmentWarning(models: ModelConfig[], items: Partial<PreparedFile>[]) {
+export function attachmentWarning(models: readonly ModelConfig[], items: Partial<PreparedFile>[]) {
   for (const model of models) {
     for (const { attachment, dimensions } of items) {
       if (!attachment) continue
@@ -53,6 +53,7 @@ export function attachmentWarning(models: ModelConfig[], items: Partial<Prepared
       }
     }
   }
+  return undefined
 }
 
 function binaryType(bytes: Uint8Array) {
@@ -62,9 +63,10 @@ function binaryType(bytes: Uint8Array) {
   if (head.startsWith('\xff\xd8\xff')) return 'image/jpeg'
   if (/^GIF8[79]a/.test(head)) return 'image/gif'
   if (head.startsWith('RIFF') && head.endsWith('WEBP')) return 'image/webp'
+  return undefined
 }
 
-function toBase64(bytes: Uint8Array) {
+export function toBase64(bytes: Uint8Array) {
   // Use a multiple of three so only the final chunk has base64 padding.
   let data = ''
   for (let i = 0; i < bytes.length; i += 24576) {

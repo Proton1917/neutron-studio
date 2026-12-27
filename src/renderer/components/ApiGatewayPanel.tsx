@@ -51,6 +51,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { cn } from '@renderer/utils/style'
 import { gatewayClientOrigin } from '@shared/utils/apiGateway'
 
@@ -112,7 +113,11 @@ export function ApiGatewayContent({
   const { t } = useTranslation()
   const { theme } = useTheme()
   return (
-    <SettingsContentColumn theme={theme} className={className} innerClassName={cn('pb-6', innerClassName)}>
+    <SettingsContentColumn
+      theme={theme}
+      className={className}
+      innerClassName={cn('pb-6', innerClassName)}
+      unavailable={rsUnavailable('gateway')}>
       <ApiGatewayPanel
         renderHeader={(controls) => (
           <SettingsPageHeader
@@ -172,7 +177,9 @@ function GatewayModels() {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const listRef = useRef<DynamicVirtualListRef>(null)
-  const { data, error, isLoading } = useSWR('api_gateway.models', () => ipcApi.request('api_gateway.models'))
+  const { data, error, isLoading } = useSWR(rsUnavailable('gateway') ? null : 'api_gateway.models', () =>
+    ipcApi.request('api_gateway.models')
+  )
   const query = search.trim().toLowerCase()
   const models =
     data?.filter(({ id, name, owned_by }) => `${name} ${id} ${owned_by}`.toLowerCase().includes(query)) ?? []

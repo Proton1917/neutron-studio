@@ -18,6 +18,7 @@ import {
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
+  SettingDescription,
   SettingDivider,
   SettingGroup,
   SettingRow,
@@ -30,7 +31,9 @@ import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
+import { formatErrorMessage } from '@renderer/utils/error'
 import { formatFileSize } from '@renderer/utils/file'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { cn } from '@renderer/utils/style'
 import type { CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 import { LOG_RETENTION_DAYS } from '@shared/types/logger'
@@ -51,6 +54,7 @@ const logger = loggerService.withContext('BasicDataSettings')
 
 const BasicDataSettings: React.FC = () => {
   const { t } = useTranslation()
+  const unavailable = rsUnavailable('dataManagement')
   const [appInfo, setAppInfo] = useState<AppInfo>()
   const [cacheSize, setCacheSize] = useState<CacheCleanupSizeSnapshot | null>()
   const [clearingCache, setClearingCache] = useState(false)
@@ -68,7 +72,10 @@ const BasicDataSettings: React.FC = () => {
   }, [])
 
   useEffect(() => {
-    void ipcApi.request('app.get_info').then(setAppInfo)
+    void ipcApi.request('app.get_info').then(setAppInfo, (error) => {
+      logger.warn('Could not load application paths', error)
+      toast.error(formatErrorMessage(error))
+    })
     void refreshCacheSize()
   }, [refreshCacheSize])
 
@@ -289,15 +296,16 @@ const BasicDataSettings: React.FC = () => {
     <>
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.data.title')}</SettingTitle>
+        {unavailable && <SettingDescription role="status">{unavailable}</SettingDescription>}
         <SettingDivider />
         <SettingRow id="setting-data-data-backup-restore" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.general.backup.title')}</SettingRowTitle>
           <RowFlex className="justify-between gap-1.25">
-            <Button onClick={() => BackupPopup.show()} variant="outline">
+            <Button disabled={!!unavailable} onClick={() => BackupPopup.show()} variant="outline">
               <SaveIcon size={14} />
               {t('settings.general.backup.button')}
             </Button>
-            <Button onClick={() => RestorePopup.show()} variant="outline">
+            <Button disabled={!!unavailable} onClick={() => RestorePopup.show()} variant="outline">
               <FolderOpen size={14} />
               {t('settings.general.restore.button')}
             </Button>
@@ -309,7 +317,11 @@ const BasicDataSettings: React.FC = () => {
             {t('settings.data.backup.skip_file_data_title')}{' '}
             <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
           </SettingRowTitle>
-          <Switch checked={skipBackupFile} onCheckedChange={(value) => void setSkipBackupFile(value)} />
+          <Switch
+            disabled={!!unavailable}
+            checked={skipBackupFile}
+            onCheckedChange={(value) => void setSkipBackupFile(value)}
+          />
         </SettingRow>
       </SettingGroup>
       <SettingGroup theme={theme}>
@@ -328,6 +340,7 @@ const BasicDataSettings: React.FC = () => {
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t('settings.data.app_data.select')}
+                disabled={!!unavailable}
                 onClick={handleSelectAppDataPath}>
                 <FolderOutput size={16} />
               </Button>
@@ -394,7 +407,7 @@ const BasicDataSettings: React.FC = () => {
             )}
           </SettingRowTitle>
           <RowFlex className="gap-1.25">
-            <Button onClick={handleClearCache} variant="outline" loading={clearingCache}>
+            <Button disabled={!!unavailable} onClick={handleClearCache} variant="outline" loading={clearingCache}>
               {t('settings.data.clear_cache.button')}
             </Button>
           </RowFlex>
@@ -403,7 +416,7 @@ const BasicDataSettings: React.FC = () => {
         <SettingRow id="setting-data-data-reset" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.data_reset.title')}</SettingRowTitle>
           <RowFlex className="gap-1.25">
-            <Button onClick={handleDataReset} variant="destructive">
+            <Button disabled={!!unavailable} onClick={handleDataReset} variant="destructive">
               {t('settings.data.data_reset.button')}
             </Button>
           </RowFlex>

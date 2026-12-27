@@ -19,6 +19,7 @@ import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreference
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 
 import { useAutoBackupEvents } from './hooks/useAutoBackupEvents'
 import { useTopicNamingErrorNotification } from './hooks/useTopicNamingErrorNotification'
@@ -58,6 +59,7 @@ function MainWindowRuntime(): null {
 }
 
 export function MainWindowContent(): React.ReactElement {
+  const voiceAvailable = !rsUnavailable('voice')
   return (
     <WindowPageProvider>
       <AppShell />
@@ -66,8 +68,8 @@ export function MainWindowContent(): React.ReactElement {
       <McpInteractionHost />
       <PopupHost />
       <ToastHost />
-      <DictationShortcutHost />
-      <VoicePlaybackHost />
+      {voiceAvailable && <DictationShortcutHost />}
+      {voiceAvailable && <VoicePlaybackHost />}
     </WindowPageProvider>
   )
 }

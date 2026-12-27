@@ -6,6 +6,8 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, Flex, Form, ScrollArea, SegmentedControl, Switch, Tabs, TabsContent } from '@cherrystudio/ui'
+import { dataApiService } from '@data/DataApiService'
+import { useInvalidateCache, useWriteCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
@@ -409,6 +411,28 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     autoEnableProtocolServer()
   }, [navigate, search.autoEnable, server])
 
+  const writeCache = useWriteCache()
+  const invalidate = useInvalidateCache()
+  const savePermission = useCallback(
+    async (tool: McpTool, body: UpdateMcpServerDto) => {
+      try {
+        if (!('__TAURI_INTERNALS__' in window)) {
+          await updateMcpServer({ body })
+          return
+        }
+        const saved = await dataApiService.patch(`/mcp-servers/${serverId}`, {
+          body,
+          headers: { 'If-Match': tool.id }
+        })
+        await writeCache('/mcp-servers', { items: [saved], total: 1, page: 1 }, { id: serverId })
+        await invalidate('/mcp-servers')
+      } catch (error) {
+        toast.errorFromException(error, { category: 'mcp', mcpServer: server })
+      }
+    },
+    [server, serverId, updateMcpServer, writeCache, invalidate]
+  )
+
   // Handle toggling a tool on/off
   const handleToggleTool = useCallback(
     async (tool: McpTool, enabled: boolean) => {
@@ -427,9 +451,9 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       }
 
       // Save the updated server configuration
-      void updateMcpServer({ body: { disabledTools } })
+      await savePermission(tool, { disabledTools })
     },
-    [server, updateMcpServer]
+    [server, savePermission]
   )
 
   // Handle toggling auto-approve for a tool
@@ -448,9 +472,9 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       }
 
       // Save the updated server configuration
-      void updateMcpServer({ body: { disabledAutoApproveTools } })
+      await savePermission(tool, { disabledAutoApproveTools })
     },
-    [server, updateMcpServer]
+    [server, savePermission]
   )
 
   const runtimeError = server.isActive && runtimeStatus.state === 'error' ? runtimeStatus.lastError : undefined

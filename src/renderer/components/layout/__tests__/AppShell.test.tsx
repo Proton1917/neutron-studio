@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { DragEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -135,6 +136,7 @@ afterEach(() => {
   cleanup()
   vi.clearAllMocks()
   MockUseCacheUtils.resetMocks()
+  MockUsePreferenceUtils.resetMocks()
   mocks.commandHandlers.clear()
   mocks.ipcHandlers.clear()
   mocks.ipcRequest.mockResolvedValue(false)
@@ -153,6 +155,21 @@ afterEach(() => {
 })
 
 describe('AppShell', () => {
+  it('opens the file library from an explicitly pinned shortcut without changing the default rail', () => {
+    const { rerender } = render(<AppShell />)
+    expect(screen.queryByRole('button', { name: '文件' })).toBeNull()
+    MockUsePreferenceUtils.setPreferenceValue('ui.sidebar_shortcut', [
+      {
+        id: 'sidebar-shortcut:core.app:files',
+        type: 'shortcut',
+        target: { kind: 'resource', locator: { providerId: 'core.app', resourceId: 'files' } }
+      }
+    ])
+    rerender(<AppShell />)
+    act(() => screen.getByRole('button', { name: '文件' }).click())
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/files')
+  })
+
   it('applies the compact minimum window size for the active chat tab and resets it on leaving', async () => {
     mocks.tabs = [
       ...mocks.tabs,

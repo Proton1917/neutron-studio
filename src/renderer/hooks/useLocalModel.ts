@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react'
 
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { LOCAL_MODEL_STATUS_CACHE_KEY, type LocalModelBundleId } from '@shared/data/presets/localModel'
 
 export function useLocalModel(id: LocalModelBundleId) {
@@ -9,6 +10,7 @@ export function useLocalModel(id: LocalModelBundleId) {
   const snapshot = snapshots?.[id]
 
   useEffect(() => {
+    if (rsUnavailable('localModels')) return
     void ipcApi.request('local_model.get_status', { id }).catch(() => {})
   }, [id])
 

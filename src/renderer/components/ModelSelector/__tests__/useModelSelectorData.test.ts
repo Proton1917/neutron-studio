@@ -258,6 +258,19 @@ describe('useModelSelectorData', () => {
     ])
   })
 
+  it('finds a pasted display name with a standalone separator without matching unrelated models', () => {
+    wireDeps({
+      providers: [makeProvider('openrouter')],
+      models: [
+        makeModel('flash', 'openrouter', { name: 'DeepSeek Flash 1214 · 协同' }),
+        makeModel('flash-lite', 'openrouter', { name: 'DeepSeek Flash 1214 · 轻量' })
+      ]
+    })
+
+    const { result } = renderHook(() => useModelSelectorData({ searchText: ' deepseek flash 1214 · 协同 ' }))
+    expect(result.current.modelItems.map((item) => item.modelId)).toEqual(['openrouter::flash'])
+  })
+
   it('searches the combined model data and collapses pinned rows into provider groups', () => {
     wireDeps({
       providers: [makeProvider('openai'), makeProvider('anthropic')],

@@ -10,6 +10,7 @@ import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { cn } from '@renderer/utils/style'
 import type { LocalModelBundleId, LocalModelCapability, LocalModelStatus } from '@shared/data/presets/localModel'
 
@@ -236,6 +237,7 @@ type ListedModel = { id: LocalModelBundleId; capability: LocalModelCapability }
  * Each is wired to its own download backend over IpcApi.
  */
 const LocalModelsSection: FC = () => {
+  const unavailable = rsUnavailable('localModels')
   const accelerationId = useId()
   const { t } = useTranslation()
   const [hardwareAccelerationEnabled, setHardwareAccelerationEnabled] = usePreference(
@@ -250,6 +252,7 @@ const LocalModelsSection: FC = () => {
   }, [])
 
   useEffect(() => {
+    if (unavailable) return
     let mounted = true
     void ipcApi
       .request('local_model.get_acceleration_capability')
@@ -266,9 +269,10 @@ const LocalModelsSection: FC = () => {
     return () => {
       mounted = false
     }
-  }, [])
+  }, [unavailable])
 
-  const unsupported = models.length > 0 && models.every((model) => statuses[model.id] === 'unsupported')
+  const unsupported =
+    unavailable || (models.length > 0 && models.every((model) => statuses[model.id] === 'unsupported'))
 
   return (
     <div className="min-w-0">
@@ -301,7 +305,7 @@ const LocalModelsSection: FC = () => {
           style={{
             backgroundColor: 'var(--settings-group-background, color-mix(in srgb, var(--card) 50%, transparent))'
           }}>
-          {t('settings.dependencies.localModels.unsupported')}
+          {unavailable ?? t('settings.dependencies.localModels.unsupported')}
         </div>
       ) : (
         <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2">

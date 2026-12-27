@@ -142,6 +142,34 @@ export type MessageRuntimeStatsInput = Readonly<Pick<MessageStats, 'runtimeTimin
 /** Cherry-specific UIMessagePart with our custom DataUIPart types baked in. */
 export type CherryMessagePart = UIMessagePart<CherryDataPartTypes, UITools>
 
+const ProUsageSchema = z.object({
+  input: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  reasoning: z.number().nonnegative(),
+  cached: z.number().nonnegative(),
+  cost: z.number().nullable()
+})
+
+/** Only published candidates and receipts cross the renderer boundary. */
+export const ProDetailsSchema = z.object({
+  routes: z
+    .array(
+      z.object({
+        id: z.string(),
+        step: z.number().int().positive(),
+        status: z.enum(['running', 'waiting', 'done', 'failed', 'stopped']),
+        answer: z.string().optional(),
+        evidence: z.string().optional(),
+        error: z.string().optional(),
+        usage: ProUsageSchema
+      })
+    )
+    .min(1),
+  summaryUsage: ProUsageSchema,
+  synthesisUsage: ProUsageSchema
+})
+export type ProDetails = z.infer<typeof ProDetailsSchema>
+
 /** Request controls frozen when an assistant turn is created. */
 export interface AssistantTurnOptions {
   reasoningEffort?: ReasoningEffortOption
@@ -159,6 +187,8 @@ export interface AssistantTurnOptions {
  * they need Cherry-specific data part type safety.
  */
 export interface MessageData {
+  /** Backend decision when resumability depends on a checkpoint held outside the renderer. */
+  canResume?: boolean
   /** 原始 Responses 记录随消息一同删除，用于工具审批、到期续接和后台恢复。 */
   persistentCheckpoint?: {
     route: string
@@ -184,6 +214,7 @@ export interface MessageData {
   turnOptions?: AssistantTurnOptions
   /** Pro 执行模式由主进程按本次回复的请求路径记录。 */
   proMode?: boolean
+  proDetails?: ProDetails
   /** Pro 私有工具为本次回复生成的图片。 */
   proGeneratedImageFileIds?: FileEntryId[]
   /** 最终答复开始前的思考 token 计数。 */
@@ -234,7 +265,9 @@ export interface CherryUIMessageMetadata {
   /** Main-authoritative request controls frozen with the persisted assistant row. */
   turnOptions?: AssistantTurnOptions
   hasPersistentCheckpoint?: boolean
+  canResume?: boolean
   proMode?: MessageData['proMode']
+  proDetails?: MessageData['proDetails']
   proGeneratedImageFileIds?: MessageData['proGeneratedImageFileIds']
   localTurnUsage?: LocalAgentTurnUsage
   /**
@@ -453,12 +486,14 @@ export interface SerializedErrorData {
 export const MessageDataSchema = z.custom<MessageData>((value) => {
   if (typeof value !== 'object' || value === null) return false
   const v = value as MessageData
+  if (v.canResume !== undefined && typeof v.canResume !== 'boolean') return false
   if (v.parts !== undefined && !Array.isArray(v.parts)) return false
   if (v.localSessionCost !== undefined && !AgentSessionCostSnapshotSchema.safeParse(v.localSessionCost).success)
     return false
   if (v.localTurnUsage !== undefined && !LocalAgentTurnUsageSchema.safeParse(v.localTurnUsage).success) return false
   if (v.modelSelection !== undefined && v.modelSelection !== 'default' && v.modelSelection !== 'explicit') return false
   if (v.proMode !== undefined && typeof v.proMode !== 'boolean') return false
+  if (v.proDetails !== undefined && !ProDetailsSchema.safeParse(v.proDetails).success) return false
   if (
     v.proGeneratedImageFileIds !== undefined &&
     !FileEntryIdSchema.array().safeParse(v.proGeneratedImageFileIds).success

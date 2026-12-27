@@ -46,18 +46,36 @@ export const SettingContainer = ({
 export const SettingsContentColumn = ({
   className,
   innerClassName,
+  unavailable,
   theme,
   children,
   viewportProps,
   contentProps,
   ...rest
-}: React.ComponentPropsWithoutRef<typeof ScrollArea> & { theme?: ThemeMode; innerClassName?: string }) => (
+}: React.ComponentPropsWithoutRef<typeof ScrollArea> & {
+  theme?: ThemeMode
+  innerClassName?: string
+  unavailable?: string
+}) => (
   <ScrollArea
     className={cn('min-h-0 min-w-0 flex-1', className)}
     viewportProps={{ ...viewportProps, 'data-theme-mode': theme }}
     contentProps={{ ...contentProps, className: cn('p-6', contentProps?.className) }}
     {...rest}>
-    <div className={cn('mx-auto w-full max-w-5xl shrink-0', innerClassName)}>{children}</div>
+    <div className={cn('mx-auto w-full max-w-5xl shrink-0', innerClassName)}>
+      {unavailable ? (
+        <>
+          <p role="status" className="mb-4 text-sm text-muted-foreground">
+            {unavailable}
+          </p>
+          <fieldset disabled className="pointer-events-none m-0 min-w-0 border-0 p-0 opacity-65">
+            {children}
+          </fieldset>
+        </>
+      ) : (
+        children
+      )}
+    </div>
   </ScrollArea>
 )
 

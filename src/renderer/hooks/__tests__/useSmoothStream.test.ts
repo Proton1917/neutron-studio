@@ -132,6 +132,32 @@ describe('useSmoothStream', () => {
     expect(onUpdate).toHaveBeenLastCalledWith('a'.repeat(1000))
   })
 
+  it('shows the complete answer once when the browser suspends animation frames', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const onUpdate = vi.fn()
+      const { result, rerender } = renderHook(
+        ({ done }: { done: boolean }) => useSmoothStream({ onUpdate, streamDone: done }),
+        { initialProps: { done: false } }
+      )
+      act(() => result.current.update('答案是 $x', false))
+      act(() => {
+        vi.advanceTimersByTime(500)
+      })
+      expect(onUpdate).not.toHaveBeenCalled()
+      rerender({ done: true })
+      act(() => result.current.update('答案是 $x=7$。', true))
+      act(() => {
+        vi.advanceTimersByTime(500)
+      })
+      expect(lastText(onUpdate)).toBe('答案是 $x=7$。')
+      act(() => tick())
+      expect(onUpdate).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // After a long background gap (rAF frozen) the resume frame must not dump
   // the whole queue — dt is clamped and MAX_BACKLOG bounds the catch-up.
 
