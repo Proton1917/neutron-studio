@@ -57,19 +57,57 @@ def target(tree, topics, topic_id, active):
     return "AXStaticText=" + label, sum(row[0] == label for row in rows[:pos + 1])
 
 
-def select_topic(ui, topic_id):
-    from library_flows import show_topics
+def math_home(ui):
+    """从当前助手回到数学家的矩形覆盖话题，不按含有更多菜单的助手整行。"""
+    import evidence
+    import flows
+    from library_flows import MATH, SEND, TITLE, show_topics
 
     ui.preflight()
+    ui.wait("AXButton=打开全局搜索")
+    home = evidence.IDS["math"]
+    if not ui.has(MATH):
+        ui.press("打开全局搜索")
+        ui.wait(flows.SEARCH, condition=lambda: "[焦点]" in next(ui.lines(flows.SEARCH)))
+        result = "AXStaticText=矩形覆盖 数学家"
+        if not ui.has(result):
+            flows.enter_text(ui, flows.SEARCH, "矩形覆盖")
+        ui.wait(result, timeout=10)
+        ui.press(result)
+        ui.wait(MATH, SEND, flows.THOUGHT, absent=(flows.SEARCH,),
+                condition=lambda: ui.state()["topic"] == home, timeout=12)
+        show_topics(ui)
+    else:
+        show_topics(ui)
+        field = "AXTextField=搜索对话..."
+        flows.enter_text(ui, field, "矩形覆盖")
+        try:
+            ui.wait(TITLE)
+            if ui.state()["topic"] != home:
+                ui.press(TITLE)
+            ui.wait(MATH, SEND, flows.THOUGHT, condition=lambda: ui.state()["topic"] == home, timeout=12)
+        finally:
+            ui.action("set", field, value="")
+    ui.wait(condition=lambda: len(topic_rows(ui.tree)) > 1)
+    ui.idle()
+
+
+def select_topic(ui, topic_id):
+    from library_flows import MATH, show_topics
+
+    ui.preflight()
+    ui.wait("AXButton=打开全局搜索")
+    if not ui.has(MATH):
+        math_home(ui)
     with fixture(ui) as db:
         db.execute("BEGIN")
-        row = db.execute("""SELECT t.active_leaf_id,m.payload FROM topic t JOIN assistant a ON a.id=t.assistant_id
+        row = db.execute("""SELECT t.assistant_id,t.active_leaf_id,m.payload FROM topic t JOIN assistant a ON a.id=t.assistant_id
                            JOIN message m ON m.id=t.active_leaf_id WHERE t.id=? AND t.archived=0 AND a.name='数学家'""",
                          (topic_id,)).fetchone()
         require(row, "找不到数学家助手的目标回答")
-        leaf, payload = row
-        # 左侧话题页按活动时间混排全部助手，同一时刻保留接口的 id 升序。
-        topics = db.execute("SELECT id,title FROM topic WHERE archived=0 ORDER BY updated_at DESC,id ASC").fetchall()
+        assistant, leaf, payload = row
+        topics = db.execute("SELECT id,title FROM topic WHERE assistant_id=? AND archived=0 ORDER BY updated_at DESC,id ASC",
+                            (assistant,)).fetchall()
     if ui.state()["topic"] != topic_id:
         show_topics(ui)
         ui.wait(condition=lambda: bool(topic_rows(ui.tree)))

@@ -12,24 +12,11 @@ sys.dont_write_bytecode = True
 TESTS = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(TESTS / path) for path in ("compare", "compare/fixtures", "macos/matrix")]
 
-from evidence import REFERENCE, Renderer, check_report, prepare, profile, report, require, snapshot
+from evidence import REFERENCE, Renderer, check_report, manifest, prepare, profile, report, require, snapshot
 import flows
 from observe import STAGES, replay_profile, watch
 from manual import MANUAL, hold
 from report import capture
-from states import live_states, states
-
-
-def manifest():
-    cases = [*states(None), *live_states(None)]
-    path = REFERENCE / "states.json"
-    if not path.exists():
-        return cases
-    original = json.loads(path.read_text())
-    require(len(original) == len(cases) and all(
-        all(a.get(k) == b[k] for k in ("slug", "viewport", "theme", "input"))
-        for a, b in zip(original, cases)), "清单与 2.3.5 基准不一致。")
-    return original
 
 
 def main():

@@ -72,6 +72,11 @@ def local_models(server):
 def public_files():
     expected = list(originals())
     require(INPUT.resolve() == INPUT, "公开样本目录不可经符号链接")
+    if not INPUT.exists():
+        INPUT.mkdir(parents=True)
+        for name, _, raw in expected:
+            with (INPUT / name).open("xb") as output:
+                output.write(raw)
     for name, _, raw in expected:
         path = INPUT / name
         require(path.resolve() == path and path.is_file() and path.stat().st_nlink == 1
@@ -266,6 +271,13 @@ def draft(ui, state):
 def choose(ui, model):
     if ui.state()["modelId"] == model["id"]:
         return
+    ui.wait(flows.PICKER)
+    ui.press(flows.PICKER)
+    multiple = "AXCheckBox=多选"
+    ui.wait(flows.MODEL, multiple)
+    if '"1"' in next(ui.lines(multiple)):
+        ui.press(multiple)
+        ui.wait(multiple, condition=lambda: '"0"' in next(ui.lines(multiple)))
     flows.choose_model(ui, model["name"])
     ui.wait(flows.PICKER, absent=(flows.MODEL,), condition=lambda: ui.state()["modelId"] == model["id"])
 
@@ -302,9 +314,21 @@ def open_history(ui, state):
         ui.wait("AXCheckBox=话题")
         if '"0"' in next(ui.lines("AXCheckBox=话题")):
             ui.press("AXCheckBox=话题")
-        row = "AXStaticText=" + TOPICS["attachments"] + " 归档"
-        ui.wait(row)
-        ui.press(row)
+        field = "AXTextField=搜索对话..."
+        title = TOPICS["attachments"]
+        row = "AXStaticText=" + title + " 归档"
+        ui.wait(field)
+        filtered = not ui.has(row)
+        try:
+            if filtered:
+                ui.action("set", field, value=title)
+            ui.wait(row, timeout=10)
+            require(len(list(ui.lines(row))) == 1, "附件顺序话题不唯一")
+            ui.press(row)
+            ui.wait(ASSISTANT, FIELD, condition=lambda: ui.state()["topic"] == topic, timeout=12)
+        finally:
+            if filtered:
+                ui.action("set", field, value="")
     ui.wait(ASSISTANT, flows.PICKER, FIELD, SEND, "AXGroup=消息", "=~" + QUESTION, "AXButton=编辑",
             "AXButton=重新生成", condition=lambda: ui.state()["topic"] == topic, timeout=12)
     original, prior = sample_pair()
@@ -548,15 +572,19 @@ def verify_reopen(ui, before):
 def check():
     from types import SimpleNamespace
     public_files()
-    sample = CONTEXT / "rs-notes/renderer/renderer-sample12"
+    sample = evidence.AX_FIXTURES
     tree = (sample / "combined.ax").read_text()
     require(not draft_controls(tree), "空输入框误命中附件")
     require(not sent_controls(tree), "普通数学对话中的图标被误识别为附件")
     for target in (ASSISTANT, NEW, SEND, HOME, flows.PICKER, "AXButton=输入快捷面板",
-                   "AXButton=编辑", "AXButton=重新生成", "AXStaticText=" + TOPICS["attachments"] + " 归档"):
+                   "AXButton=编辑", "AXButton=重新生成", "AXTextField=搜索对话...",
+                   "AXStaticText=" + TOPICS["attachments"] + " 归档"):
         role, name = target.split("=", 1)
-        require(f'{role} "{name}"' in tree, "原始 AX 记录缺少入口 " + name)
-    flows.model_target((sample / "model.ax").read_text(), "DeepSeek Flash 1214 · OpenRouter")
+        require(any(line.lstrip().startswith(role + " ") and f'"{name}"' in line for line in tree.splitlines()),
+                "原始 AX 记录缺少入口 " + name)
+    picker = (sample / "model.ax").read_text()
+    require('AXCheckBox "多选"' in picker, "模型选择器缺少多选开关")
+    flows.model_target(picker, "DeepSeek Flash 1214 · OpenRouter")
     models = local_models(SimpleNamespace(server_port=PORT))
     original, prior = sample_pair()
     verify_history((prior, {m["id"]: m for m in (original, prior)}), {}, models[0])

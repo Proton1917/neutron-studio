@@ -5,23 +5,35 @@ No live model, clipboard, private database or visible window. DOM and CSS readin
 """
 
 import argparse
-from contextlib import closing
-from copy import deepcopy
 import json
-from pathlib import Path
 import shutil
 import sqlite3
-from statistics import median
 import sys
 import time
+from contextlib import closing
+from copy import deepcopy
+from pathlib import Path
+from statistics import median
 
 from replay import ANSWER
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "macos/renderer"))
-from webview import CONTEXT, RUNNER, WebView
-from web_messages import IDS, METRICS, RESULTS, SCROLLER, TOPICS, end, key, open_topic, prepare, require
+TESTS = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(TESTS / "macos/renderer"), str(TESTS / "compare/fixtures")]
 from sample import uid
 from seed import searchable
+from web_messages import (
+    IDS,
+    METRICS,
+    RESULTS,
+    SCROLLER,
+    TOPICS,
+    end,
+    key,
+    open_topic,
+    prepare,
+    require,
+)
+from webview import CONTEXT, RUNNER, WebView
 
 PURPOSE = "reading-bench"
 
@@ -52,7 +64,7 @@ def seed(folder, turns, plain):
                     attemptId=uid(200000 + len(rows)),
                     parentId=rows[-1]["id"],
                     createdAt=rows[-1]["createdAt"] + 10000,
-                    segments=[dict(kind="text", text=text)],
+                    segments=[{"kind": "text", "text": text}],
                 )
                 db.execute(
                     "INSERT INTO message(searchable_text,payload) VALUES(?,?)",
@@ -106,9 +118,9 @@ OBSERVE = r"""
      const list=document.querySelector('[data-message-virtual-list-scroller]');
      if(!list)return;
      const rows=list.querySelectorAll('.message-assistant .message-content-container');
-     const match=[...rows].find(e=>target==='short'?e.textContent.includes('RS235DONE'):
+     const matches=[...rows].filter(e=>target==='short'?e.textContent.includes('RS235DONE'):
        e.textContent.includes('由等差数列求和公式')&&(!round||e.textContent.includes('='+round*(round+1)/2)));
-     if(!match)return;
+     if(!matches.length)return;
      trace.dom??=t;
      const formulas=list.querySelectorAll('.katex');
      for(const node of formulas)if(!seen.has(node)){seen.add(node);trace.created++}
@@ -116,12 +128,12 @@ OBSERVE = r"""
        trace.changes.push([t,rows.length,formulas.length]);
        lastCount=rows.length;
      }
-     if(trace.ready!=null || (!plain && !match.querySelector('.katex .katex-html')))return;
+     if(trace.ready!=null)return;
      const frame=list.getBoundingClientRect();
-     const node=[...rows].find(e=>{
-       if(round&&!e.textContent.includes('='+round*(round+1)/2))return false;
+     const bottom=document.querySelector('[data-ui~="chat.composer"]')?.getBoundingClientRect().top ?? frame.bottom;
+     const node=matches.find(e=>{
        const rect=e.getBoundingClientRect();
-       return rect.height>0 && rect.bottom>frame.top && rect.top<frame.bottom && getComputedStyle(e).visibility==='visible'
+       return rect.height>0 && rect.bottom>frame.top && rect.top<bottom && getComputedStyle(e).visibility==='visible'
          && (plain||!!e.querySelector('.katex .katex-html'));
      });
      if(!node)return;
@@ -181,17 +193,17 @@ def observe(view, target, plain, turns, repeat):
         db.execute("PRAGMA temp_store=MEMORY")
         topic = db.execute("SELECT topic_id FROM selection").fetchone()[0]
         require(topic == IDS["math" if target == "short" else "long"], "话题选择未保存")
-    report = dict(
-        target=target,
-        repeat=repeat,
-        trace=trace,
-        viewport=data["visible"],
-        end_gap=data["endGap"],
-        ready_ms=trace["ready"] - trace["start"],
-        dom_ms=trace["dom"] - trace["start"],
-        formulas=len(data["formulas"]),
-        created=trace["created"],
-    )
+    report = {
+        "target": target,
+        "repeat": repeat,
+        "trace": trace,
+        "viewport": data["visible"],
+        "end_gap": data["endGap"],
+        "ready_ms": trace["ready"] - trace["start"],
+        "dom_ms": trace["dom"] - trace["start"],
+        "formulas": len(data["formulas"]),
+        "created": trace["created"],
+    }
     require(all(not call.get("failed") for call in trace["calls"]), "测量期间 IPC 请求失败")
     pages = [call for call in trace["calls"] if call["route"] == "message_data" and "rows" in call]
     report.update(
@@ -235,7 +247,7 @@ def scroll_check(view, turns):
             )
             immediate = view.js(prefix + inspect + "})()")
             time.sleep(0.035)
-            readings.append(dict(immediate=immediate, next=view.js(inspect)))
+            readings.append({"immediate": immediate, "next": view.js(inspect)})
     # Each Home reaches the oldest loaded page. Observe prepends before addressing a numbered tick.
     pages = []
     for _ in range((turns + 74) // 75 + 1):
@@ -251,21 +263,22 @@ def scroll_check(view, turns):
     require(head["visible"] and any(n == turns for n, _ in tail["visible"]), "首尾定位失败")
     target = 24
     current = view.js("document.querySelectorAll('[data-message-anchor-tick]').length")
+    require(current == turns, "历史消息尚未加载完整")
     require(view.click(f"跳转到第 {target} 轮对话"), "找不到轮次导航")
     time.sleep(0.45)
     anchor = view.js(METRICS)["visible"]
     time.sleep(0.4)
     held = view.js(METRICS)["visible"]
-    return dict(
-        wheel=readings,
-        pages=pages,
-        home=head["visible"],
-        end=tail["visible"],
-        end_gap=tail["endGap"],
-        target=turns - current + target,
-        anchor=anchor,
-        held=held,
-    )
+    return {
+        "wheel": readings,
+        "pages": pages,
+        "home": head["visible"],
+        "end": tail["visible"],
+        "end_gap": tail["endGap"],
+        "target": target,
+        "anchor": anchor,
+        "held": held,
+    }
 
 
 def run(turns, plain, runs):
@@ -329,7 +342,7 @@ def run(turns, plain, runs):
         }
         for target in ("short", "long", "end")
     }
-    summary = dict(probe_ns=version, turns=turns, plain=plain, runs=runs, medians=aggregate)
+    summary = {"probe_ns": version, "turns": turns, "plain": plain, "runs": runs, "medians": aggregate}
     (output / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     print(summary, flush=True)
     require(all(r["next"]["count"] for r in scroll["wheel"]), "快速滚动后出现空白视口")

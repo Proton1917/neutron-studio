@@ -12,7 +12,7 @@ from webview import CONTEXT, ROOT, RUNNER, WebView
 
 sys.path[:0] = [str(ROOT / "rs/tests" / name) for name in ("compare", "compare/fixtures", "macos/matrix")]
 from electron import model_id
-from evidence import ENTRY, IDS, REFERENCE, RESULTS, prepare, require, snapshot
+from evidence import manifest, ENTRY, IDS, REFERENCE, RESULTS, prepare, require, snapshot
 from sample import FLASH, MODELS, TOPICS
 from web_mcp import find, inspect, press, servers, wait_for
 
@@ -37,7 +37,7 @@ SERVICE = "数学工具"
 SCRIPT = ROOT / "rs/tests/compare/fixtures/mcp-math.py"
 COMMAND = "/usr/bin/python3"
 ARGS = ["-B", str(SCRIPT)]
-PLAN = {item["slug"]: item for item in json.loads((REFERENCE / "states.json").read_text())
+PLAN = {item["slug"]: item for item in manifest()
         if item["group"] in ("助手与话题", "模型选择", "设置") or item["slug"].startswith("empty-")}
 
 

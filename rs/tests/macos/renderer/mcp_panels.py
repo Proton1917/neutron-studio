@@ -127,7 +127,8 @@ def _details(ui, items, server_id):
     stdio.check()
     flows.click(ui, "工具 (1)")
     ui.wait(TOOL, "AXButton=Expand row", condition=lambda: '"1"' in next(ui.lines(TOOL)))
-    ui.press("Expand row")
+    ui.wait(TOOL, condition=lambda: len(list(ui.lines(TOOL))) == 1, timeout=2)
+    ui.press("Expand row", 1)
     ui.wait("AXButton=Collapse row", "=~integer", "=~delay")
     shot("mcp-tools", TOOL, "AXButton=Collapse row", "=~integer", "=~delay", tool=True,
          note="首次启用后展开 gcd 的参数。")
@@ -205,6 +206,9 @@ def _quick(ui, items):
     server_id = _server()["id"]
     try:
         _details(ui, items, server_id)
+    except Exception:
+        (ui.folder / ("mcp-" + server_id + ".ax")).write_text(ui.tree)
+        raise
     finally:
         _remove(ui, server_id)
 

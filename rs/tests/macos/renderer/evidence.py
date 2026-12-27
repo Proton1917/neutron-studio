@@ -16,8 +16,10 @@ from electron import model_id
 from report import capture, render
 from sample import ASTRA, CONTEXT, FLASH, HELPER, ROOT, TIME, topics
 from seed import isolated, seed_rs
+from states import live_states, states
 from stdio import ENDPOINT, SERVICE, config
 
+AX_FIXTURES = Path(__file__).resolve().parent / "fixtures"
 REFERENCE = CONTEXT / "rs-notes/compare"
 RESULTS = CONTEXT / "rs-notes/renderer"
 ENTRY = "src/renderer/windows/main/entryPoint.tsx"
@@ -29,6 +31,18 @@ IDS = {key: tid for key, tid, *_ in topics()}
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
+
+
+def manifest():
+    cases = [*states(None), *live_states(None)]
+    path = REFERENCE / "states.json"
+    if not path.exists():
+        return cases
+    original = json.loads(path.read_text())
+    require(len(original) == len(cases) and all(
+        all(a.get(k) == b[k] for k in ("slug", "viewport", "theme", "input"))
+        for a, b in zip(original, cases)), "清单与 2.3.5 基准不一致。")
+    return original
 
 
 def library_rows(sample):
@@ -150,9 +164,14 @@ def report(build, items):
 
 
 class Renderer(Driver):
-    def __init__(self, pid, *, inspect=False, replay=None):
+    def __init__(self, pid, *, inspect=False, replay=None, settings_before=None):
         require(pid > 0 and os.getenv("NEUTRON_RS_BACKGROUND") == "1", "请指定已在后台运行的隔离 PID。")
-        self.db = replay or profile()
+        if settings_before is not None:
+            require(replay is None, "设置验证不能混用回放资料。")
+            from settings_flows import checked_profile
+            self.db = checked_profile(settings_before)
+        else:
+            self.db = replay or profile()
         self.replay = replay is not None
         require(EXE.is_file() and EXE.resolve() == EXE, "未找到本工作树的签名发布包。")
         self.build = EXE.stat().st_mtime_ns
@@ -176,7 +195,7 @@ class Renderer(Driver):
             require(args in (("旧版资料（只读）…",), ("文件库",), ("快捷助手…",)), "不支持的展示菜单。")
         else:
             require(action in ("tree", "capture", "resize", "press", "hover", "hover-title", "scroll",
-                               "escape", "set", "replace", "increment", "decrement", "focus", "show-menu",
+                               "escape", "set", "replace", "increment", "decrement", "focus", "rename-topic",
                                "select", "choose"), "该动作不在对照流程中。")
         value = super().ax(action, *args, text=text)
         if action not in ("tree", "capture"):

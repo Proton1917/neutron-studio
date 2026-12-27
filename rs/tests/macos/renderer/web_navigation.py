@@ -14,11 +14,11 @@ from web_messages import end, open_topic
 from web_panels import assert_hidden
 from web_library import button, search
 from web_mcp import inspect, wait_for
-from evidence import ENTRY, IDS, REFERENCE, RESULTS, prepare, require, snapshot
+from evidence import manifest, ENTRY, IDS, REFERENCE, RESULTS, prepare, require, snapshot
 from sample import TOPICS, uid
 
 PURPOSE = "proresume-nav"
-PLAN = {row["slug"]: row for row in json.loads((REFERENCE / "states.json").read_text())
+PLAN = {row["slug"]: row for row in manifest()
         if row["slug"].rsplit("-", 2)[0] in {"branches", "branch-prev", "hover-user", "hover-assistant"}
         or row["slug"].startswith("sidebar-hidden-") and row["viewport"][0] == 560}
 

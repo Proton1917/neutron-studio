@@ -68,6 +68,7 @@ def seed(folder, models=None):
         db.execute("PRAGMA temp_store=MEMORY")
         db.executemany("INSERT INTO records VALUES ('preferences',?,?)", [
             ("topic.naming.enabled", "false"), ("chat.code.execution.enabled", "true"),
+            ("menu.presentation_mode", '"cherry"'), ("chat.message.confirm_delete", "true"),
             ("chat.code.execution.timeout_minutes", "2"), ("chat.code.wrappable", "false")
         ])
         db.execute("""UPDATE records SET value=json_set(value,'$.modelId',?)
@@ -341,19 +342,8 @@ class PythonWindow(base.PythonWindow):
         self.start_block()
         self.press(NEW)
         self.wait(SEND, absent=(STOP, RUN), condition=lambda: not self.state()["leaf"])
-        if self.has("AXCheckBox=显示侧边栏"):
-            self.press("AXCheckBox=显示侧边栏")
-        self.wait("AXCheckBox=话题")
-        if '"0"' in next(self.lines("AXCheckBox=话题")):
-            self.press("AXCheckBox=话题")
-        topic_id = original[0]["topicId"]
-        with closing(sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True)) as db:
-            title, = db.execute("SELECT title FROM topic WHERE id=?", (topic_id,)).fetchone()
-            ids = [r[0] for r in db.execute("""SELECT id FROM topic WHERE assistant_id=? AND title=? AND archived=0
-                              ORDER BY updated_at DESC,rowid DESC""", (HELPER, title))]
-        label = "AXStaticText=" + (title or "新对话") + " 归档"
-        self.wait(label, condition=lambda: len(list(self.lines(label))) == len(ids))
-        self.press(label, ids.index(topic_id) + 1)
+        from revisit import select_topic
+        select_topic(self, original[0]["topicId"])
         self.wait("AXButton=复制源代码", absent=(STOP, "AXStaticText=42"),
                   condition=lambda: self.state()["topic"] == original[0]["topicId"])
         require(self.saved() == original, "切回话题后原代码块或回答已改变")

@@ -19,7 +19,7 @@ import webview
 from compare_flow import GCD_QUESTION
 from server import Session
 
-from evidence import REFERENCE, RESULTS, require
+from evidence import manifest, REFERENCE, RESULTS, require
 from live import body, loopback
 
 CHAT = ("thinking", "partial", "stop", "resume", "regenerate", "reopen")
@@ -83,7 +83,7 @@ class Live:
         self.out.mkdir(parents=True, exist_ok=True)
         self.plan = {
             s["slug"]: s
-            for s in json.loads((REFERENCE / "states.json").read_text())
+            for s in manifest()
             if s["slug"].startswith("live-")
         }
         expected = {f"live-{stage}-{theme}-1160" for stage in CHAT + TOOLS for theme in ("light", "dark")}

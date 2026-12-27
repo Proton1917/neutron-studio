@@ -70,14 +70,26 @@ await test('源码包含原版渲染入口、工作区及桥接，解压后可�
     'rs/bridge/contract.ts',
     'rs/index.html',
     'rs/Cargo.lock',
+    'native/storage-ops/src/snippet.rs',
     'rs/package-lock.json',
     'rs/scripts/python.mjs',
     'rs/scripts/package-mac.zsh',
     'rs/src-tauri/tauri.conf.json',
     'rs/tests/macos/renderer/__main__.py',
+    'rs/tests/macos/renderer/fixtures/combined.ax',
+    'rs/tests/macos/renderer/fixtures/model.ax',
+    'rs/tests/macos/renderer/fixtures/search.ax',
     'rs/tests/rectangle.py'
   ])
     assert.ok(statSync(join(cwd, path)).size, path)
+
+  const exercise = (file, ...args) =>
+    execFileSync('python3', ['-B', 'rs/tests/macos/renderer/' + file, ...args], {
+      cwd,
+      encoding: 'utf8'
+    })
+  assert.equal(exercise('__main__.py', '--list').trim().split('\n').length, 188)
+  for (const name of ['protocol_flows', 'library_flows', 'attachments']) exercise(name + '.py', '--check')
 
   // An extracted tree can itself be inside a Git worktree. Its own inventory must win.
   writeFileSync(join(cwd, '.context/env.sh'), 'local-only')

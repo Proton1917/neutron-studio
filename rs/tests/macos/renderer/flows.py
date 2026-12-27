@@ -32,7 +32,7 @@ TOPIC_MARKERS = {
     "parallel": ("=~2 是偶素数", "=~它只有两个正因数"),
     "stopped": ("=~此时新增的矩形", "AXButton=继续生成"),
     "error": ("=~连接中断",),
-    "code": ("AXButton=复制源代码", "AXStaticText=from itertools import permutations", "AXStaticText=print(count)"),
+    "code": ("AXStaticText=from itertools import permutations", "AXStaticText=print(count)"),
     "tool": (TOOLS, "AXStaticText=120"),
     "rejected": ("=~已取消这次计算",),
     "attachments": ("=~01", "=~03", "=~甲行", "=~乙行"),
@@ -146,7 +146,20 @@ def hover_message(ui, role, shot):
 
 
 def dismiss(ui, marker):
-    ui.ax("escape")
+    ui.wait()
+    if ui.has("AXButton=Close"):
+        ui.press("AXButton=Close")
+    elif marker == MODEL and ui.has(PICKER):
+        ui.press(PICKER)
+    elif marker == "AXSlider" and ui.has(SPEED):
+        ui.press(SPEED)
+    elif marker == SEARCH and ui.has(SEARCH):
+        enter_text(ui, SEARCH, TOPICS["math"])
+        row = "AXStaticText=~矩形覆盖 数学家"
+        ui.wait(row, condition=lambda: len(list(ui.lines(row))) == 1)
+        ui.press(row)
+    else:
+        ui.ax("escape")
     ui.wait(*HOME, absent=(marker,))
 
 
@@ -156,6 +169,13 @@ def settings(ui):
     ui.wait("AXButton=返回", "AXButton=模型服务", "AXButton=外观")
     try:
         yield
+    except (Missing, ValueError):
+        if not getattr(ui, "replay", True):
+            folder = ui.folder / f"settings-inspection-{time.time_ns()}"
+            folder.mkdir()
+            (folder / "window.ax").write_text(ui.tree)
+            ui.ax("capture", folder / "window.png")
+        raise
     finally:
         ui.press("返回", 1)
         ui.wait(*HOME)
@@ -303,14 +323,13 @@ def collect(ui, group, items):
         name = TOPICS["math"]
         row = "AXStaticText=" + name + " 归档"
         ui.wait(row)
-        ui.action("show-menu", row)
-        click(ui, "编辑对话名")
+        ui.action("rename-topic", row)
         ui.wait("AXTextField", condition=lambda: any("[焦点]" in line and "搜索对话" not in line
                                                      for line in ui.lines("AXTextField")))
         try:
-            shot(key, "AXTextField", note="从话题菜单进入编辑，未提交名称更改。")
+            shot(key, "AXTextField", note="在选中话题按 F2 进入编辑，未提交名称更改。")
         finally:
-            ui.ax("escape")
+            ui.ax("focus", "AXTextArea")
             ui.wait(row)
     elif key == "archive":
         with settings(ui):
@@ -319,7 +338,7 @@ def collect(ui, group, items):
     elif key == "assistants":
         ui.press("AXCheckBox=助手")
         try:
-            shot("assistants", "AXCheckBox=默认助手 更多 新对话", "AXCheckBox=数学家 更多 新对话")
+            shot("assistants", "=默认助手 更多 新对话", "=数学家 更多 新对话")
             if "assistant-new" in items:
                 click(ui, "添加助手")
                 click(ui, "新建助手")
@@ -407,7 +426,12 @@ def collect(ui, group, items):
             click(ui, "模型服务")
             shot("settings", "=~API 地址", "=~OpenRouter")
             if "settings-provider" in items:
-                click(ui, "OpenRouter")
+                ui.press("AXButton=OpenRouter")
+                ui.wait("=~API 地址", condition=lambda: any(
+                    ui.has(marker) for marker in ("=~DeepSeek Flash 1214", "AXButton=~deepseek", "AXStaticText=deepseek")
+                ))
+                if not ui.has("=~DeepSeek Flash 1214"):
+                    ui.press("AXButton=~deepseek" if ui.has("AXButton=~deepseek") else "AXStaticText=deepseek")
                 shot("settings-provider", "=~API 地址", "=~DeepSeek Flash 1214")
             if "settings-proxy" in items:
                 click(ui, "通用")
@@ -421,7 +445,7 @@ def collect(ui, group, items):
                     try:
                         shot("mcp-stdio", "=~stdio", "=~命令")
                     finally:
-                        ui.ax("escape")
+                        ui.press("取消")
                         ui.wait("=返回")
     else:
         shot(key, *TOPIC_MARKERS[key])

@@ -109,7 +109,7 @@ def _tool(ui, call, output):
             ui.press(target)
             ui.wait("=~" + call, "=~" + output)
             return ("=~" + call, "=~" + output)
-    return ()
+    raise RuntimeError("未定位到旧版工具记录的展开控件。")
 
 
 def run(ui, legacy_db):

@@ -167,6 +167,38 @@ def observation_bounds(row):
     return bounds
 
 
+def warm_rounds(runs, targeted=False, both=False):
+    methods = ("tree", "targeted") if both else ("targeted" if targeted else "tree",)
+    for batch, method in enumerate(methods):
+        for index in range(runs + 1):
+            # The topic count spans batches, but each observer has its own discarded warm-up.
+            yield batch * (runs + 1) + index, method, index
+
+
+def label_observation(row):
+    """Report AX reads as bounds, keeping request and server timings on their original clocks."""
+    if row["mode"] in ("cold", "idle"):
+        return
+    if "bounds" not in row:
+        start = row["received_ns"] if row["mode"] == "warm_tree" else row["pressed_ns"]
+        row["method"] = "full_tree"
+        row["bounds"] = {}
+        for marker, field, previous in (("first_body", "first_body_ms", "first_body_previous_scan_ns"),
+                                        ("ready", "latency_ms", "previous_scan_ns")):
+            if field not in row:
+                continue
+            # AX can change during a traversal. Its end is too late to bound the previous negative read.
+            low = max(0, row.get(previous, start) - start) / 1e6
+            high = row[field]
+            if not 0 <= low <= high:
+                raise ValueError("AX 遍历时间范围无效")
+            row["bounds"][marker] = dict(lower_ms=low, upper_ms=high, width_ms=high-low,
+                                         upper_bound_only=low == 0)
+    for key in ("latency", "first_body", "last_line", "press_to_body", "press_to_last_line", "press_to_done"):
+        if key + "_ms" in row:
+            row[key + "_upper_bound_ms"] = row.pop(key + "_ms")
+
+
 def summarize(rows):
     summary = {}
     for mode in dict.fromkeys(r["mode"] for r in rows):
@@ -178,14 +210,18 @@ def summarize(rows):
         if all("bounds" in r for r in group):
             values["methods"] = sorted({r["method"] for r in group})
             values["bounds"] = {}
-            for marker in ("first_body", "last_line", "ready"):
+            for marker in group[0]["bounds"]:
+                if not all(marker in r["bounds"] for r in group):
+                    continue
                 samples = [r["bounds"][marker] for r in group]
                 values["bounds"][marker] = dict(
                     median_lower_ms=median(s["lower_ms"] for s in samples),
                     median_upper_ms=median(s["upper_ms"] for s in samples),
                     widest_ms=max(s["width_ms"] for s in samples),
                     upper_bound_only_count=sum(s["upper_bound_only"] for s in samples))
-        summary[mode] = dict(count=sum("latency_ms" in row for row in group), samples=len(group), **values)
+        count = sum("latency_ms" in row or ("bounds" in row and not row["bounds"]["ready"]["upper_bound_only"])
+                    for row in group)
+        summary[mode] = dict(count=count, samples=len(group), **values)
     return summary
 
 
@@ -210,6 +246,13 @@ def comparison(summary, reference):
         "侧栏、长短话题和 3 至 5 秒的连续采样仅有 RS 结果。",
     ]
     result = dict(notes=notes, rs=summary, reference=reference)
+    if "warm_tree" in summary:
+        notes.extend([
+            "warm_tree 沿用 2.3.5 的全树遍历和判定条件，warm_targeted 单独定点查询。两组同题、同进程，分别预热。",
+            "带 upper_bound_ms 的字段为 AX 首见上界。samples 含仅有上界的观测，count 只计能确定前次未命中的观测。",
+            "历史 latency_ms 是 AX 首次观察到就绪的读数。两组均保留观察区间，不从上界计算提速。",
+        ])
+        return result
     if "bounds" in summary["warm"]:
         notes.append("本批为定点 AX 观察，旧基准为全树遍历。起点与就绪条件沿用，观察开销不同，不能据此计算提速。")
         notes.append("bounds 为相邻检测给出的 AX 观察区间，不含系统通知、辅助功能树同步或画面合成的未知延迟。")
@@ -223,7 +266,7 @@ def comparison(summary, reference):
     return result
 
 
-def measure(work, runs, output, targeted=False):
+def measure(work, runs, output, targeted=False, both=False):
     profile = work / "profile"
     env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(work), CFFIXED_USER_HOME=str(work),
                TMPDIR=str(work), NEUTRON_RS_DATA_DIR=str(profile), NEUTRON_RS_BACKGROUND="1")
@@ -232,12 +275,14 @@ def measure(work, runs, output, targeted=False):
     def record(row, index):
         if row["pid"] != int(pid) or row["process_start_ns"] != cold["process_start_ns"]:
             raise RuntimeError("目标进程已变化")
+        if both:
+            label_observation(row)
         row.update(round=index, warmup=index == 0)
         with (output / "metrics.jsonl").open("a", encoding="utf-8") as log:
             print(json.dumps(row, ensure_ascii=False), file=log)
         latency = f'{row["latency_ms"]:.2f} ms' if "latency_ms" in row else ""
         if "latency_upper_bound_ms" in row:
-            latency = f'仅上界 {row["latency_upper_bound_ms"]:.2f} ms'
+            latency = f'AX 上界 {row["latency_upper_bound_ms"]:.2f} ms'
         memory = row.get("memory_after_3s")
         print(row["mode"], index, latency, memory.get("rss_kib", "未覆盖全部进程") if memory else "",
               "KiB" if memory else "", flush=True)
@@ -295,11 +340,13 @@ def measure(work, runs, output, targeted=False):
                 ax("resize", str(width + 1160 - w), str(height + 780 - h))
                 time.sleep(.25)
                 geometry(ax("tree"))
-            for index in range(runs + 1):
-                row = warm(work, pid, ax, index, targeted)
+            for serial, method, index in warm_rounds(runs, targeted, both):
+                row = warm(work, pid, ax, serial, method == "targeted")
+                if both:
+                    row.update(mode="warm_" + method, request=serial + 1)
                 row["frames"] = geometry(ax("tree"))
                 if index == runs:
-                    capture(row, "answer.png")
+                    capture(row, f"answer-{method}.png" if both else "answer.png")
                 record(row, index)
             if not targeted:
                 additional_runs(work, pid, ax, profile, runs, record, capture)
@@ -351,7 +398,9 @@ def main():
     mode.add_argument("--check", action="store_true", help="默认仅核对签名、驱动、资料和体积，不启动 GUI 或监听端口")
     mode.add_argument("--run", action="store_true", help="后台启动签名应用一次，复用同一窗口在 18935 端口回放")
     parser.add_argument("--runs", type=int, default=3, help="预热后的热调用与交互取样次数，旧基准为 3")
-    parser.add_argument("--targeted", action="store_true", help="只测启动与短答，热调用使用定点 AX 观察器")
+    observer = parser.add_mutually_exclusive_group()
+    observer.add_argument("--targeted", action="store_true", help="只测启动与短答，热调用使用定点 AX 观察器")
+    observer.add_argument("--both", action="store_true", help="同进程先全树、再定点，各预热一次并取样，再测长短切换")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("取样次数须为正整数")
@@ -368,18 +417,20 @@ def main():
             print("2.3.5 既有基准", json.dumps(reference, ensure_ascii=False), flush=True)
         if not args.run:
             return
-        prefix = "rs-targeted-" if args.targeted else "rs-"
+        prefix = "rs-both-" if args.both else "rs-targeted-" if args.targeted else "rs-"
         output = base / time.strftime(prefix + "%Y%m%dT%H%M%SZ", time.gmtime())
         output.mkdir(parents=True)
         print(output, flush=True)
         size.update(macos=sp.check_output(["/usr/bin/sw_vers", "-productVersion"], text=True).strip(),
                     executable_mtime_ns=EXE.stat().st_mtime_ns, cold_runs=1, warm_runs=args.runs,
                     entry="src/renderer/windows/main/entryPoint.tsx", long_turns=0 if args.targeted else LAST,
-                    warm_observer="targeted" if args.targeted else "tree",
+                    warm_observer="both" if args.both else "targeted" if args.targeted else "tree",
                     synthetic=True, background=True, database_prepared=True, target_viewport=[1160, 780])
+        if args.both:
+            size.update(warm_observers=["tree", "targeted"], warm_runs_total=2 * args.runs, warmups=2)
         (output / "bundle.json").write_text(json.dumps(size) + "\n")
         try:
-            summary = measure(work, args.runs, output, args.targeted)
+            summary = measure(work, args.runs, output, args.targeted, args.both)
             if size["executable_mtime_ns"] != EXE.stat().st_mtime_ns:
                 raise RuntimeError("测量期间签名应用发生变化，本批作废")
         except BaseException as error:

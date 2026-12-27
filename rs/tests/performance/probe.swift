@@ -115,19 +115,49 @@ func read(_ node: AXUIElement, _ key: String) -> CFTypeRef? {
 @_silgen_name("_AXUIElementGetWindow")
 func windowID(_ element: AXUIElement, _ result: UnsafeMutablePointer<CGWindowID>) -> AXError
 
+// AppKit exposes the nonactivating RS window as AXDialog. A normal dialog is not a benchmark target.
+func backgroundStudio(_ window: AXUIElement, application: AXUIElement, pid: pid_t) -> Bool {
+    var id = CGWindowID(0)
+    guard rs, ProcessInfo.processInfo.environment["NEUTRON_RS_BACKGROUND"] == "1",
+          let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier == bundleID,
+          app.activationPolicy == .accessory, !app.isActive, !app.isHidden,
+          read(window, kAXRoleAttribute) as? String == kAXWindowRole,
+          read(window, kAXTitleAttribute) as? String == "Neutron Studio RS",
+          let windows = read(application, kAXWindowsAttribute) as? [AXUIElement],
+          windows.count == 1, CFEqual(windows[0], window),
+          windowID(window, &id) == .success, id != 0,
+          let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
+          rows.count == 1, let row = rows.first,
+          row[kCGWindowNumber as String] as? UInt32 == id,
+          row[kCGWindowOwnerPID as String] as? pid_t == pid,
+          row[kCGWindowLayer as String] as? Int == -1,
+          row[kCGWindowIsOnscreen as String] as? Bool == true else { return false }
+    return true
+}
+
 func scan(_ pid: pid_t, checkWindow: Bool = false) -> Scene {
     var scene = Scene(), owner: pid_t = 0
     let application = AXUIElementCreateApplication(pid)
     let window: AXUIElement
-    if let value = read(application, kAXMainWindowAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() {
+    let main = read(application, kAXMainWindowAttribute)
+    let hasMain = main.map { CFGetTypeID($0) == AXUIElementGetTypeID() } ?? false
+    if let value = main, hasMain {
         window = value as! AXUIElement
-    } else if let windows = read(application, kAXWindowsAttribute) as? [AXUIElement], windows.count == 1,
-              read(windows[0], kAXSubroleAttribute) as? String == kAXStandardWindowSubrole {
+    } else if let windows = read(application, kAXWindowsAttribute) as? [AXUIElement], windows.count == 1 {
         window = windows[0]
     } else { return scene }
     guard AXUIElementGetPid(window, &owner) == .success, owner == pid else { return scene }
+    let subrole = rs || !hasMain ? read(window, kAXSubroleAttribute) as? String : nil
+    let dialog = rs && subrole == kAXDialogSubrole
+    guard (!rs && hasMain) || subrole == kAXStandardWindowSubrole || dialog else { return scene }
     var id = CGWindowID(0)
-    if checkWindow, windowID(window, &id) == .success, id != 0,
+    if dialog {
+        guard backgroundStudio(window, application: application, pid: pid) else { return scene }
+        if checkWindow {
+            scene.layer = -1
+            scene.windowAt = now()
+        }
+    } else if checkWindow, windowID(window, &id) == .success, id != 0,
        let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
        let row = rows.first, row[kCGWindowOwnerPID as String] as? pid_t == pid,
        row[kCGWindowIsOnscreen as String] as? Bool == true, let layer = row[kCGWindowLayer as String] as? Int,
@@ -136,6 +166,7 @@ func scan(_ pid: pid_t, checkWindow: Bool = false) -> Scene {
         scene.windowAt = now()
     }
     scene.inspect(window)
+    if dialog && scene.web.isEmpty { return Scene() }
     return scene
 }
 
@@ -488,7 +519,9 @@ if mode == "warm" || mode == "observe" {
     }
 }
 var lastScene = Scene()
+var previousScanStart: UInt64?
 while now() - start < 20_000_000_000 && processStart(pid) == created {
+    let scanStart = now()
     let scene = scan(pid, checkWindow: mode == "cold" && metrics["first_window_ms"] == nil)
     let seen = now()
     if let layer = scene.layer { metrics["window_layer"] = layer }
@@ -497,6 +530,7 @@ while now() - start < 20_000_000_000 && processStart(pid) == created {
         if let stamp, metrics[key + "_ms"] == nil {
             metrics[key + "_ms"] = Double(stamp - start) / 1e6
             metrics[key + "_probe_interval_ms"] = Double(stamp - (last ?? start)) / 1e6
+            if key == "first_body" { metrics["first_body_previous_scan_ns"] = previousScanStart }
         }
     }
     if scene.reached {
@@ -508,6 +542,7 @@ while now() - start < 20_000_000_000 && processStart(pid) == created {
             metrics[alreadyReady ? "latency_upper_bound_ms" : "latency_ms"] = Double(seen - start) / 1e6
         }
         metrics["last_probe_interval_ms"] = Double(seen - (last ?? start)) / 1e6
+        if mode == "warm" || interaction { metrics["previous_scan_ns"] = previousScanStart }
         metrics["frontmost_at_ready"] = read(AXUIElementCreateApplication(pid), kAXFrontmostAttribute) as? Bool
         if mode == "topics" || mode == "assistants" {
             guard ownsProfile(), processStart(pid) == created else { fail("交互期间目标已变化。") }
@@ -529,6 +564,7 @@ while now() - start < 20_000_000_000 && processStart(pid) == created {
         exit(0)
     }
     lastScene = scene
+    previousScanStart = scanStart
     last = seen
     usleep(10_000)
 }

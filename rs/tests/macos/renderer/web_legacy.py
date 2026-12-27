@@ -190,7 +190,7 @@ def browse(view, folder, data, writer):
     view.wait("document.querySelectorAll('.legacy-catalog nav:last-child button').length===1")
     button(view, "矩形覆盖")
     wait_text(view, "旧模型", HISTORY)
-    press(view, ".msg-parts > details:not(.msg-tool) > summary")
+    press(view, ".msg-parts > .legacy-section > button.legacy-section-title")
     wait_text(view, "逐一枚举", HISTORY)
     press(view, ".msg-tool-title")
     for marker in ("方格.txt", "call-1", "print(7)", "stdout", "最少需要"):

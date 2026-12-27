@@ -359,7 +359,7 @@ def check():
     for key in CASES:
         route, scenario, _, _ = route_for(key)
         require(route in models and scenario in SCENARIOS, key + " 未对接回环")
-    sample = CONTEXT / "rs-notes/renderer/renderer-sample12/model.ax"
+    sample = evidence.AX_FIXTURES / "model.ax"
     if sample.is_file():
         tree = sample.read_text()
         for item in MODELS:

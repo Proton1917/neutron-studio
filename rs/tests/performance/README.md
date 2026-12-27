@@ -31,6 +31,20 @@ python3 -B rs/tests/performance/run-rs.py --run
 
 每次执行在 `.context/rs-notes/performance/rs-<UTC时间>/` 保存 `bundle.json`、`launch.log`、`metrics.jsonl` 和关键状态的控件树。可截图时保留 PNG，检查 `onscreen` 区分实际显示与离屏。可设 `NEUTRON_RS_AX_ONLY=1` 关闭截图。完成完整流程且进程和包身份核对成功才写 `medians.json` 和 `comparison.json`。中断时以 `incomplete.json` 和已写的逐次记录定位，不能将部分样本当成整组结论。
 
+## 同一进程分别测量全树与定点观察
+
+```zsh
+source .context/env.sh
+python3 -B rs/tests/performance/run-rs.py --both --check
+NEUTRON_RS_AX_ONLY=1 python3 -B rs/tests/performance/run-rs.py --both --run --runs 3
+```
+
+`--both` 只启动一次签名应用。先按历史基准的顺序做全树遍历，再做定点查询。每组单独预热 1 次，随后在新话题中重复同一矩形题 3 次。两组使用同一进程、同一隔离资料和固定的本机响应。每次回放只启用一个计时观察器，定点组开始时已保存全树组的 4 个话题。最后在该进程中测量空闲内存、侧栏和长短话题切换。默认共 56 次本机请求，含新建长话题的 48 轮。上述命令关闭截图，仍保存 AX 树。
+
+结果在 `.context/rs-notes/performance/rs-both-<UTC时间>/`。`metrics.jsonl` 中 `request` 按实际短答请求连续编号，两组的 `round` 各从 0 开始，预热行不计入中位数。`warm_tree` 与 `warm_targeted` 分别汇总，结束状态分别保存在 `answer-tree.ax` 与 `answer-targeted.ax`。旧版 2.3.5 的 `warm` 只与全树组采用相同的遍历和起止条件。
+
+短答与切换的 AX 首见读数以 `*_upper_bound_ms` 标明上界。`bounds.ready` 给出就绪的观察区间，`samples` 为排除预热后的总次数，`count` 只计起点后曾观测到目标尚未出现的次数。全树下界取前次未命中遍历的起点，切换时从按键时刻起算。若首次检查即命中，或前次遍历早于按键，下界为 0，计入 `upper_bound_only_count`。原有 `last_probe_interval_ms` 仍按相邻遍历结束时间计算。每组仅报告观察范围，不能将首次命中时刻视作完成绘制的时间，也不能从两个上界计算提速。
+
 ## 短答的定点 AX 观察
 
 ```zsh

@@ -10,7 +10,7 @@ import time
 
 import webview
 import web_messages as messages
-from evidence import ENTRY, IDS, REFERENCE, RESULTS, prepare, require, snapshot
+from evidence import manifest, ENTRY, IDS, REFERENCE, RESULTS, prepare, require, snapshot
 from sample import ANSWER, CODE, QUESTION, TOPICS
 from web_panels import OBSERVE, assert_hidden, node, push, q
 from webview import CONTEXT, WebView
@@ -18,7 +18,7 @@ from webview import CONTEXT, WebView
 PURPOSE = "actions"
 TARGETS = {"usage": "math", "stopped": "stopped", "error": "error", "rejected": "rejected",
            "code-output": "code", "edit-user": "math", "edit-assistant": "math", "delete-message": "math"}
-PLAN = {s["slug"]: s for s in json.loads((REFERENCE / "states.json").read_text())}
+PLAN = {s["slug"]: s for s in manifest()}
 CHAT = ".composer-tiptap"
 USAGE = '[data-slot="hover-card-content"][data-state=open]'
 CONFIRM = '[role=alertdialog][data-state=open], [role=dialog][data-state=open]'

@@ -17,8 +17,8 @@ from scenarios import Session, continued
 from wire import Reply
 
 CASES = ("compact", "checkpoint")
-FIRST = "首段：已知加法满足交换律。" + "讨论整数的加法和乘法。" * 180
-OLD = FIRST + "只在中间出现。" + "请保留代数运算的条件。" * 180 + "末段：据此举例。"
+OLD = ("首段。已知加法满足交换律。" + "讨论整数的加法和乘法。" * 180 +
+       "只在中间出现。" + "请保留代数运算的条件。" * 180 + "末段。据此举例。")
 FOLLOW = "请将刚才的结论用于两个整数。"
 EXAMPLE = "交换两个加数不改变和。"
 FINAL = "例如三加二等于二加三。"
@@ -86,6 +86,29 @@ def receipt(server, case, actions):
     require(not wire["failures"] and [e["action"] for e in wire["events"]] == actions
             and all(e["sent"] for e in wire["events"]), f"请求顺序或内容不符 {wire}")
     return wire
+
+
+def check():
+    from checks import ROUTER, tool_round
+
+    case = Recovery("mcp_gcd_fixture")
+    turns = [SYSTEM, {"role": "user", "content": case.question}]
+    request = dict(model=FLASH["model"], stream=True, messages=turns, stream_options={"include_usage": True},
+                   tools=[{"type": "function", "function": {"name": case.alias}}])
+    _, reply, options = case.prepare("chat", ROUTER, request)
+    require(reply.action == "call" and reply.call.args == mcp.ARGS, "缺少公开计算请求")
+    turns.extend(tool_round("chat", True, reply, options["serial"], "36", False, False))
+    _, drop, _ = case.prepare("chat", ROUTER, request)
+    require(drop.action == drop.end == "drop", "工具结果返回后没有制造传输中断")
+    turns.extend([dict(role="assistant", content=drop.text), dict(role="user", content="Use the existing tool results.")])
+    require(deepcopy(case).prepare("chat", ROUTER, request)[1].http == 422, "未获操作指令就允许自动续写")
+    case.resuming = True
+    repeated = dict(request, messages=turns[:4] + turns[2:])
+    require(deepcopy(case).prepare("chat", ROUTER, repeated)[1].http == 422, "重复的工具调用未被拒绝")
+    _, resumed, _ = case.prepare("chat", ROUTER, request)
+    require(not case.failures and resumed.action == "resume" and drop.text + resumed.text == PREFIX + TAIL,
+            "未能接回原公式")
+    print("已检查断流位置、手动续写及重复工具记录的拒绝条件。")
 
 
 def capture(ui, stage, **fields):

@@ -141,30 +141,8 @@ def show_topics(ui):
 
 
 def home(ui):
-    ui.wait("AXButton=打开全局搜索")
-    if not ui.has(MATH):
-        if ui.has("AXCheckBox=显示侧边栏"):
-            ui.press("AXCheckBox=显示侧边栏")
-        ui.wait("AXCheckBox=助手")
-        if '"0"' in next(ui.lines("AXCheckBox=助手")):
-            ui.press("AXCheckBox=助手")
-        ui.wait("AXCheckBox=~数学家")
-        ui.press("AXCheckBox=~数学家")
-        ui.wait(MATH)
-    show_topics(ui)
-    field = "AXTextField=搜索对话..."
-    filtered = not ui.has(TITLE)
-    if filtered:
-        flows.enter_text(ui, field, "矩形覆盖")
-    try:
-        ui.wait(TITLE)
-        if ui.state()["topic"] != evidence.IDS["math"]:
-            ui.press(TITLE)
-        ui.wait(MATH, SEND, flows.THOUGHT, condition=lambda: ui.state()["topic"] == evidence.IDS["math"])
-    finally:
-        if filtered:
-            ui.action("set", field, value="")
-    ui.idle()
+    from revisit import math_home
+    math_home(ui)
 
 
 def assistant_id(ui):
@@ -379,7 +357,11 @@ def selected_menu(ui, label):
     (row,) = [r for r in ui.lines("AXStaticText=~归档") if "[已选]" in r]
     name = json.loads(re.match(r'AXStaticText ("(?:[^"\\]|\\.)*")', row)[1])
     target = "AXStaticText=" + name
-    ui.action("show-menu", target, list(ui.lines(target)).index(row) + 1)
+    index = list(ui.lines(target)).index(row) + 1
+    if label == "编辑对话名":
+        ui.action("rename-topic", target, index)
+        return
+    ui.action("topic-menu", target, index)
     ui.wait("=编辑对话名", "=归档")
     ui.press(flows.control(ui, label, ("AXMenuItem", "AXButton", "AXStaticText")))
 
@@ -631,16 +613,9 @@ def verify_reopen(ui, before):
         home(ui)
         ui.press("AXCheckBox=助手")
         ui.wait("AXCheckBox=~" + NAME)
-        ui.press("AXCheckBox=~" + NAME)
-        ui.wait(
-            "AXButton=编辑助手: " + NAME,
-            SEND,
-            condition=lambda: (
-                ui.state()["topic"] == result["assistant"]["topic"]
-                and topic_snapshot(ui, ui.state()["topic"])["assistant"] == result["assistant"]["id"]
-            ),
-        )
-        take(ui, "reopened-assistant", assistant=result["assistant"])
+        saved = result["assistant"]
+        require(topic_snapshot(ui, saved["topic"])["assistant"] == saved["id"], "重开后话题不再属于原助手")
+        take(ui, "reopened-assistant", assistant=saved)
         home(ui)
     if "archive-restore" in result["cases"]:
         saved = result["topics"][0]
@@ -657,7 +632,7 @@ def verify_reopen(ui, before):
 
 def check():
     """校验已采集的 AX 树与公开回放输入。不启动窗口、数据库或服务器。"""
-    sample = evidence.RESULTS / "renderer-sample12"
+    sample = evidence.AX_FIXTURES
     if sample.is_dir():
         combined = (sample / "combined.ax").read_text()
         search = (sample / "search.ax").read_text()

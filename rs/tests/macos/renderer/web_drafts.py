@@ -12,12 +12,12 @@ import time
 from webview import CONTEXT, ROOT, RUNNER, WebView
 from web_files import NAMES, drop, wait_ui
 from web_messages import open_topic
-from evidence import ENTRY, IDS, REFERENCE, RESULTS, prepare, require, snapshot
+from evidence import manifest, ENTRY, IDS, REFERENCE, RESULTS, prepare, require, snapshot
 from sample import FLASH, ASTRA, TOPICS, files
 from electron import model_id
 
 GROUPS = ("draft", "draft-multiline", "draft-files", "attachments")
-PLAN = {item["slug"]: item for item in json.loads((REFERENCE / "states.json").read_text())
+PLAN = {item["slug"]: item for item in manifest()
         if item["slug"].rsplit("-", 2)[0] in GROUPS}
 EDITOR = "document.querySelector('.composer-tiptap')"
 PICKER = "document.querySelector('[data-model-picker-trigger]')"

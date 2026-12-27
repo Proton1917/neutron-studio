@@ -165,6 +165,7 @@ class Suite(Driver):
         self.build = self.initial.st_mtime_ns
         self.history = {}
         self.pending = {}
+        self.reopened = None
         self.starts, self.attempts = 0, 0
         self.ax_only = os.getenv("NEUTRON_RS_AX_ONLY") == "1"
         self.db = create_profile(profile, modules, models)
@@ -314,19 +315,38 @@ class Suite(Driver):
             boundary(ui, "after-reopen")
             write(out / "reopen.json", dict(oldPid=int(previous_pid), pid=int(self.pid), selection=state,
                                              topics=len(before["topics"]), messages=len(before["messages"])))
-            for group, previous in self.history.items():
-                if group == "pro" and not (previous / "branch-next.json").exists():
-                    continue
-                hook = getattr(self.modules[group], "verify_reopen", None)
-                if hook is not None:
-                    ui.out = ui.evidence_dir = out / group
-                    ui.out.mkdir()
-                    hook(ui, self.pending if group == "compare" else previous)
-            require(wire == self.wire() and calls() == prior, "重开期间发现额外请求或工具调用。")
-            require(before["messages"] == catalog(self.db)["messages"], "回读操作改变了已保存消息。")
-            if "recovery" in self.history:
-                ui.out = ui.evidence_dir = out / "recovery"
-                self.modules["recovery"].resume_after_reopen(ui, self.history["recovery"])
+            self.reopened = before["messages"], wire, prior
+            self.review(ui, out)
+
+    def review(self, ui, out):
+        """重复读取已有记录不用再次重启。只有全部核对后才消费恢复检查点。"""
+        messages, wire, prior = self.reopened
+
+        def unchanged():
+            calls = [row for row in self.modules["mcp"].audit(ui) if row["event"] != "discover"]
+            require(self.wire() == wire and calls == prior, "重开期间出现了额外请求或工具调用。")
+            require(messages == catalog(self.db)["messages"], "回读操作改变了已保存消息。")
+
+        unchanged()
+        for group, previous in self.history.items():
+            if group == "pro" and not (previous / "branch-next.json").exists():
+                continue
+            hook = getattr(self.modules[group], "verify_reopen", None)
+            if hook is None:
+                continue
+            ui.out = ui.evidence_dir = out / group
+            ui.out.mkdir()
+            try:
+                hook(ui, self.pending if group == "compare" else previous)
+                print("重开核对通过", group, flush=True)
+            except Exception:
+                (ui.out / "last-window.ax").write_text(ui.tree)
+                raise
+            unchanged()
+        self.reopened = None
+        if "recovery" in self.history:
+            ui.out = ui.evidence_dir = out / "recovery"
+            self.modules["recovery"].resume_after_reopen(ui, self.history["recovery"])
 
     def command(self, line):
         name, *cases = line.split()
@@ -357,11 +377,15 @@ class Suite(Driver):
             print("后续仅记录 AX、回放和存储证据。", flush=True)
         elif name == "reopen":
             self.reopen()
+        elif name == "review":
+            require(self.starts == 2 and self.reopened is not None, "没有待复核的重开记录。")
+            with self.attempt("review", list(self.history)) as out:
+                self.review(self.window(out), out)
         else:
             self.run(name, cases or None)
 
     def hold(self):
-        print("等待命令", *self.selected, "all tree status stop escape light ax-only reload reopen quit", flush=True)
+        print("等待命令", *self.selected, "all tree status stop escape light ax-only reload reopen review quit", flush=True)
         pending = b""
         while True:
             self.guard()
@@ -405,7 +429,7 @@ def main():
         parser.error("附件组需要 --hold 交互模式。")
     if (args.hold or args.reopen) and not args.run:
         parser.error("--hold 和 --reopen 只适用于 --run。")
-    selected = [*ORDER, "attachments"] if args.suite == "all" else [args.suite]
+    selected = [*ORDER, "attachments", "recovery"] if args.suite == "all" else [args.suite]
     modules, models = load_suite(SimpleNamespace(server_port=PORT), selected)
     if args.only:
         validate_cases(modules, args.suite, args.only)

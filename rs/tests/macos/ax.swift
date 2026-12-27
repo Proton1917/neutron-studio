@@ -8,6 +8,7 @@ rs-ax trust
 rs-ax PID tree [关键词]
 rs-ax PID press|timed-press|focus|select|scroll|hover|show-menu 目标 [序号]
 rs-ax PID hover-title|escape
+rs-ax PID rename-topic|topic-menu 已选话题 [序号]
 rs-ax PID choose 下拉框 选项名 [序号]
 rs-ax PID set|replace 目标 文本 [序号]   （文本为 - 时读取标准输入）
 rs-ax PID resize 宽 高
@@ -168,7 +169,7 @@ case "tree": guard args.count <= 3 else { fail(usage) }
 case "capture": guard args.count == 3 else { fail(usage) }
 case "hover-title", "escape": guard args.count == 2 else { fail(usage) }
 case "menu", "resize", "fit": break
-case "increment", "decrement", "press", "timed-press", "select", "scroll", "set", "replace", "focus", "hover", "choose", "show-menu":
+case "increment", "decrement", "press", "timed-press", "select", "scroll", "set", "replace", "focus", "hover", "choose", "show-menu", "rename-topic", "topic-menu":
     guard !query.isEmpty, (required...required + 1).contains(args.count) else { fail(usage) }
     if args.count > required, (Int(args[required]) ?? 0) < 1 { fail(usage) }
 default: fail(usage)
@@ -179,12 +180,31 @@ guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
       session[kCGSessionOnConsoleKey as String] as? Bool == true,
       session["CGSSessionScreenIsLocked"] as? Bool != true else { fail("当前会话已锁定或不可用。") }
 let ax = AXUIElementCreateApplication(pid)
+// AppKit reports windows which cannot become key as AXDialog. Match only the
+// isolated worktree's single mouse-transparent WK window below the normal layer.
+func backgroundStudio(_ element: AXUIElement) -> Bool {
+    var id = CGWindowID(0)
+    guard ProcessInfo.processInfo.environment["NEUTRON_RS_BACKGROUND"] == "1",
+          app.activationPolicy == .accessory, !app.isActive, !app.isHidden,
+          element.read(kAXRoleAttribute) as? String == kAXWindowRole,
+          element.read(kAXSubroleAttribute) as? String == kAXDialogSubrole,
+          element.read(kAXTitleAttribute) as? String == "Neutron Studio RS",
+          (ax.read(kAXWindowsAttribute) as? [AXUIElement])?.count == 1,
+          windowID(element, &id) == .success, id != 0,
+          let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
+          info.count == 1, let row = info.first,
+          row[kCGWindowNumber as String] as? UInt32 == id,
+          row[kCGWindowOwnerPID as String] as? pid_t == pid,
+          row[kCGWindowLayer as String] as? Int == -1,
+          row[kCGWindowIsOnscreen as String] as? Bool == true else { return false }
+    return true
+}
 // Accessory 应用未进入前台时可能没有 AXMainWindow。
 let window: AXUIElement
 if let main = ax.read(kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() {
     window = main as! AXUIElement
 } else if let windows = ax.read(kAXWindowsAttribute) as? [AXUIElement], windows.count == 1,
-          windows[0].read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole {
+          (windows[0].read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole || backgroundStudio(windows[0])) {
     window = windows[0]
 } else {
     fail("未找到唯一的 RS 标准窗口。")
@@ -193,7 +213,8 @@ var owner: pid_t = 0
 check(AXUIElementGetPid(window, &owner), "主窗口 PID")
 guard owner == pid else { fail("主窗口归属不符。") }
 if ["capture", "hover", "hover-title", "escape", "choose", "show-menu"].contains(command) {
-    guard window.read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole else { fail("目标不是 RS 的标准窗口。") }
+    guard window.read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole || backgroundStudio(window)
+    else { fail("目标不是 RS 的主窗口。") }
 }
 let children = window.read(kAXChildrenAttribute) as? [AXUIElement] ?? []
 guard !children.contains(where: { $0.read(kAXRoleAttribute) as? String == kAXSheetRole }) else {
@@ -203,7 +224,7 @@ if command == "capture" {
     do { try capture(query, window, app) } catch { fail("截图失败，\(error)") }
     exit(0)
 }
-if ["hover", "hover-title", "escape"].contains(command) {
+if ["hover", "hover-title", "escape", "rename-topic", "topic-menu"].contains(command) {
     guard CGPreflightPostEventAccess(), !app.isTerminated else { fail("目标已退出或系统未允许发送事件。") }
 }
 if command == "escape" {
@@ -333,6 +354,24 @@ case "increment", "decrement":
     guard node.read(kAXRoleAttribute) as? String == kAXSliderRole else {fail("请指定 AXSlider。")}
     node.act(command == "increment" ? kAXIncrementAction : kAXDecrementAction)
 case "press": node.act(kAXPressAction)
+case "rename-topic", "topic-menu":
+    guard backgroundStudio(window), query.hasPrefix("AXStaticText="), query.hasSuffix(" 归档"),
+          node.read(kAXSelectedAttribute) as? Bool == true else {
+        fail("请先确认所选的隔离话题行。")
+    }
+    node.write(kAXFocusedAttribute, kCFBooleanTrue)
+    guard node.read(kAXFocusedAttribute) as? Bool == true, !app.isActive, !app.isTerminated
+    else { fail("目标话题行未取得键盘焦点。") }
+    let menu = command == "topic-menu"
+    var functionKey: UniChar = menu ? 0xf70d : 0xf705
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: menu ? 109 : 120, keyDown: down)
+        else { fail("不能创建话题按键。") }
+        event.flags = menu ? [.maskShift, .maskSecondaryFn] : [.maskSecondaryFn]
+        event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &functionKey)
+        event.postToPid(pid)
+        if down { usleep(50000) }
+    }
 case "show-menu": node.act(kAXShowMenuAction)
 case "timed-press":
     let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
@@ -365,6 +404,30 @@ case "set", "replace":
         node.write(kAXSelectedTextRangeAttribute, AXValueCreate(.cfRange, &range)!)
         node.write(kAXSelectedTextAttribute, text as CFString)
     }
-    guard node.read(kAXValueAttribute) as? String == text else { fail("回读输入框内容与目标值不一致。") }
+    // A contenteditable paragraph split can finish after the AX write returns.
+    func matchesValue() -> Bool {
+        if node.read(kAXValueAttribute) as? String == text { return true }
+        guard text.contains("\n"), node.read(kAXRoleAttribute) as? String == kAXTextAreaRole,
+              let blocks = node.read(kAXChildrenAttribute) as? [AXUIElement] else { return false }
+        var lines = [String]()
+        for block in blocks {
+            guard block.read(kAXRoleAttribute) as? String == kAXGroupRole,
+                  let parts = block.read(kAXChildrenAttribute) as? [AXUIElement], !parts.isEmpty
+            else { return false }
+            var line = ""
+            for part in parts {
+                guard part.read(kAXRoleAttribute) as? String == kAXStaticTextRole,
+                      let raw = part.read(kAXValueAttribute) as? String else { return false }
+                line += raw
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n") == text
+    }
+    for _ in 0..<6 {
+        if matchesValue() { exit(0) }
+        usleep(40000)
+    }
+    guard matchesValue() else { fail("回读输入框内容与目标值不一致。") }
 default: fail(usage)
 }

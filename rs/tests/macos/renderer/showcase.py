@@ -56,10 +56,11 @@ def quick(ui):
     (path / "capture.json").write_text(json.dumps(dict(capture, executableMtimeNs=ui.build, selection=before)))
 
 
-def interact(pid, writer, proc):
+def interact(pid, writer, proc, *, allow_reopen):
     print("签名静态实例", pid, flush=True)
-    print("命令 legacy、files、quick、tree、quit。静态对照可同时用 --run PID 操作此后台实例。", flush=True)
+    print("命令 legacy、files、quick、settings、reopen、tree、quit。静态对照可用 --run PID 操作此后台实例。", flush=True)
     initial = EXE.stat()
+    settings = None
     while proc.poll() is None:
         if not select.select([sys.stdin], [], [], 2)[0]:
             continue
@@ -70,7 +71,11 @@ def interact(pid, writer, proc):
         require(os.path.samestat(initial, current) and initial.st_mtime_ns == current.st_mtime_ns, "签名程序已变更")
         key = line.strip()
         try:
-            ui = Renderer(pid, inspect=key == "tree")
+            if key == "reopen":
+                require(allow_reopen and settings, "请以 --reopen 启动，在完成设置操作后再重开。")
+                return settings
+            require(not settings or key == "tree", "已保存设置，后续只能查看、重开或退出。")
+            ui = Renderer(pid, inspect=key == "tree", settings_before=settings)
             if key == "tree":
                 print(ui.tree, flush=True)
             elif key == "legacy":
@@ -80,10 +85,15 @@ def interact(pid, writer, proc):
                 importlib.reload(file_preview).run(ui)
             elif key == "quick":
                 quick(ui)
+            elif key == "settings":
+                import settings_flows
+                settings = importlib.reload(settings_flows).run(ui)
+                require(settings and settings_flows.checked_profile(settings) == ui.db, "设置样本不匹配。")
             else:
                 print("未知操作", flush=True)
                 continue
-            evidence.profile()
+            if not settings:
+                evidence.profile()
             print("已完成", key, flush=True)
         except (ValueError, RuntimeError, OSError, sqlite3.Error, subprocess.SubprocessError) as error:
             print("未通过", key, error, flush=True)
@@ -95,6 +105,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--run", action="store_true")
     mode.add_argument("--check", action="store_true")
+    parser.add_argument("--reopen", action="store_true", help="完成设置检查后允许一次受控重开")
     args = parser.parse_args()
     folder = CONTEXT / ("renderer-probe-legacy-" + uuid4().hex)
     require(not folder.exists() and folder.resolve() == folder, "隔离目录不独立")
@@ -108,22 +119,35 @@ def main():
                 print("已核对公开新库、独立旧库和启动器。没有启动窗口。")
                 return
             print("本轮隔离资料", folder, flush=True)
-            log = evidence.directory(EXE.stat().st_mtime_ns) / ("static-" + uuid4().hex[:10] + ".log")
-            log.parent.mkdir(parents=True, exist_ok=True)
-            with log.open("x") as out:
-                proc = subprocess.Popen([LAUNCHER, "run"], env=env, stdout=subprocess.PIPE, stderr=out, text=True)
-                keep = True
-                try:
-                    require(select.select([proc.stdout], [], [], 25)[0], "未收到后台 PID")
-                    pid = int(proc.stdout.readline())
-                    require(pid > 1 and pid != proc.pid, "未取得独立 PID")
-                    interact(pid, writer, proc)
-                finally:
-                    if proc.poll() is None:
-                        proc.terminate()
-                    status = proc.wait(timeout=20)
-                    proc.stdout.close()
-                    keep = status != 0 or "terminated=true observed_active=false" not in log.read_text()
+            initial = EXE.stat()
+            before = None
+            for attempt in range(2):
+                require(os.path.samestat(initial, EXE.stat()), "签名程序已变更")
+                log = evidence.directory(initial.st_mtime_ns) / ("static-" + uuid4().hex[:10] + ".log")
+                log.parent.mkdir(parents=True, exist_ok=True)
+                with log.open("x") as out:
+                    proc = subprocess.Popen([LAUNCHER, "run"], env=env, stdout=subprocess.PIPE, stderr=out, text=True)
+                    keep = True
+                    try:
+                        require(select.select([proc.stdout], [], [], 25)[0], "未收到后台 PID")
+                        pid = int(proc.stdout.readline())
+                        require(pid > 1 and pid != proc.pid, "未取得独立 PID")
+                        if attempt == 0:
+                            before = interact(pid, writer, proc, allow_reopen=args.reopen)
+                        else:
+                            import settings_flows
+                            ui = Renderer(pid, settings_before=before)
+                            settings_flows.verify_reopen(ui, before)
+                            print("已完成设置重开检查", flush=True)
+                    finally:
+                        if proc.poll() is None:
+                            proc.terminate()
+                        status = proc.wait(timeout=20)
+                        proc.stdout.close()
+                        keep = status != 0 or "terminated=true observed_active=false" not in log.read_text()
+                require(not keep, "后台窗口已激活或未能正常退出，停止验收。")
+                if not before:
+                    break
     finally:
         if keep:
             print("未确认后台正常退出，保留隔离资料", folder, flush=True)
