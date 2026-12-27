@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "Instalando BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Actualiza BabelDOC para seguir traduciendo PDF conservando el diseño.",
   "translate.pdf.dependency.outdated_title": "Se requiere actualizar BabelDOC",
+  "translate.pdf.dependency.text_only": "Haz clic en «Traducir» para traducir el texto del PDF sin conservar el diseño original. Los documentos escaneados requieren reconocimiento óptico de caracteres (OCR) previo.",
   "translate.pdf.dependency.title": "PDF detectado",
   "translate.pdf.error.generic": "Se produjo un error durante la traducción. Inténtalo de nuevo.",
   "translate.pdf.error.ocr_required": "Los PDF escaneados aún no son compatibles.",

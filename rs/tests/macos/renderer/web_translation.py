@@ -17,6 +17,7 @@ sys.path[:0] = [
 ]
 from evidence import IDS, RESULTS, prepare, require
 from web_mcp import inspect, wait_for
+from sample import files
 
 PURPOSE = "translation"
 ID = "rs-translation::public-translation"
@@ -25,6 +26,7 @@ ZH = "地球绕太阳公转。"
 FR = "La Terre tourne autour du Soleil."
 CANCEL = "Stop this sentence before it finishes."
 CHAT = "Seven rectangles are sufficient."
+PDF_FR = "Mathématicien : couverture de la grille, 120 permutations."
 STARTERS = ["怎样求最小值？", "怎样检查边界？", "如何验证排列？", "能给出反例吗？"]
 INPUT = '[data-ui~="translate.input"] textarea'
 
@@ -91,6 +93,14 @@ class Replies(BaseHTTPRequestHandler):
                     "消息翻译未传入原回答和语言",
                 )
                 answer = CHAT
+            elif stage == "pdf":
+                require(
+                    "数学家：方格覆盖120个排列" in "".join(text.split())
+                    and "French" in text
+                    and "%PDF-" not in text,
+                    "PDF 翻译请求未包含提取的正文和所选语言",
+                )
+                answer = PDF_FR
             elif stage == "stop":
                 require(CANCEL in text, "取消用例文本不符")
                 answer = "Interrompre"
@@ -396,6 +406,30 @@ def reopened(view, server, out, items):
     require(server.calls == before, "重启读取不应调用模型")
 
 
+def translate_pdf(view, server, out):
+    pdf = next(file for file in files() if file["name"] == "03.pdf")
+    drop = """
+    ((target,file)=>{
+      const data=new DataTransfer();
+      const bytes=Uint8Array.from(atob(file.data), c=>c.charCodeAt(0));
+      data.items.add(new File([bytes], file.name, {type:file.mime}));
+      for (const type of ['dragenter','dragover','drop']) {
+        const e=new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:data});
+        if (!e.dataTransfer?.files?.length) Object.defineProperty(e,'dataTransfer',{value:data});
+        target.dispatchEvent(e);
+      }
+    })
+    """
+    view.js(" ".join(drop.splitlines()) + "(" + node(INPUT) + "," + quoted(pdf) + ")")
+    view.wait("document.body.innerText.includes('03.pdf') && !!(" + button("翻译") + ")")
+    require("安装 BabelDOC" not in view.js("document.body.innerText"), "提示安装不可用的插件")
+    capture(view, server, out, "pdf-ready")
+    begin(view, server, "pdf", button("翻译"))
+    view.wait(node(OUTPUT) + "?.innerText.trim()===" + quoted(PDF_FR))
+    wait_for(lambda: any(row["targetText"] == PDF_FR for row in history(view)))
+    capture(view, server, out, "pdf-translated")
+
+
 def answer(view):
     result = inspect(
         view,
@@ -513,6 +547,8 @@ def run(s):
                 s.calls == ["starter", "zh", "stop", "fr", "chat"], "重开触发额外请求"
             )
             print("重启读回", s.calls, flush=True)
+            translate_pdf(view, s, out)
+            print("PDF 文字翻译", s.calls, flush=True)
         result = {
             "build": build,
             "calls": s.calls,

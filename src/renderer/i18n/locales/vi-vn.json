@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "Đang cài đặt BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Cập nhật BabelDOC để tiếp tục dịch PDF mà vẫn giữ nguyên bố cục.",
   "translate.pdf.dependency.outdated_title": "Cần cập nhật BabelDOC",
+  "translate.pdf.dependency.text_only": "Nhấp vào “Dịch” để dịch văn bản trong PDF mà không giữ bố cục gốc. Với tài liệu đã quét, bạn cần thực hiện OCR trước.",
   "translate.pdf.dependency.title": "Đã phát hiện PDF",
   "translate.pdf.error.generic": "Đã xảy ra lỗi trong quá trình dịch. Vui lòng thử lại.",
   "translate.pdf.error.ocr_required": "Chưa hỗ trợ PDF được quét.",

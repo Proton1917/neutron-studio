@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "Installation de BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Mettez à jour BabelDOC pour continuer à traduire les PDF en conservant la mise en page.",
   "translate.pdf.dependency.outdated_title": "Mise à jour de BabelDOC requise",
+  "translate.pdf.dependency.text_only": "Cliquez sur « traduire » pour traduire le texte du PDF sans conserver la mise en page d’origine. Pour les documents numérisés, effectuez d’abord une reconnaissance de caractères (OCR).",
   "translate.pdf.dependency.title": "PDF détecté",
   "translate.pdf.error.generic": "Une erreur s'est produite pendant la traduction. Veuillez réessayer.",
   "translate.pdf.error.ocr_required": "Les PDF numérisés ne sont pas encore pris en charge.",

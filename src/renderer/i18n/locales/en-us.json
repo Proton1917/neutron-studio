@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "Installing BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Update BabelDOC to continue translating PDFs with layout preservation.",
   "translate.pdf.dependency.outdated_title": "BabelDOC update required",
+  "translate.pdf.dependency.text_only": "Click Translate to translate text from this PDF without preserving its layout. Scanned documents require OCR first.",
   "translate.pdf.dependency.title": "PDF detected",
   "translate.pdf.error.generic": "Something went wrong during translation. Please try again.",
   "translate.pdf.error.ocr_required": "Scanned PDFs are not supported yet.",

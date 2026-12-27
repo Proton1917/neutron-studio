@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "A instalar o BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Atualize o BabelDOC para continuar a traduzir PDF preservando o esquema.",
   "translate.pdf.dependency.outdated_title": "É necessário atualizar o BabelDOC",
+  "translate.pdf.dependency.text_only": "Clique em «Traduzir» para traduzir o texto do PDF sem preservar a disposição original. Os documentos digitalizados requerem reconhecimento ótico de carateres (OCR) prévio.",
   "translate.pdf.dependency.title": "PDF detetado",
   "translate.pdf.error.generic": "Ocorreu um erro durante a tradução. Tente novamente.",
   "translate.pdf.error.ocr_required": "Os PDF digitalizados ainda não são suportados.",

@@ -4744,6 +4744,7 @@
   "translate.pdf.dependency.installing": "Установка BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Обновите BabelDOC, чтобы продолжить переводить PDF с сохранением вёрстки.",
   "translate.pdf.dependency.outdated_title": "Требуется обновление BabelDOC",
+  "translate.pdf.dependency.text_only": "Нажмите «Перевести», чтобы перевести текст PDF без сохранения исходной вёрстки. Для отсканированных документов сначала выполните распознавание текста (OCR).",
   "translate.pdf.dependency.title": "Обнаружен PDF",
   "translate.pdf.error.generic": "Во время перевода произошла ошибка. Попробуйте ещё раз.",
   "translate.pdf.error.ocr_required": "Отсканированные PDF пока не поддерживаются.",

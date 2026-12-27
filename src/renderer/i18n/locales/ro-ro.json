@@ -4678,6 +4678,7 @@
   "translate.pdf.dependency.installing": "Se instalează BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Actualizează BabelDOC pentru a traduce în continuare fișiere PDF păstrând aspectul.",
   "translate.pdf.dependency.outdated_title": "Este necesară actualizarea BabelDOC",
+  "translate.pdf.dependency.text_only": "Apasă pe „Tradu” pentru a traduce textul din PDF fără a păstra aspectul original. Documentele scanate necesită mai întâi recunoașterea optică a caracterelor (OCR).",
   "translate.pdf.dependency.title": "PDF detectat",
   "translate.pdf.error.generic": "A apărut o eroare în timpul traducerii. Încearcă din nou.",
   "translate.pdf.error.ocr_required": "Fișierele PDF scanate nu sunt încă acceptate.",

@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CreateInternalEntryIpcParams } from '@shared/types/file'
 
-import { MAX_BYTES } from '../../src/composer/attachments'
+import { extractPdfText, MAX_BYTES } from '../../src/composer/attachments'
 import type { Bridge } from '../contract'
 import { importManual, installLibrary, load } from './library'
 import { readPdfResource } from './pdfResources'
@@ -241,7 +241,16 @@ export function install(bridge: Bridge) {
       await makeAssets(path)
       return path
     },
-    readExternal: readText,
+    async readExternal(path: string) {
+      const file = requireFile(path)
+      if (file.mime !== 'application/pdf' && !/\.pdf$/i.test(path)) return readText(path)
+      const { attachment } = await extractPdfText({
+        name: file.name,
+        mime: 'application/pdf',
+        data: encode(await bytesOf(file))
+      })
+      return attachment.data
+    },
     save: saveFile,
     async saveImage(name: string, data: string) {
       const image = fromDataUrl(data, name)

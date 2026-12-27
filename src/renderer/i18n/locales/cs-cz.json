@@ -4678,6 +4678,7 @@
   "translate.pdf.dependency.installing": "Instalace BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Aktualizujte BabelDOC, abyste mohli dál překládat PDF se zachováním rozvržení.",
   "translate.pdf.dependency.outdated_title": "Vyžadována aktualizace BabelDOC",
+  "translate.pdf.dependency.text_only": "Kliknutím na „Přeložit“ přeložíte text z PDF bez zachování původního rozvržení. U naskenovaných dokumentů nejprve použijte OCR.",
   "translate.pdf.dependency.title": "Zjištěno PDF",
   "translate.pdf.error.generic": "Při překladu došlo k chybě. Zkuste to znovu.",
   "translate.pdf.error.ocr_required": "Naskenovaná PDF zatím nejsou podporována.",

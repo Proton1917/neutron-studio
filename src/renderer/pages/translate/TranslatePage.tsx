@@ -29,6 +29,7 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { getFileExtension, isTextFile } from '@renderer/utils/file'
 import { getFilesFromDropEvent, getTextFromDropEvent } from '@renderer/utils/input'
 import { getModelLogoRef } from '@renderer/utils/model'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { cn } from '@renderer/utils/style'
 import {
   createInputScrollHandler,
@@ -77,6 +78,10 @@ const useBabelDoc = (enabled: boolean) => {
 
   useEffect(() => {
     if (!enabled) return
+    if (rsUnavailable('dependencies')) {
+      setAvailability('missing')
+      return
+    }
 
     let cancelled = false
     setAvailability('checking')

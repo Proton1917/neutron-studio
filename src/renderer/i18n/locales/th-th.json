@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "กำลังติดตั้ง BabelDOC...",
   "translate.pdf.dependency.outdated_description": "อัปเดต BabelDOC เพื่อแปล PDF ต่อโดยรักษาเลย์เอาต์",
   "translate.pdf.dependency.outdated_title": "ต้องอัปเดต BabelDOC",
+  "translate.pdf.dependency.text_only": "คลิก “แปล” เพื่อแปลข้อความใน PDF โดยไม่คงเค้าโครงเดิมไว้ สำหรับเอกสารที่สแกน ให้ทำ OCR ก่อน",
   "translate.pdf.dependency.title": "ตรวจพบ PDF",
   "translate.pdf.error.generic": "เกิดข้อผิดพลาดระหว่างการแปล โปรดลองอีกครั้ง",
   "translate.pdf.error.ocr_required": "ยังไม่รองรับ PDF ที่สแกน",

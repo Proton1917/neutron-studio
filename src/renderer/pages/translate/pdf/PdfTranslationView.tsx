@@ -12,6 +12,7 @@ import { FilePreview } from '@renderer/components/FilePreview'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { uuid } from '@renderer/utils/uuid'
 import type { TranslateLangCode, TranslateSourceLanguage } from '@shared/data/preference/preferenceTypes'
 import type { UniqueModelId } from '@shared/data/types/model'
@@ -350,7 +351,9 @@ const PdfTranslationView = ({
           header={
             <>
               <span className="text-foreground-muted shrink-0 text-xs">
-                {textFallback ? t('translate.pdf.pane.translated_text') : t('translate.pdf.pane.translated')}
+                {textFallback || (!output && rsUnavailable('dependencies'))
+                  ? t('translate.pdf.pane.translated_text')
+                  : t('translate.pdf.pane.translated')}
               </span>
               <span className="flex-1" />
               {output && (
@@ -444,6 +447,15 @@ const PdfTranslationResult = ({
     case 'installing_dependency':
       return <CenteredLoading label={t('translate.pdf.dependency.installing')} />
     case 'missing_dependency':
+      if (rsUnavailable('dependencies')) {
+        return (
+          <EmptyState
+            icon={Languages}
+            title={t('translate.pdf.dependency.title')}
+            description={t('translate.pdf.dependency.text_only')}
+          />
+        )
+      }
       return (
         <EmptyState
           icon={Languages}

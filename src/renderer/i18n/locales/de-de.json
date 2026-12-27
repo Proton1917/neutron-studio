@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "BabelDOC wird installiert...",
   "translate.pdf.dependency.outdated_description": "Aktualisieren Sie BabelDOC, um PDFs weiterhin layouterhaltend zu übersetzen.",
   "translate.pdf.dependency.outdated_title": "BabelDOC-Update erforderlich",
+  "translate.pdf.dependency.text_only": "Klicken Sie auf „Übersetzen“, um den Text dieser PDF-Datei ohne das ursprüngliche Layout zu übersetzen. Bei gescannten Dokumenten ist zuvor eine Texterkennung (OCR) erforderlich.",
   "translate.pdf.dependency.title": "PDF erkannt",
   "translate.pdf.error.generic": "Bei der Übersetzung ist ein Fehler aufgetreten. Bitte versuchen Sie es erneut.",
   "translate.pdf.error.ocr_required": "Gescannte PDFs werden noch nicht unterstützt.",

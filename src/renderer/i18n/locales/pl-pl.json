@@ -4744,6 +4744,7 @@
   "translate.pdf.dependency.installing": "Instalowanie BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Zaktualizuj BabelDOC, aby kontynuować tłumaczenie plików PDF z zachowaniem układu.",
   "translate.pdf.dependency.outdated_title": "Wymagana aktualizacja BabelDOC",
+  "translate.pdf.dependency.text_only": "Kliknij „Tłumacz”, aby przetłumaczyć tekst z pliku PDF bez zachowania oryginalnego układu. W przypadku skanów najpierw przeprowadź rozpoznawanie tekstu (OCR).",
   "translate.pdf.dependency.title": "Wykryto plik PDF",
   "translate.pdf.error.generic": "Coś poszło nie tak podczas tłumaczenia. Spróbuj ponownie.",
   "translate.pdf.error.ocr_required": "Zeskanowane pliki PDF nie są jeszcze obsługiwane.",

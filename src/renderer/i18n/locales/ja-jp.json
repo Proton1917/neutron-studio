@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "BabelDOC をインストールしています...",
   "translate.pdf.dependency.outdated_description": "BabelDOC を更新すると、レイアウトを保持したまま PDF の翻訳を続けられます。",
   "translate.pdf.dependency.outdated_title": "BabelDOC の更新が必要です",
+  "translate.pdf.dependency.text_only": "「翻訳」をクリックすると、元のレイアウトを保持せずに PDF 内のテキストを翻訳します。スキャンした文書は事前に OCR 処理が必要です。",
   "translate.pdf.dependency.title": "PDF を検出しました",
   "translate.pdf.error.generic": "翻訳中にエラーが発生しました。もう一度お試しください。",
   "translate.pdf.error.ocr_required": "スキャンされた PDF はまだサポートされていません。",

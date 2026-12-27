@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "BabelDOC yükleniyor...",
   "translate.pdf.dependency.outdated_description": "PDF'leri düzenlerini koruyarak çevirmeye devam etmek için BabelDOC'u güncelleyin.",
   "translate.pdf.dependency.outdated_title": "BabelDOC güncellemesi gerekli",
+  "translate.pdf.dependency.text_only": "PDF metnini özgün sayfa düzenini korumadan çevirmek için “Çevir”e tıklayın. Taranmış belgelere önce OCR uygulanmalıdır.",
   "translate.pdf.dependency.title": "PDF algılandı",
   "translate.pdf.error.generic": "Çeviri sırasında bir sorun oluştu. Lütfen tekrar deneyin.",
   "translate.pdf.error.ocr_required": "Taranmış PDF'ler henüz desteklenmiyor.",

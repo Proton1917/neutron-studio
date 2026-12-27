@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "Εγκατάσταση του BabelDOC...",
   "translate.pdf.dependency.outdated_description": "Ενημερώστε το BabelDOC για να συνεχίσετε να μεταφράζετε PDF με διατήρηση της διάταξης.",
   "translate.pdf.dependency.outdated_title": "Απαιτείται ενημέρωση του BabelDOC",
+  "translate.pdf.dependency.text_only": "Πατήστε «Μετάφραση» για να μεταφράσετε το κείμενο του PDF χωρίς να διατηρηθεί η αρχική διάταξη. Για σαρωμένα έγγραφα απαιτείται πρώτα OCR.",
   "translate.pdf.dependency.title": "Εντοπίστηκε PDF",
   "translate.pdf.error.generic": "Παρουσιάστηκε σφάλμα κατά τη μετάφραση. Δοκιμάστε ξανά.",
   "translate.pdf.error.ocr_required": "Τα σαρωμένα PDF δεν υποστηρίζονται ακόμη.",

@@ -4674,6 +4674,7 @@
   "translate.pdf.dependency.installing": "正在安装 BabelDOC...",
   "translate.pdf.dependency.outdated_description": "更新 BabelDOC 后即可继续保留原始版式翻译 PDF。",
   "translate.pdf.dependency.outdated_title": "需要更新 BabelDOC",
+  "translate.pdf.dependency.text_only": "点击「翻译」可翻译 PDF 中的文字，不保留原始版式。扫描件需要先进行 OCR。",
   "translate.pdf.dependency.title": "检测到 PDF",
   "translate.pdf.error.generic": "翻译过程中出现错误，请重试。",
   "translate.pdf.error.ocr_required": "暂不支持扫描版 PDF",
