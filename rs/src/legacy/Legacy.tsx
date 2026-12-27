@@ -14,6 +14,11 @@ import {
 import { type ComponentProps, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { Button, Input } from '@cherrystudio/ui'
+import ThinkingEffect from '@renderer/components/chat/messages/blocks/ThinkingEffect'
+import { ProModeTag } from '@renderer/components/tags/Model/ProModeTag'
+import { getReasoningDisplayText } from '@renderer/utils/message/reasoningSummary'
+import type { ThinkingTokenCount } from '@shared/data/types/message'
+import { isOpenAIProModelId } from '@shared/utils/openAIProMode'
 
 import { ReadOnlyMarkdown } from './ReadOnlyMarkdown'
 
@@ -30,7 +35,8 @@ type Entry = {
 }
 type Catalog = { assistants: Entry[]; topics: Entry[]; wal: boolean }
 type Part =
-  | { kind: 'text' | 'thinking'; text: string }
+  | { kind: 'text'; text: string }
+  | { kind: 'thinking'; text: string; summary: boolean; thinkingMs?: number }
   | { kind: 'note'; label: string; text: string }
   | {
       kind: 'tool'
@@ -51,6 +57,9 @@ type HistoryMessage = {
   status: 'success' | 'pending' | 'error' | 'paused'
   author: string | null
   model: string | null
+  modelId: string | null
+  proMode?: boolean
+  thinkingTokens?: ThinkingTokenCount
   group: number
   parts: Part[]
 }
@@ -155,11 +164,48 @@ function ToolInput({ input }: { input: string }) {
   return <pre>{input}</pre>
 }
 
-function Piece({ part }: { part: Part }) {
+function ProReasoning({ part, message }: { part: Extract<Part, { kind: 'thinking' }>; message: HistoryMessage }) {
+  const id = useId()
+  const [expanded, setExpanded] = useState(false)
+  const content =
+    expanded && part.summary
+      ? getReasoningDisplayText({
+          type: 'reasoning',
+          text: part.text,
+          providerMetadata: { cherry: { reasoningKind: 'summary' } }
+        })
+      : part.text
+  return (
+    <div data-ui="part:message-reasoning" className="message-thought-container legacy-reasoning">
+      <button type="button" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded((value) => !value)}>
+        <ThinkingEffect
+          preview=""
+          expanded={expanded}
+          streaming={false}
+          previewActive={false}
+          hasReasoning
+          proMode
+          status={message.status}
+          durationMs={part.thinkingMs}
+          thinkingTokens={message.thinkingTokens}
+          animateThinkingTokens={false}
+        />
+      </button>
+      {expanded && (
+        <div id={id} className="neutron-disclosure-panel legacy-summary">
+          <ReadOnlyMarkdown source={content} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Piece({ part, message }: { part: Part; message: HistoryMessage }) {
   switch (part.kind) {
     case 'text':
       return <ReadOnlyMarkdown source={part.text} />
     case 'thinking':
+      if (message.proMode) return <ProReasoning part={part} message={message} />
       return (
         <Disclosure label="思考过程">
           <ReadOnlyMarkdown source={part.text} />
@@ -225,7 +271,14 @@ function History({ topicId, wal }: { topicId: string; wal: boolean }) {
     setError('')
     invoke<Snapshot<Thread>>('legacy_messages', { topicId, branchId, page }).then(
       (value) => {
-        if (current) setResult(value)
+        if (!current) return
+        for (const message of value.data.messages) {
+          if (message.role !== 'assistant' || !message.modelId) continue
+          const native = isOpenAIProModelId(message.modelId.split('::').at(-1)!)
+          message.proMode ??= native
+          if (native && message.proMode && message.model) message.model = message.model.replace(/[\s_-]+Pro$/i, '')
+        }
+        setResult(value)
       },
       (reason) => {
         if (current) setError(String(reason))
@@ -313,13 +366,22 @@ function History({ topicId, wal }: { topicId: string; wal: boolean }) {
                 <span className="message-identity-pill message-assistant-pill">
                   <strong>{m.role === 'system' ? '系统' : m.author || '助手'}</strong>
                   {m.model && <span title={m.model}>{m.model}</span>}
+                  {m.proMode && (
+                    <span data-message-pro-badge>
+                      <ProModeTag size={9} />
+                    </span>
+                  )}
                 </span>
                 {m.group > 0 && <span>回答组 {m.group}</span>}
                 <time>{new Date(m.createdAt).toLocaleString()}</time>
               </header>
             )}
             <div className="msg-parts">
-              {m.parts.length ? m.parts.map((part, i) => <Piece key={i} part={part} />) : <p>无可显示的内容</p>}
+              {m.parts.length ? (
+                m.parts.map((part, i) => <Piece key={i} part={part} message={m} />)
+              ) : (
+                <p>无可显示的内容</p>
+              )}
             </div>
             {m.role === 'user' && (
               <footer className="msg-line msg-actions">

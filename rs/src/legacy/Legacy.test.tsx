@@ -2,7 +2,11 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, test } from 'vitest'
+
+import translations from '@renderer/i18n/locales/zh-cn.json'
 
 import { Legacy } from './Legacy'
 
@@ -92,7 +96,7 @@ test('旧消息只读显示工具、模型和数学内容，选择其他分支�
   await screen.findByText('另一个答案')
   await user.click(screen.getByRole('button', { name: '刷新旧资料' }))
   await screen.findByText(/工具 · python/)
-  expect((screen.getByLabelText('历史分支') as HTMLSelectElement).value).toBe('answer')
+  expect(screen.getByLabelText<HTMLSelectElement>('历史分支').value).toBe('answer')
 })
 
 test('缺失旧库时只读面板可刷新重试', async () => {
@@ -226,4 +230,64 @@ test('打开归档工具记录可以阅读完整代码和结果，不能重新�
   await user.click(screen.getByRole('button', { name: '返回话题列表' }))
   expect(screen.getByRole('button', { name: '数学家', pressed: true })).toBeTruthy()
   expect(screen.queryByRole('button', { name: '其他话题' })).toBeNull()
+})
+test('旧版 Pro 保留分节、计时与估计标记，展开公式时不加载历史外链', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: translations } }, keySeparator: false })
+  const user = userEvent.setup()
+  const calls: string[] = []
+  const text =
+    '**核对素数定义**\n\n素数恰有两个正因数。\n\n**核实偶数反例**\n\n$2$ 是偶素数。' +
+    '\n\n<img src="https://example.invalid/raw"> [链接](https://example.invalid) ![图](https://example.invalid/pic)'
+  const answer = {
+    id: 'a',
+    role: 'assistant',
+    status: 'success',
+    createdAt: 1,
+    model: 'DeepSeek V4.1 Flash 1214',
+    proMode: true,
+    thinkingTokens: { count: 25, estimated: false },
+    parts: [
+      { kind: 'thinking', text, summary: true, thinkingMs: 4040 },
+      { kind: 'text', text: '并非如此。' }
+    ]
+  }
+  mockIPC((command) => {
+    calls.push(command)
+    if (command === 'legacy_assistants') return { data: [{ id: 'a', name: '数学家' }] }
+    if (command === 'legacy_topics') return { data: [{ id: 't', name: '素数', assistantId: 'a' }] }
+    if (command !== 'legacy_messages') throw new Error('意外操作')
+    const estimated = {
+      ...answer,
+      id: 'b',
+      model: 'GPT-5.5 Pro',
+      modelId: 'openai::gpt-5.5-pro',
+      proMode: undefined,
+      thinkingTokens: { count: 1251, estimated: true },
+      parts: [{ kind: 'thinking', text: '验证边界。', summary: false }]
+    }
+    return { data: { total: 2, pages: 1, branches: [], messages: [answer, estimated] } }
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <Legacy />
+    </I18nextProvider>
+  )
+  await user.click(await screen.findByRole('button', { name: '素数' }))
+  const section = await screen.findByRole('button', { name: /Reasoned.*4\.0 秒.*25 tokens/ })
+  expect(screen.getAllByText('Pro')).toHaveLength(2)
+  expect(screen.getByText('GPT-5.5')).toBeTruthy()
+  expect(screen.getByRole('button', { name: /Reasoned.*≈1\.3k tokens/ })).toBeTruthy()
+  expect(screen.getByText('并非如此。')).toBeTruthy()
+  expect(section.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByText('核对素数定义')).toBeNull()
+  await user.click(section)
+  expect(screen.getByText('核对素数定义')).toBeTruthy()
+  expect(screen.getByText('核实偶数反例')).toBeTruthy()
+  const panel = screen.getByRole('region', { name: '旧版消息' })
+  expect(panel.querySelector('math')).toBeTruthy()
+  expect(panel.querySelector('img, a[href], iframe, script')).toBeNull()
+  await user.keyboard('{Enter}')
+  expect(section.getAttribute('aria-expanded')).toBe('false')
+  expect(calls).toEqual(['legacy_assistants', 'legacy_topics', 'legacy_messages'])
 })

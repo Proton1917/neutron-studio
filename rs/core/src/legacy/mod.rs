@@ -184,9 +184,20 @@ struct Message {
     status: String,
     created_at: i64,
     model: Option<String>,
+    model_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pro_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking_tokens: Option<ThinkingTokens>,
     author: Option<String>,
     group: i64,
     parts: Vec<Part>,
+}
+
+#[derive(Serialize)]
+struct ThinkingTokens {
+    count: u64,
+    estimated: bool,
 }
 
 #[derive(Serialize)]
@@ -197,6 +208,9 @@ enum Part {
     },
     Thinking {
         text: String,
+        summary: bool,
+        #[serde(rename = "thinkingMs", skip_serializing_if = "Option::is_none")]
+        thinking_ms: Option<f64>,
     },
     Note {
         label: String,
@@ -264,7 +278,7 @@ fn tool(p: &Value, kind: &str) -> Part {
     }
 }
 
-fn part(p: &Value) -> Option<Part> {
+fn part(p: &Value, stats: &Value) -> Option<Part> {
     let kind = p["type"].as_str().unwrap_or_default();
     let data = &p["data"];
     let note = |label: &str, text: Option<String>| Part::Note {
@@ -273,9 +287,17 @@ fn part(p: &Value) -> Option<Part> {
     };
     Some(match kind {
         "step-start" | "data-knowledge-scope" => return None,
-        "reasoning" => Part::Thinking {
-            text: text(&p["text"])?,
-        },
+        "reasoning" => {
+            let cherry = &p["providerMetadata"]["cherry"];
+            Part::Thinking {
+                text: text(&p["text"])?,
+                summary: cherry["reasoningKind"] == "summary",
+                thinking_ms: cherry["thinkingMs"]
+                    .as_f64()
+                    .or_else(|| stats["timeThinkingMs"].as_f64())
+                    .filter(|ms| *ms >= 0.0),
+            }
+        }
         "text" => Part::Text {
             text: text(&p["text"])?,
         },
@@ -309,14 +331,57 @@ fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         .or_else(|| text(&snapshot["nativeModel"]["name"]))
         .or_else(|| text(&snapshot["nativeModel"]["id"]))
         .or(row.get(5)?);
+    let role: String = row.get(1)?;
+    let model_id = row.get::<_, Option<String>>(8)?.or_else(|| {
+        let m = &snapshot["model"];
+        Some(format!(
+            "{}::{}",
+            m["provider"].as_str()?,
+            m["id"].as_str()?
+        ))
+    });
     let data = row.get::<_, String>(7)?;
+    let mut pro_mode = None;
+    let mut thinking_tokens = None;
     let parts = match serde_json::from_str::<Value>(&data) {
-        Ok(v) => v["parts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(part)
-            .collect(),
+        Ok(v) => {
+            let parts = v["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let summary = parts.iter().any(|p| {
+                p["type"] == "reasoning"
+                    && p["providerMetadata"]["cherry"]["reasoningKind"] == "summary"
+            });
+            let mut stats = Value::Null;
+            if role == "assistant" {
+                let selected = model_id
+                    .as_ref()
+                    .is_some_and(|id| v["turnOptions"]["proModeModelId"] == *id);
+                pro_mode = v["proMode"]
+                    .as_bool()
+                    .or((summary || selected).then_some(true));
+                if parts.iter().any(|p| p["type"] == "reasoning") {
+                    stats = row
+                        .get::<_, Option<String>>(9)?
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default();
+                    let saved = &v["thinkingTokens"];
+                    thinking_tokens = match (saved["count"].as_u64(), saved["estimated"].as_bool())
+                    {
+                        (Some(count), Some(estimated)) => Some(ThinkingTokens { count, estimated }),
+                        _ => stats["outputTokenDetails"]["reasoningTokens"]
+                            .as_u64()
+                            .map(|count| ThinkingTokens {
+                                count,
+                                estimated: false,
+                            }),
+                    };
+                }
+            }
+            parts
+                .iter()
+                .filter_map(|p| part(p, &stats))
+                .filter(|p| !summary || !matches!(p, Part::Thinking { summary: false, .. }))
+                .collect()
+        }
         Err(_) => vec![Part::Note {
             label: "消息格式异常".into(),
             text: String::new(),
@@ -324,7 +389,10 @@ fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
     };
     Ok(Message {
         id: row.get(0)?,
-        role: row.get(1)?,
+        role,
+        model_id,
+        pro_mode,
+        thinking_tokens,
         status: row.get(2)?,
         created_at: row.get(3)?,
         model,
@@ -408,7 +476,7 @@ pub fn messages(
         }
         let mut stmt = db.prepare(
             "SELECT m.id,m.role,m.status,m.created_at,m.message_snapshot,
-                    coalesce(nullif(u.name,''),m.model_id),m.siblings_group_id,m.data
+                    coalesce(nullif(u.name,''),m.model_id),m.siblings_group_id,m.data,m.model_id,m.stats
              FROM message m LEFT JOIN user_model u ON u.id=m.model_id
              WHERE m.id=? AND m.topic_id=?",
         )?;

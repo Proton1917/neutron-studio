@@ -309,3 +309,65 @@ fn initial_v2_schema_and_damaged_messages_do_not_need_a_migration() {
     assert!(matches!(&thread.messages[1].parts[..], [Part::Text{text}] if text=="完整消息"));
     assert_eq!(p.files(), before);
 }
+
+#[test]
+fn pro_history_keeps_the_public_summary_and_saved_measurements_only() {
+    use serde_json::json;
+    let p = Profile::new();
+    let db = p.database();
+    let summary = "**核对素数定义**\n\n素数恰有两个正因数。\n\n**核实反例**\n\n$2$ 是偶素数。";
+    let data = json!({
+        "proMode": true, "thinkingTokens":{"count":25,"estimated":false},
+        "privateState":"private-coordinator",
+        "parts":[
+            {"type":"step-start"},
+            {"type":"reasoning","text":"private-route"},
+            {"type":"reasoning","text":summary, "state":"done",
+                "providerMetadata":{"cherry":{"reasoningKind":"summary","thinkingMs":4040,"startedAt":12345},
+                    "unused":"private-routing"}},
+            {"type":"text","text":"并非如此。"}
+        ]
+    });
+    let stats = json!({"outputTokenDetails":{"reasoningTokens":35},"timeThinkingMs":11000});
+    db.execute(
+        "UPDATE message SET data=?1,stats=?2 WHERE id='answer'",
+        [data.to_string(), stats.to_string()],
+    )
+    .unwrap();
+    let prior = json!({"parts":[{"type":"reasoning","text":"**核对**\n\n已核实。",
+        "providerMetadata":{"cherry":{"reasoningKind":"summary"}}}]});
+    db.execute(
+        "UPDATE message SET data=?1,stats=?2 WHERE id='alternative'",
+        [prior.to_string(), stats.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let before = p.files();
+    let read = |branch| {
+        serde_json::to_value(
+            messages(&p.0.join(DATABASE), "topic", branch, 0)
+                .unwrap()
+                .data,
+        )
+        .unwrap()
+    };
+    let result = read(None);
+    let answer = &result["messages"][1];
+    assert_eq!(answer["proMode"], true);
+    assert_eq!(answer["thinkingTokens"], data["thinkingTokens"]);
+    assert_eq!(answer["parts"].as_array().unwrap().len(), 2);
+    let section = &answer["parts"][0];
+    assert_eq!(section["text"], summary);
+    assert_eq!(section["thinkingMs"].as_f64(), Some(4040.));
+    assert!(!result.to_string().contains("private-"));
+    assert!(section.get("startedAt").is_none());
+    let alternative = read(Some("more"));
+    let earlier = &alternative["messages"][1];
+    assert_eq!(earlier["proMode"], true);
+    assert_eq!(
+        earlier["thinkingTokens"],
+        json!({"count":35,"estimated":false})
+    );
+    assert_eq!(earlier["parts"][0]["thinkingMs"].as_f64(), Some(11000.));
+    assert_eq!(p.files(), before);
+}

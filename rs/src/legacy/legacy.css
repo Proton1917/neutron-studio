@@ -131,7 +131,7 @@
 .legacy-history .msg-small,
 .legacy-history .msg-status,
 .legacy-history time,
-.legacy-history .message-identity-pill span {
+.legacy-history .message-identity-pill > span[title] {
   font-size: 0.8125rem;
   color: var(--muted-foreground);
 }
@@ -164,6 +164,26 @@
 }
 .legacy-history button[aria-expanded='true'] {
   margin-bottom: 8px;
+}
+.legacy-reasoning {
+  margin-block: 14px;
+}
+.legacy-history .legacy-reasoning > button[aria-expanded] {
+  display: block;
+  width: 100%;
+  margin: 0;
+  border-radius: 12px;
+}
+.legacy-summary {
+  --markdown-foreground: var(--muted-foreground);
+  padding: 16px;
+  border: 0.5px solid var(--border);
+  border-top: none;
+  border-radius: 0 0 12px 12px;
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--background-subtle) 50%, transparent);
+  font-family: var(--font-family-serif);
+  overflow-x: auto;
 }
 .legacy-code > button {
   float: right;
