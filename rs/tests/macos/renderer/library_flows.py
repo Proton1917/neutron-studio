@@ -297,11 +297,15 @@ def turn(step, question, response):
     return LibraryTurn(step, question, {FLASH["model"]: response})
 
 
-def single(ui, token, cases):
+def first_question(ui, trial):
     topic = empty(ui)
-    first = turn("first", "最小偶素数是多少？" + token, "偶素数为二" + token)
-    ui.send_case(first, followup=True, model=ui.models[0])
-    original, _ = completed(ui, first, topic, 2)
+    ui.send_case(trial, followup=True, model=ui.models[0])
+    original, _ = completed(ui, trial, topic, 2)
+    return topic, original
+
+
+def single(ui, token, cases, first):
+    topic, original = first_question(ui, first)
     if "edit-history" in cases:
         second = turn("edited", "唯一偶素数是多少？" + token, "唯一的偶素数是二" + token)
         edit(ui, second)
@@ -356,14 +360,27 @@ def selected_menu(ui, topic, token, label):
     from revisit import topic_rows
 
     show_topics(ui)
-    target = "AXStaticText=" + topic_snapshot(ui, topic)["title"] + " 归档"
-    # WebKit 将后续虚拟行的偏移计入 AX 高度。先过滤列表，再按选中状态区分同名项。
+    name = topic_snapshot(ui, topic)["title"] + " 归档"
     flows.enter_text(ui, TOPIC_SEARCH, token)
-    ui.wait(target, condition=lambda: all(token in name for name, _ in topic_rows(ui.tree)))
+
+    def ready():
+        rows = topic_rows(ui.tree)
+        return len(rows) == 2 and rows[0] == (name, True) and token in rows[1][0] and not rows[1][1]
+
+    ui.wait(condition=ready)
     require(ui.state()["topic"] == topic, "侧栏选中项与目标话题不符")
-    (index,) = [i for i, row in enumerate(ui.lines(target), 1) if "[已选]" in row]
-    ui.action("focus", target, index)
-    ui.action("show-menu", target, index)
+    # WebKit 将分组标题高度计入首行的 AX 高度。两条同日记录的列表中心位于首行。
+    first, second = [line for line in ui.lines("AXStaticText=~ 归档") if token in line]
+    x, y, w, _ = flows.frame(first)
+    step = flows.frame(second)[1] - y
+    groups = [
+        line
+        for line in ui.tree.split("AXWebArea", 1)[1].split(first, 1)[0].splitlines()
+        if line.lstrip().startswith("AXGroup ")
+    ]
+    left, top, width, height = flows.frame(groups[-1])
+    require(x < left + width / 2 < x + w and y < top + height / 2 < y + step - 4, "列表中心未命中选中话题")
+    ui.action("show-menu", "AXGroup", len(groups))
     ui.wait("=编辑对话名", "=归档")
     ui.press(flows.control(ui, label, ("AXMenuItem", "AXButton", "AXStaticText")))
 
@@ -584,7 +601,11 @@ def run(ui, cases=None):
     if "assistant" in cases:
         result["assistant"] = assistant(ui)
     if cases & {"new-topic", "edit-history", "search-jump", "archive-restore"}:
-        topic, answer = single(ui, token, cases)
+        first = turn("first", "最小偶素数是多少？" + token, "偶素数为二" + token)
+        if "archive-restore" in cases:
+            other, _ = first_question(ui, turn("same-name", first.question, "另一个同名记录" + token))
+            sibling = topic_snapshot(ui, other)
+        topic, answer = single(ui, token, cases, first)
         topics.append(topic)
         response = wire(ui)
         if "search-jump" in cases:
@@ -592,6 +613,8 @@ def run(ui, cases=None):
             result["jump"] = dict(topic=topic, id=answer["id"])
         if "archive-restore" in cases:
             archive(ui, topic, token)
+            require(topic_snapshot(ui, other) == sibling, "改名或归档改变了另一条同名话题")
+            topics.append(other)
         require(wire(ui) == response, "浏览、检索或归档改变了请求次数")
     if "delete-answer" in cases:
         topics.append(delete_answer(ui, token))

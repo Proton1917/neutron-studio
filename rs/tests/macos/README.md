@@ -24,7 +24,9 @@ export NEUTRON_RS_DATA_DIR="$(mktemp -d "$PWD/.context/ax-profile.XXXXXXXX")"
 .context/rs-launch check
 ```
 
-预检通过后，在同一个 zsh 中启动。启动器直接执行包内程序，显式指定资料、主目录和临时目录。它只在确认子进程使用指定资料库的独占锁、处于 Accessory 模式且未激活后，才输出应用 PID。后台窗口仍可能可见。
+预检和启动都会向标准错误输出所选方式。只有系统的 `sandbox_check` 明确报告当前进程无沙箱时，才使用 `mode=workspace`，通过 NSWorkspace 创建独立实例并要求不激活。处于沙箱内、系统缺少此符号或结果不确定时，使用 `mode=direct` 直接执行包内程序，继承调用方的沙箱限制。启动失败后不会换一种方式重试。
+
+预检通过后，在同一个 zsh 中启动。两种方式都会显式指定资料、主目录和临时目录。启动器核对应用身份，确认目标进程持有指定资料库的独占锁、处于 Accessory 模式且未激活后，才输出应用 PID。后台窗口仍可能可见。
 
 ```zsh
 coproc .context/rs-launch run
@@ -32,7 +34,7 @@ launcher=$!
 read -p -t 20 p && print -r -- "$p"
 ```
 
-未读到 PID 时停止操作并检查启动器的错误输出。验收结束后向启动器发送 `kill -TERM "$launcher"`，再执行 `wait "$launcher"`。观察到应用激活时启动器返回 2，启动或退出失败时返回 1，未观察到激活且正常退出时返回 0。
+未读到 PID 时停止操作并检查启动器的错误输出。验收结束后向启动器发送 `kill -TERM "$launcher"`，再执行 `wait "$launcher"`。观察到应用激活时启动器会请求退出并返回 2，启动失败或直启进程异常退出时返回 1。返回 0 表示已核对目标并观察到其退出，期间未观察到激活。NSWorkspace 不提供应用退出码，日志会标明 `status=unavailable`。
 
 等主窗口加载完成后执行 `.context/rs-ax "$p" tree`。驱动核对程序标识、包与可执行文件路径、该 PID 打开的 `neutron.sqlite3.lock` 和主窗口归属。拒绝其他目录、符号链接重定向和系统面板。重启复测请保留资料目录，更新 PID。
 

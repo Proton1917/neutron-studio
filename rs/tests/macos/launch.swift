@@ -57,18 +57,26 @@ for directory in [home, temporary] {
                                     attributes: [.posixPermissions: 0o700])
     }
 }
+// sandbox_check 没有公开的 SDK 声明。只有明确报告自身不受沙箱限制时才使用 Launch Services。
+func sandboxState() -> CInt? {
+    typealias Check = @convention(c) (pid_t, UnsafePointer<CChar>?, CInt) -> CInt
+    guard let handle = dlopen(nil, RTLD_LAZY) else { return nil }
+    defer { dlclose(handle) }
+    guard let symbol = dlsym(handle, "sandbox_check") else { return nil }
+    let check = unsafeBitCast(symbol, to: Check.self)
+    errno = 0
+    let result = check(getpid(), nil, 0)
+    return errno == 0 && (result == 0 || result == 1) ? result : nil
+}
+
+let sandbox = sandboxState()
+let useWorkspace = sandbox == 0
+log("rs-launch mode=\(useWorkspace ? "workspace" : "direct") sandbox=\(sandbox.map(String.init) ?? "unknown")")
 if args == ["check"] { print("已确认发布包路径及隔离目录，未启动应用。"); exit(0) }
 
 let lease = open(profile, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
 guard lease >= 0, flock(lease, LOCK_EX | LOCK_NB) == 0 else { fail("该隔离资料目录已在使用或无法锁定。") }
-// 直接执行包内程序，让指定环境和调用方的沙箱随子进程生效。
-let child = Process()
-child.executableURL = URL(fileURLWithPath: executable)
-child.currentDirectoryURL = URL(fileURLWithPath: profile, isDirectory: true)
-child.standardInput = FileHandle.nullDevice
-child.standardOutput = FileHandle.nullDevice
-child.standardError = FileHandle.nullDevice
-child.environment = [
+let environment = [
     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
     "HOME": home, "CFFIXED_USER_HOME": home,
     "TMPDIR": temporary, "TMP": temporary, "TEMP": temporary,
@@ -91,18 +99,42 @@ func holdsLock(_ pid: pid_t) -> Bool {
     return probe.terminationStatus == 0
 }
 
+func matchesBundle(_ app: NSRunningApplication) -> Bool {
+    app.processIdentifier > 0 && app.bundleIdentifier == id &&
+    app.bundleURL?.resolvingSymlinksInPath().path == path &&
+    app.executableURL?.resolvingSymlinksInPath().path == executable
+}
+
+let child = useWorkspace ? nil : Process()
 var instance: NSRunningApplication?
 var activation: NSKeyValueObservation?
 var activated = false
 var stopping = false
+
+func running() -> Bool {
+    child?.isRunning ?? (instance?.isTerminated == false)
+}
+
 func requestExit() {
-    guard !stopping, child.isRunning else { return }
     stopping = true
-    if instance?.terminate() != true { child.terminate() }
+    guard running() else { return }
+    if instance?.terminate() != true { child?.terminate() }
     DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-        if child.isRunning { child.terminate() }
+        if let child, child.isRunning { child.terminate() }
+        else if let instance, !instance.isTerminated { _ = instance.terminate() }
     }
 }
+
+func observe(_ app: NSRunningApplication) {
+    instance = app
+    activation = app.observe(\.isActive, options: [.initial, .new]) { target, change in
+        let active = change.newValue ?? target.isActive
+        activated = activated || active
+        log("rs-launch pid=\(target.processIdentifier) active=\(active) hidden=\(target.isHidden) uptime_ns=\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))")
+        if active { DispatchQueue.main.async { requestExit() } }
+    }
+}
+
 let signals = [SIGTERM, SIGINT].map { number in
     signal(number, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
@@ -111,32 +143,49 @@ let signals = [SIGTERM, SIGINT].map { number in
     return source
 }
 
-do { try child.run() }
-catch { fail("无法直接启动签名应用，系统错误码 \((error as NSError).code)。") }
-
-let pid = child.processIdentifier
 let deadline = ProcessInfo.processInfo.systemUptime + 10
-var ready = false
-var hideRequested = false
-while child.isRunning && !stopping && !activated && ProcessInfo.processInfo.systemUptime < deadline {
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
-    guard let app = instance ?? NSRunningApplication(processIdentifier: pid) else { continue }
-    if instance == nil {
-        instance = app
-        activation = app.observe(\.isActive, options: [.initial, .new]) { target, change in
-            let active = change.newValue ?? target.isActive
-            activated = activated || active
-            log("rs-launch pid=\(pid) active=\(active) hidden=\(target.isHidden) uptime_ns=\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))")
+if let child {
+    child.executableURL = URL(fileURLWithPath: executable)
+    child.currentDirectoryURL = URL(fileURLWithPath: profile, isDirectory: true)
+    child.standardInput = FileHandle.nullDevice
+    child.standardOutput = FileHandle.nullDevice
+    child.standardError = FileHandle.nullDevice
+    child.environment = environment
+    do { try child.run() }
+    catch { fail("无法直接启动签名应用，系统错误码 \((error as NSError).code)。") }
+} else {
+    let config = NSWorkspace.OpenConfiguration()
+    config.createsNewApplicationInstance = true
+    config.activates = false
+    config.hides = args.contains("--hidden")
+    config.promptsUserIfNeeded = false
+    config.addsToRecentItems = false
+    config.environment = environment
+    NSWorkspace.shared.openApplication(at: bundle, configuration: config) { launched, error in
+        DispatchQueue.main.async {
+            guard let launched, matchesBundle(launched)
+            else { fail("系统启动失败或目标不符，错误码 \((error as NSError?)?.code ?? 0)。") }
+            observe(launched)
         }
     }
-    guard app.bundleIdentifier == id, app.bundleURL?.resolvingSymlinksInPath().path == path,
-          app.executableURL?.resolvingSymlinksInPath().path == executable,
-          app.activationPolicy == .accessory, !app.isActive, !app.isTerminated else { continue }
+    // 请求发出后无法取消。即使收到退出信号，也等系统返回本次实例再请求它退出。
+    while instance == nil { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025)) }
+}
+
+guard let pid = child?.processIdentifier ?? instance?.processIdentifier else { fail("无法获取应用 PID。") }
+var ready = false
+var hideRequested = false
+while running() && !stopping && !activated && ProcessInfo.processInfo.systemUptime < deadline {
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
+    guard running(), let app = instance ?? NSRunningApplication(processIdentifier: pid) else { continue }
+    if instance == nil { observe(app) }
+    guard app.processIdentifier == pid, matchesBundle(app), app.activationPolicy == .accessory,
+          !app.isActive, !app.isTerminated else { continue }
     if args.contains("--hidden") && !app.isHidden {
         if !hideRequested { hideRequested = app.hide() }
         continue
     }
-    guard holdsLock(pid), child.isRunning, !activated, !stopping else { continue }
+    guard holdsLock(pid), running(), !activated, !stopping else { continue }
     signal(SIGPIPE, SIG_IGN)
     do {
         log("rs-launch pid=\(pid) profile_lock=true accessory=true hidden=\(app.isHidden)")
@@ -149,6 +198,11 @@ if !ready {
     log("未确认指定资料库锁和未激活的后台实例，停止验收。")
     requestExit()
 }
-child.waitUntilExit()
-log("rs-launch pid=\(pid) terminated=true observed_active=\(activated) status=\(child.terminationStatus)")
-exit(activated ? 2 : ready && child.terminationStatus == 0 ? 0 : 1)
+if let child {
+    child.waitUntilExit()
+} else {
+    while running() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1)) }
+}
+let status = child?.terminationStatus
+log("rs-launch pid=\(pid) terminated=true observed_active=\(activated) status=\(status.map(String.init) ?? "unavailable")")
+exit(activated ? 2 : ready && (status == nil || status == 0) ? 0 : 1)
