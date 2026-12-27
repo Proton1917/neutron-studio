@@ -32,7 +32,7 @@ import mcp_flows as mcp
 from driver import Missing
 from electron import model_id
 from live import PORT, body, require
-from sample import CONTEXT, MODELS, PROMPT, QUESTION
+from sample import MODELS, PROMPT, QUESTION
 from scenarios import ANSWER, CODE, PREFIX, SCENARIOS, TAIL, TEXT
 
 # 普通 Responses 使用同一 Astra 模型，明确关闭 Pro，分别核对两种请求。
@@ -103,9 +103,10 @@ def set_pro(ui, enabled=True, shot=None):
         ui.wait(SLIDER, absent=DEFAULTS)
     if shot:
         shot()
-    ui.ax("escape")
+    flows.dismiss(ui, SLIDER)
     ui.ax("focus", "AXTextArea")
-    ui.wait(flows.SPEED, "AXTextArea", condition=lambda: any("[焦点]" in n for n in ui.lines("AXTextArea")))
+    ui.wait(flows.SPEED, "AXTextArea", absent=(SLIDER,),
+            condition=lambda: any("[焦点]" in n for n in ui.lines("AXTextArea")))
 
 
 class RouteSession(legacy.RouteSession):

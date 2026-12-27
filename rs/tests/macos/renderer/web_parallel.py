@@ -15,7 +15,7 @@ from webview import WebView, CONTEXT, RUNNER
 from web_mcp import selected, wait_for, press
 from web_streams import wire, rows, active, await_row
 from evidence import prepare, require, IDS, ENTRY
-from live import body, loopback
+from live import loopback
 from pro_flows import Replay, PRO, PRO_NAME, SLOW, FAST, legacy
 from pro_stages import ANSWER, Stage, StageHandler, check_stages
 from sample import FLASH, HELPER
@@ -158,6 +158,13 @@ def send_pro(view, server, config, out):
     capture(view, server, out, "pro-enabled")
     key(view, SLIDER, "Escape")
     view.wait(SPEED + ".getAttribute('aria-expanded')==='false'")
+    key(view, "document.activeElement", "ArrowLeft")
+    require(view.js("document.activeElement===" + SPEED + "&&" + SPEED + ".innerText.trim()==='Pro'"),
+            "Esc 后方向键仍能更改档位或焦点没有返回响应设置")
+    # 响应设置与输入区右侧重叠。退场时点击这里应落在编辑器，不能被定位外层截获。
+    require(view.js("(()=>{const e=" + COMPOSER + ",r=e.getBoundingClientRect();"
+                    "return e.contains(document.elementFromPoint(r.x+r.width*0.75,r.y+r.height/2))})()"),
+            "响应设置关闭后仍遮挡输入区")
     send(view, server, config)
 
 

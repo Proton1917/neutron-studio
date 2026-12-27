@@ -25,6 +25,7 @@ POLICY = '(version 1)(allow default)(deny network-outbound)'
 DIRECT = 'rs-launch mode=direct sandbox=1'
 WORKSPACE = 'rs-launch mode=workspace sandbox=0'
 RESULT = 'AXStaticText=120'
+QUIT = '退出 Neutron Studio RS'
 
 
 def check_outbound(pid):
@@ -43,7 +44,7 @@ def preflight(profile, offline):
     result = subprocess.run([live.LAUNCHER, 'check'], env=env, capture_output=True, text=True, timeout=10)
     require(result.returncode == 0 and mode in result.stderr.splitlines(), f'需要 {mode}，实测 {result.stderr}')
     usage = subprocess.check_output([live.CONTEXT / 'rs-ax', '--help'], text=True, timeout=10)
-    require('重新加载' in usage, '请先编译支持「显示 → 重新加载」的 rs-ax')
+    require('重新加载' in usage and QUIT in usage, '请先编译支持重载与退出菜单的 rs-ax')
     if offline:
         with subprocess.Popen(['/bin/cat'], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
             child.stdin.write(b'1')
@@ -62,6 +63,28 @@ class ColdSession(live.Suite):
             status = check_outbound(int(self.pid))
             if stage:
                 self.checks[stage] = status
+
+    def quit(self, receipt):
+        self.guard()
+        receipt['quitMenu'] = QUIT
+        try:
+            self.ax('menu', QUIT)
+        except RuntimeError as error:
+            # 应用退出可能早于 AXPress 返回。仅在启动器随后确认正常退出时接受这两种回执中断。
+            if str(error) not in ('rs-ax menu 失败，AXPress 失败，AX 错误 -25202',
+                                  'rs-ax menu 失败，AXPress 失败，AX 错误 -25204'):
+                raise
+            receipt['quitAxError'] = str(error)
+
+        # 等待启动器自行回收实例，避免 close() 抢在菜单事件完成前发起第二次退出。
+        receipt['launcherExit'] = self.process.wait(timeout=15)
+        log = self.log.read_text()
+        expected = '0' if self.offline else 'unavailable'
+        line = f'rs-launch pid={self.pid} terminated=true observed_active=false status={expected}'
+        require(receipt['launcherExit'] == 0 and log.splitlines()[-1:] == [line]
+                and ' active=true ' not in log and 'quit=timeout' not in log and 'SIGTERM=' not in log,
+                '未确认菜单退出后启动器和签名实例正常结束，请核对 launcher.log')
+        receipt['termination'] = line
 
     def exercise(self):
         self.guard('beforeCold')
@@ -130,6 +153,7 @@ def main():
                 session.start()
                 receipt.update(pid=int(session.pid))
                 session.exercise()
+                session.quit(receipt)
             finally:
                 session.close()
             receipt.update(status='重载前后各运行一次，输出均为 120，话题及消息未变')

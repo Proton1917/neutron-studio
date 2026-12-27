@@ -154,11 +154,36 @@ def assistant_id(ui):
     return str(UUID(found[0][0]))
 
 
+def assistant_topic(ui, key):
+    found = rows(ui, "SELECT id,archived,active_leaf_id FROM topic WHERE assistant_id=?", key)
+    if not found:
+        return None
+    require(len(found) == 1 and found[0][1:] == (0, None), "新助手需要唯一的未归档空话题")
+    return found[0][0]
+
+
+def wait_saved(ui, action, saved, *targets, absent=()):
+    # 后台窗口的退出动画可能仍占着 AX 树。先确认提交，再等主界面恢复，全程不重发操作。
+    deadline = time.monotonic() + 5
+    while not saved():
+        if time.monotonic() >= deadline:
+            ui.tree = ui.ax("tree")
+            raise Missing(f"{action}尚未确认写入，未重复提交")
+        time.sleep(0.12)
+    try:
+        ui.wait(*targets, absent=absent, timeout=15)
+    except Missing as exc:
+        raise Missing(f"{action}已写入，界面尚未恢复。{exc}") from exc
+    require(saved(), f"{action}后已保存状态发生变化")
+
+
 def assistant(ui):
     home(ui)
     ui.press("AXCheckBox=助手")
     ui.wait("=添加助手")
-    if assistant_id(ui):
+    key = assistant_id(ui)
+    reused = key is not None
+    if reused:
         ui.wait("AXCheckBox=~" + NAME)
     else:
         flows.click(ui, "添加助手")
@@ -175,19 +200,25 @@ def assistant(ui):
         ui.press("下一步")
         ui.wait("AXButton=新建", "AXButton=上一步")
         ui.press("新建")
-        ui.wait("=~助手已创建", "AXButton=开始对话", condition=lambda: assistant_id(ui) is not None, timeout=12)
-        ui.press("开始对话")
-        ui.wait(
+        start = "AXButton=开始对话"
+        ui.wait("=~助手已创建", "AXStaticText=" + NAME, start, condition=lambda: assistant_id(ui) is not None, timeout=12)
+        key = assistant_id(ui)
+        require(key and assistant_topic(ui, key) is None, "开始对话前已存在助手话题")
+        ui.press(start)
+        wait_saved(
+            ui,
+            "开始对话",
+            lambda: assistant_topic(ui, key) == ui.state()["topic"],
             "AXButton=编辑助手: " + NAME,
             SEND,
-            condition=lambda: topic_snapshot(ui, ui.state()["topic"])["assistant"] == assistant_id(ui),
+            "AXTextArea",
+            absent=(start, "AXHeading=助手已创建"),
         )
-    key = assistant_id(ui)
-    created = rows(ui, "SELECT id FROM topic WHERE assistant_id=? AND archived=0", key)
-    require(key and len(created) == 1, "新助手需要唯一的公开样本话题")
-    take(ui, "assistant", assistant=key, assistantName=NAME, topic=created[0][0])
+    topic = assistant_topic(ui, key)
+    require(topic and not topic_snapshot(ui, topic)["messages"], "助手的空话题缺失或已有消息")
+    take(ui, "assistant", assistant=key, assistantName=NAME, topic=topic, reused=reused)
     home(ui)
-    return dict(id=key, topic=created[0][0])
+    return dict(id=key, topic=topic, reused=reused)
 
 
 class LibraryTurn(Session):
@@ -432,18 +463,23 @@ def result_target(tree, text):
 
 
 def open_restored(ui, saved):
+    from revisit import topic_rows
+
     home(ui)
     sidebar = "AXStaticText=" + saved["title"] + " 归档"
     flows.enter_text(ui, TOPIC_SEARCH, saved["title"])
-    ui.wait(sidebar)
-    require(len(list(ui.lines(sidebar))) == 1, "恢复后的话题标题不唯一")
+    ui.wait(sidebar, condition=lambda: len(topic_rows(ui.tree)) == 1)
     ui.press(sidebar)
     text = next(m["text"] for m in saved["messages"] if m["id"] == saved["leaf"])
     ui.wait(
         MATH,
         SEND,
+        sidebar,
         "=~" + text,
-        condition=lambda: ui.state()["topic"] == saved["topic"] and ui.state()["leaf"] == saved["leaf"],
+        condition=lambda: "[已选]" in next(ui.lines(sidebar))
+        and ui.state()["topic"] == saved["topic"]
+        and ui.state()["leaf"] == saved["leaf"],
+        timeout=12,
     )
     require(topic_snapshot(ui, saved["topic"]) == saved, "恢复后对话内容或选中分支发生变化")
     ui.action("set", TOPIC_SEARCH, value="")
@@ -466,32 +502,44 @@ def restore_index(tree, title):
     return found[0]
 
 
-def archive(ui, topic, token):
+def archive(ui, topic, token, sibling):
     require(ui.state()["topic"] == topic, "选中话题与预期不符")
     title = "组合数学记录" + token
     original = topic_snapshot(ui, topic)
     require(original["title"] == original["messages"][0]["text"], "首问未生成标题或原标题被编辑覆盖")
+    require(sibling["topic"] != topic and sibling["title"] == original["title"], "未建立两条同名话题")
     selected_menu(ui, topic, token, "编辑对话名")
     field = "AXTextField=输入新名称"
-    ui.wait(field, "AXButton=保存")
+    ui.wait(field, "AXButton=保存", absent=("AXMenu",))
     flows.enter_text(ui, field, title)
+    require(ui.state()["topic"] == topic, "重命名时切换了选中话题")
     ui.press("保存")
     sidebar = "AXStaticText=" + title + " 归档"
-    ui.wait(sidebar, condition=lambda: topic_snapshot(ui, topic)["title"] == title)
+    wait_saved(ui, "改名", lambda: topic_snapshot(ui, topic)["title"] == title, sidebar, TOPIC_SEARCH, absent=(field,))
     before = topic_snapshot(ui, topic)
     require(before == dict(original, title=title), "改名改变了消息或选中分支")
+    require(topic_snapshot(ui, sibling["topic"]) == sibling, "改名改变了同名话题")
     selected_menu(ui, topic, token, "归档")
-    ui.wait(condition=lambda: ui.has("AXButton=移至归档") or topic_snapshot(ui, topic)["archived"])
-    if ui.has("AXButton=移至归档"):
-        ui.press("移至归档")
-    ui.wait(absent=(sidebar,), condition=lambda: topic_snapshot(ui, topic)["archived"])
+    confirm = "AXButton=移至归档"
+
+    def archived():
+        return topic_snapshot(ui, topic)["archived"]
+
+    ui.wait(condition=lambda: archived() or ui.has(confirm))
+    if ui.has(confirm) and not archived():
+        require(ui.state()["topic"] == topic, "确认归档时切换了话题")
+        ui.press(confirm)
+    wait_saved(ui, "归档", archived, *evidence.HOME, absent=(sidebar, confirm, "AXMenu"))
     require(topic_snapshot(ui, topic) == dict(before, archived=True), "归档改变了消息或选中分支")
+    require(topic_snapshot(ui, sibling["topic"]) == sibling, "归档改变了同名话题")
     with flows.settings(ui):
         ui.press("归档")
-        ui.wait("AXStaticText=" + title, "AXButton=恢复")
+        ui.wait("AXTabGroup=归档", "AXStaticText=" + title, "AXButton=恢复")
         take(ui, "archived", topic=topic)
+        ui.wait("AXTabGroup=归档", "AXStaticText=" + title, "AXButton=恢复")
+        require(archived(), "恢复前话题已移出归档")
         ui.press("恢复", restore_index(ui.tree, title))
-        ui.wait(absent=("AXStaticText=" + title,), condition=lambda: not topic_snapshot(ui, topic)["archived"])
+        wait_saved(ui, "恢复", lambda: not archived(), "AXTabGroup=归档", absent=("AXStaticText=" + title,))
     open_restored(ui, before)
     take(ui, "restored", topic=before)
 
@@ -649,8 +697,8 @@ def run(ui, cases=None):
             jump(ui, answer, "search")
             result["jump"] = dict(topic=topic, id=answer["id"])
         if "archive-restore" in cases:
-            archive(ui, topic, token)
-            require(topic_snapshot(ui, other) == sibling, "改名或归档改变了另一条同名话题")
+            archive(ui, topic, token, sibling)
+            require(topic_snapshot(ui, other) == sibling, "恢复改变了另一条同名话题")
             topics.append(other)
         require(wire(ui) == response, "浏览、检索或归档改变了请求次数")
     if "delete-answer" in cases:
@@ -679,11 +727,14 @@ def verify_reopen(ui, before):
         ui.press("AXCheckBox=助手")
         ui.wait("AXCheckBox=~" + NAME)
         saved = result["assistant"]
-        require(topic_snapshot(ui, saved["topic"])["assistant"] == saved["id"], "重开后话题不再属于原助手")
+        require(assistant_topic(ui, saved["id"]) == saved["topic"], "重开后助手话题缺失、重复或归属变化")
         take(ui, "reopened-assistant", assistant=saved)
         home(ui)
     if "archive-restore" in result["cases"]:
-        saved = result["topics"][0]
+        saved, sibling = result["topics"][:2]
+        require(saved["topic"] != sibling["topic"] and saved["title"] != sibling["title"], "同名话题未独立保存")
+        open_restored(ui, sibling)
+        take(ui, "reopened-same-name", topic=sibling)
         open_restored(ui, saved)
         take(ui, "reopened-archive", topic=saved)
         home(ui)
