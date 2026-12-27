@@ -503,6 +503,21 @@ function ReasoningEffortSection({
   )
 }
 
+function useSpeedPopover() {
+  const [open, setOpen] = useState(false)
+  const [peakBurst, setPeakBurst] = useState(0)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const onOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen)
+    setPeakBurst(0)
+  }
+  // Radix keeps the slider mounted until its exit animation finishes.
+  const onEscapeKeyDown = () => {
+    if (open) triggerRef.current?.focus({ preventScroll: true })
+  }
+  return { open, onOpenChange, triggerRef, onEscapeKeyDown, peakBurst, setPeakBurst }
+}
+
 export function ModelSpeedControl({
   model,
   reasoningEffort,
@@ -517,7 +532,7 @@ export function ModelSpeedControl({
   onFastModeChange
 }: ModelSpeedControlProps) {
   const { t } = useTranslation()
-  const [peakBurst, setPeakBurst] = useState(0)
+  const { open, onOpenChange, triggerRef, onEscapeKeyDown, peakBurst, setPeakBurst } = useSpeedPopover()
   const standardModel = proMode?.standardModel ?? model
   const reasoningOptions = useMemo(() => {
     const declaredEfforts = new Set(deriveThinkingOptions(standardModel) ?? [])
@@ -589,8 +604,8 @@ export function ModelSpeedControl({
   }
 
   return (
-    <Popover onOpenChange={() => setPeakBurst(0)}>
-      <PopoverTrigger asChild>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild ref={triggerRef}>
         <Button
           type="button"
           variant="ghost"
@@ -614,6 +629,8 @@ export function ModelSpeedControl({
         </Button>
       </PopoverTrigger>
       <PopoverContent
+        inert={!open}
+        onEscapeKeyDown={onEscapeKeyDown}
         side={side}
         align="end"
         sideOffset={8}
@@ -744,7 +761,7 @@ export function ReasoningEffortControl({
   onChange
 }: ReasoningEffortControlProps) {
   const { t } = useTranslation()
-  const [peakBurst, setPeakBurst] = useState(0)
+  const { open, onOpenChange, triggerRef, onEscapeKeyDown, peakBurst, setPeakBurst } = useSpeedPopover()
   const orderedOptions = useMemo(() => sortEffortOptions(options), [options])
 
   if (orderedOptions.length <= 1) return null
@@ -779,8 +796,8 @@ export function ReasoningEffortControl({
   }
 
   return (
-    <Popover onOpenChange={() => setPeakBurst(0)}>
-      <PopoverTrigger asChild>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild ref={triggerRef}>
         <Button
           type="button"
           variant="ghost"
@@ -793,6 +810,8 @@ export function ReasoningEffortControl({
         </Button>
       </PopoverTrigger>
       <PopoverContent
+        inert={!open}
+        onEscapeKeyDown={onEscapeKeyDown}
         side={side}
         align="end"
         sideOffset={8}

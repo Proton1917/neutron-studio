@@ -12,6 +12,7 @@ pub struct ChatSubmission {
     pub topic_id: String,
     pub parent_anchor_id: Option<String>,
     pub question_id: Option<String>,
+    pub fork_source_id: Option<String>,
     pub append_to_live_group_message_id: Option<String>,
     pub text: String,
     pub initial_title: Option<String>,
@@ -69,7 +70,7 @@ impl Engine {
     }
 
     pub fn chat_send(self: &Arc<Self>, mut input: ChatSubmission) -> Result<Reservation, String> {
-        let saved = settings::load(&self.dir)?;
+        let saved = self.settings.load(&self.dir)?;
         if input.models.is_empty() {
             return Err("请选择回答模型".into());
         }
@@ -99,6 +100,10 @@ impl Engine {
         let append = input.append_to_live_group_message_id.as_deref();
         let reuse = input.question_id.is_some();
         let steer = live && input.steer;
+        let fork = input.fork_source_id.as_deref();
+        if fork.is_some() && (reuse || input.reserved || input.steer || append.is_some()) {
+            return Err("编辑重发不能同时复用问题或加入其他分支".into());
+        }
         if live && append.is_none() && !steer {
             return Err("当前话题仍在生成，请等本轮结束".into());
         }
@@ -127,14 +132,18 @@ impl Engine {
                 topic_id: topic.id.clone(),
                 role: Role::User,
                 created_at: now(),
-                parent_id: input
-                    .parent_anchor_id
-                    .or_else(|| topic.active_leaf_id.clone()),
+                parent_id: if fork.is_some() {
+                    input.parent_anchor_id
+                } else {
+                    input
+                        .parent_anchor_id
+                        .or_else(|| topic.active_leaf_id.clone())
+                },
                 segments: vec![Segment::Text { text: input.text }],
                 attachments: input.attachments,
                 ..Default::default()
             };
-            if input.reserved || q.parent_id == topic.active_leaf_id {
+            if fork.is_none() && (input.reserved || q.parent_id == topic.active_leaf_id) {
                 self.store.prepare_question(&mut q)?;
             }
             if q.awaiting_input != input.reserved {
@@ -217,6 +226,8 @@ impl Engine {
         }
         if let Some(anchor) = append {
             self.store.append_parallel(anchor, &mut answers[0])?;
+        } else if let Some(source) = fork {
+            self.store.begin_fork(source, &mut question, &answers)?;
         } else {
             self.store.begin_chat(
                 (!reuse).then_some(&question),

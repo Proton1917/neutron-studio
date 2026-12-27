@@ -297,11 +297,12 @@ impl Engine {
             let dir = self.dir.clone();
             let route = route.clone();
             let preferences = self.preferences.clone();
+            let settings = self.settings.clone();
             provider_setup(control, move || {
-                let proxy = settings::load(&dir)?.proxy;
+                let current = settings.load(&dir)?;
                 let rules = preferences.record("preferences", "app.proxy.bypass_rules")?;
                 let (client, _) = transport::client_for(
-                    proxy.as_deref(),
+                    current.proxy.as_deref(),
                     rules.as_ref().and_then(|v| v.as_str()).unwrap_or_default(),
                     &route.endpoint,
                 )

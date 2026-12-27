@@ -78,7 +78,9 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   const { t } = useTranslation()
   const { provider, updateApiKeys, updateProvider, enableProvider } = useProvider(providerId)
   const providerMeta = useProviderMeta(providerId)
-  const { data: apiKeysData, isLoading: isLoadingApiKeys } = useProviderApiKeys(providerId)
+  const { data: apiKeysData, isLoading: isLoadingApiKeys, error: keyError, refetch } = useProviderApiKeys(providerId)
+  const keychain = '__TAURI_INTERNALS__' in window
+  const readError = keychain && keyError
   const { createModels, updateModels } = useModelMutations()
   const {
     allModels: availableModels,
@@ -90,6 +92,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   const [apiKey, setApiKey] = useState('')
   const [showApiKey, setShowApiKey] = useState(false)
   const [savedApiKeyEntries, setSavedApiKeyEntries] = useState<ApiKeyEntry[] | null>(null)
+  const [savedKeyId, setSavedKeyId] = useState<string>()
   const [selectedModelIds, setSelectedModelIds] = useState<Set<UniqueModelId>>(() => new Set())
   const [modelViewResetVersion, setModelViewResetVersion] = useState(0)
   const [busyState, setBusyState] = useState<SetupBusyState>(null)
@@ -142,7 +145,15 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   const storedApiKey = storedApiKeyEntries.find((entry) => entry.isEnabled)
   const hasStoredApiKey = storedApiKey !== undefined
   const hasOnlyDisabledApiKeys = storedApiKeyEntries.length > 0 && !hasStoredApiKey
-  const verificationApiKey = parseProviderApiKeys(apiKey)[0] || storedApiKey?.key || ''
+  const verificationApiKey = keychain
+    ? storedApiKeyEntries.find(
+        (entry) =>
+          entry.isEnabled &&
+          (!savedKeyId || entry.id === savedKeyId) &&
+          'keychainOnly' in entry &&
+          entry.keychainOnly === true
+      )?.key
+    : parseProviderApiKeys(apiKey)[0] || storedApiKey?.key || ''
   const hasBlockingModelError = error?.kind === 'models' && availableModels.length === 0
   const activeVerificationStep: VerificationStep | null =
     busyState === 'checking' ? 'check' : busyState === 'enabling' ? 'enable' : null
@@ -177,6 +188,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
 
   useEffect(() => {
     if (
+      keychain ||
       initialStep !== 'api-key' ||
       isLoadingApiKeys ||
       apiKeysData === undefined ||
@@ -187,7 +199,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
 
     apiKeyInputInitializedRef.current = true
     setApiKey(joinApiKeyString(storedApiKeyEntries.filter((entry) => entry.isEnabled).map((entry) => entry.key)))
-  }, [apiKeysData, initialStep, isLoadingApiKeys, storedApiKeyEntries])
+  }, [apiKeysData, initialStep, isLoadingApiKeys, keychain, storedApiKeyEntries])
 
   const requestClose = useCallback(() => {
     closedRef.current = true
@@ -270,17 +282,26 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   }, [localModels, pendingManualModelIds])
 
   useEffect(() => {
-    if (initializedRef.current || initialStep !== 'models' || isLoadingApiKeys) {
+    if (initializedRef.current || initialStep !== 'models' || isLoadingApiKeys || readError) {
       return
     }
 
     initializedRef.current = true
-    if (hasOnlyDisabledApiKeys) {
+    if (hasOnlyDisabledApiKeys || (keychain && !hasStoredApiKey && provider?.authOptional !== true)) {
       setStep('api-key')
       return
     }
     void loadModels()
-  }, [hasOnlyDisabledApiKeys, initialStep, isLoadingApiKeys, loadModels])
+  }, [
+    hasOnlyDisabledApiKeys,
+    hasStoredApiKey,
+    initialStep,
+    isLoadingApiKeys,
+    keychain,
+    loadModels,
+    provider?.authOptional,
+    readError
+  ])
 
   const saveApiKey = useCallback(
     async (action: 'close' | 'next') => {
@@ -292,17 +313,24 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
       setBusyState(action === 'close' ? 'saving-key-close' : 'saving-key-next')
       setError(null)
       try {
-        await keepProviderDisabled()
+        if (!keychain) await keepProviderDisabled()
         if (parsedApiKeys.some((key) => [...key].some((character) => character.charCodeAt(0) > 0xff))) {
           throw new Error('API key contains characters unsupported by HTTP headers')
         }
 
         const nextEntries = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries)
         await updateApiKeys(nextEntries)
-        setSavedApiKeyEntries(nextEntries)
-        setApiKey(joinApiKeyString(parsedApiKeys))
+        if (keychain) {
+          setSavedKeyId(nextEntries[0].id)
+          setApiKey('')
+          setShowApiKey(false)
+        } else {
+          setSavedApiKeyEntries(nextEntries)
+          setApiKey(joinApiKeyString(parsedApiKeys))
+        }
 
         if (action === 'close') {
+          if (keychain) await keepProviderDisabled()
           requestClose()
           return
         }
@@ -315,7 +343,17 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
         setBusyState(null)
       }
     },
-    [apiKey, createError, isBusy, keepProviderDisabled, loadModels, requestClose, storedApiKeyEntries, updateApiKeys]
+    [
+      apiKey,
+      createError,
+      isBusy,
+      keepProviderDisabled,
+      keychain,
+      loadModels,
+      requestClose,
+      storedApiKeyEntries,
+      updateApiKeys
+    ]
   )
 
   const setModelSelection = useCallback((modelIds: UniqueModelId[], selected: boolean) => {
@@ -364,6 +402,9 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     if (shouldCheckModel) {
       setBusyState('checking')
       try {
+        if (keychain && (savedKeyId || provider?.authOptional !== true) && !verificationApiKey) {
+          throw new Error(t('settings.models.check.select_api_key'))
+        }
         await checkApi(probeModel.id, {
           ...(verificationApiKey ? { apiKey: verificationApiKey } : {}),
           timeout: 15000
@@ -391,7 +432,17 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
       setBusyState(null)
       setError(createError('enable', 'settings.provider.api_setup.enable_failed', cause))
     }
-  }, [createError, enableProvider, isBusy, probeModel, verificationApiKey])
+  }, [
+    createError,
+    enableProvider,
+    isBusy,
+    keychain,
+    probeModel,
+    provider?.authOptional,
+    savedKeyId,
+    t,
+    verificationApiKey
+  ])
 
   const addSelectedModels = useCallback(async () => {
     if (!provider || selectedModels.length === 0 || isBusy) {
@@ -478,12 +529,13 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     modelsPersistedRef.current = false
     probeSucceededModelIdRef.current = null
     setShowApiKey(false)
-    setApiKey(
-      (current) =>
-        current || joinApiKeyString(storedApiKeyEntries.filter((entry) => entry.isEnabled).map((entry) => entry.key))
-    )
+    if (!keychain)
+      setApiKey(
+        (current) =>
+          current || joinApiKeyString(storedApiKeyEntries.filter((entry) => entry.isEnabled).map((entry) => entry.key))
+      )
     setStep('api-key')
-  }, [storedApiKeyEntries])
+  }, [keychain, storedApiKeyEntries])
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -555,7 +607,11 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
             </div>
           </DialogHeader>
 
-          {step === 'api-key' ? (
+          {readError ? (
+            <SetupErrorMessage message={readError.message} />
+          ) : keychain && isLoadingApiKeys ? (
+            <div role="status">{t('common.loading')}</div>
+          ) : step === 'api-key' ? (
             <div className="space-y-4">
               {provider && matchesPreset(provider, 'doubao') ? <DoubaoSetupGuide providerId={providerId} /> : null}
               <div className="space-y-2">
@@ -713,7 +769,13 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
             </ol>
           )}
 
-          {step === 'verification' ? (
+          {readError ? (
+            <DialogFooter>
+              <Button type="button" onClick={() => void refetch()}>
+                {t('common.retry')}
+              </Button>
+            </DialogFooter>
+          ) : keychain && isLoadingApiKeys ? null : step === 'verification' ? (
             !requiresManualConfirmation ? (
               <DialogFooter className="flex-row items-center justify-end sm:justify-end">
                 {setupSucceeded ? (

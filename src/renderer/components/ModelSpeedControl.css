@@ -22,6 +22,10 @@ body.dark :is(.model-speed-trigger, .model-speed-popover) {
   --ring: var(--primary);
 }
 
+[data-radix-popper-content-wrapper]:has(> .model-speed-popover[data-state='closed']) {
+  pointer-events: none;
+}
+
 .model-speed-effort-labels {
   margin-inline: var(--effort-stop-inset);
 }

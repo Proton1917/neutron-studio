@@ -6,7 +6,17 @@ import { ProviderSettingsSchema, type Provider } from '@shared/data/types/provid
 
 import type { ModelConfig } from '../../src/types'
 import { modelMetadata, presets, projectModel } from './catalog'
-import { apiBase, chat, checkedAddress, protocolOf, providerId, scopedId, supported, toModelId } from './identity'
+import {
+  apiBase,
+  chat,
+  checkedAddress,
+  protocolOf,
+  providerId,
+  scopedId,
+  scopeOf,
+  supported,
+  toModelId
+} from './identity'
 import { config, configs, metadata, model, provider, providerOrder, replaceKeys, transact, type State } from './state'
 
 function checkEndpoints(endpoints: Provider['endpointConfigs']) {
@@ -63,7 +73,10 @@ export async function createProvider(s: State, dto: CreateProviderDto) {
 }
 
 function setUpstream(m: ModelConfig, name?: string | null) {
-  const { order, only, allow_fallbacks, ...other } = m.provider ?? {}
+  const other = { ...m.provider }
+  delete other.order
+  delete other.only
+  delete other.allow_fallbacks
   m.provider = name
     ? { ...other, order: [name], only: [name], allow_fallbacks: false }
     : Object.keys(other).length
@@ -73,11 +86,12 @@ function setUpstream(m: ModelConfig, name?: string | null) {
 
 function route(provider: Provider, type: EndpointType, original?: ModelConfig) {
   const protocol = protocolOf(provider, type)
-  const { openRouterProtocol, ...rest } = original?.options ?? {}
-  const options =
-    protocol === 'openRouter' && (type === 'openai-responses' || type === 'anthropic-messages')
-      ? { ...rest, openRouterProtocol: type }
-      : rest
+  const options = { ...original?.options }
+  if (protocol === 'openRouter' && (type === 'openai-responses' || type === 'anthropic-messages')) {
+    options.openRouterProtocol = type
+  } else {
+    delete options.openRouterProtocol
+  }
   return { protocol, endpoint: apiBase(provider, type), options: Object.keys(options).length ? options : undefined }
 }
 
@@ -153,6 +167,13 @@ function setCapabilities(cfg: ModelConfig, tags: Model['capabilities'], inputs?:
   cfg.pdf = tags.includes('file-input') && cfg.protocol !== 'deepSeek' && cfg.protocol !== 'xai'
 }
 
+function routeScope(s: State, id: string, route: Pick<ModelConfig, 'protocol' | 'endpoint'>) {
+  const same = configs(s, id).find(
+    (m) => m.protocol === route.protocol && checkedAddress(m.endpoint) === route.endpoint
+  )
+  return same ? scopeOf(same.id) : (metadata(s, id).scope ?? crypto.randomUUID())
+}
+
 export function createModel(s: State, dto: CreateModelDto) {
   const p = provider(s, dto.providerId)
   const unique = createUniqueModelId(p.id, dto.modelId)
@@ -163,11 +184,8 @@ export function createModel(s: State, dto: CreateModelDto) {
   const base = projectModel(p, dto.modelId, details)
   const raw = dto.modelId
   const destination = route(p, dto.endpointTypes?.[0] ?? p.defaultChatEndpoint ?? chat)
-  const same = configs(s, p.id).some(
-    (m) => m.protocol === destination.protocol && m.endpoint.replace(/\/+$/, '') === destination.endpoint
-  )
   const cfg: ModelConfig = {
-    id: scopedId(meta.scope ?? (same ? undefined : crypto.randomUUID()), unique),
+    id: scopedId(routeScope(s, p.id, destination), unique),
     name: dto.name?.trim() || base.name,
     model: raw,
     ...destination,
@@ -201,12 +219,9 @@ export function updateModel(s: State, id: string, patch: UpdateModelDto) {
   if (patch.endpointTypes) {
     const type = details.endpointTypes?.[0] ?? p.defaultChatEndpoint ?? chat
     const target = route(p, type, cfg)
-    if (
-      !metadata(s, p.id).scope &&
-      (target.protocol !== cfg.protocol || target.endpoint !== cfg.endpoint.replace(/\/+$/, ''))
-    ) {
+    if (target.protocol !== cfg.protocol || target.endpoint !== checkedAddress(cfg.endpoint)) {
       const previousId = cfg.id
-      cfg.id = scopedId(crypto.randomUUID(), uid)
+      cfg.id = scopedId(routeScope(s, p.id, target), uid)
       if (s.settings.defaultModel === previousId) s.settings.defaultModel = cfg.id
     }
     Object.assign(cfg, target)

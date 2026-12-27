@@ -68,8 +68,10 @@ export default function ApiKey({
     async (keyId: string) => {
       try {
         await deleteApiKey(keyId)
-      } catch {
-        toast.error(t('settings.provider.api_key.save_failed'))
+      } catch (cause) {
+        toast.error(
+          '__TAURI_INTERNALS__' in window && cause instanceof Error ? cause.message : t('common.delete_failed')
+        )
       }
     },
     [deleteApiKey, t]

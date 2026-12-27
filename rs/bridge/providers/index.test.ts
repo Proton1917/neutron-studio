@@ -9,6 +9,7 @@ import { resolveOpenAIProMode } from '@shared/utils/openAIProMode'
 import type { ModelConfig } from '../../src/types'
 import { resolveModels } from '../model'
 import * as preferences from '../preferences'
+import { copyForIpc } from '../preferences/cache'
 import { createBridge } from '../runtime'
 import {
   getDefaultModelId,
@@ -32,17 +33,17 @@ const backend = vi.hoisted(() => ({
 
 vi.mock('@tauri-apps/api/core', () => ({
   async invoke(name: string, args: any) {
-    if (name === 'get_settings') return structuredClone(backend.settings)
-    if (name === 'read_records') return structuredClone(backend.records)
+    if (name === 'get_settings') return copyForIpc(backend.settings)
+    if (name === 'read_records') return copyForIpc(backend.records)
     if (name === 'has_api_key') return false
     if (name === 'save_settings') {
       backend.writes.push(args)
-      backend.settings = structuredClone(args.settings)
-      return structuredClone(backend.settings)
+      backend.settings = copyForIpc(args.settings)
+      return copyForIpc(backend.settings)
     }
     if (name === 'patch_records') {
       backend.writes.push(args)
-      backend.records = structuredClone(args.updates.metadata)
+      backend.records = copyForIpc(args.updates.metadata)
       return
     }
     if (name === 'update_provider_keys' || name === 'provider_keys') {
@@ -58,7 +59,7 @@ vi.mock('@tauri-apps/api/core', () => ({
             keychainOnly: true
           }))
         )
-      return structuredClone(backend.entries.get(target) ?? [])
+      return copyForIpc(backend.entries.get(target) ?? [])
     }
     throw new Error(name)
   }
@@ -419,4 +420,46 @@ test('兼容地址使用原版版本后缀约定，图片地址保持隔离，�
       })
     ).status
   ).toBe(400)
+})
+
+test('OpenRouter 首个模型改用另一个地址时，重开后密钥设置和新增模型仍分别跟随正确端点', async () => {
+  const responses = 'openai-responses'
+  const host = 'https://local.invalid/api'
+  const patch = {
+    endpointConfigs: { [endpoint]: { baseUrl: host }, [responses]: { baseUrl: host + '#' } }
+  }
+  expect((await request('PATCH', '/providers/openrouter', patch)).status).toBe(200)
+  expect((await request('PATCH', '/models/' + uid, { endpointTypes: [responses] })).status).toBe(200)
+  await open()
+  expect((await getModelConfig(uid)).endpoint).toBe(host)
+  expect((await getProviderConfig('openrouter')).endpoint).toBe(host + '/v1')
+})
+
+test('OpenRouter 次要端点的相同模型请求保持同一凭据范围，重开后主端点仍按原范围取用', async () => {
+  const responses = 'openai-responses'
+  const secondary = 'https://responses.invalid/v1'
+  const providerId = 'openrouter'
+  expect(
+    (
+      await request('PATCH', '/providers/openrouter', {
+        endpointConfigs: { [endpoint]: { baseUrl: router }, [responses]: { baseUrl: secondary } }
+      })
+    ).status
+  ).toBe(200)
+  expect((await request('PATCH', '/models/' + uid, { endpointTypes: [responses] })).status).toBe(200)
+  const first = await getModelConfig(uid)
+  expect(first.endpoint).toBe(secondary)
+  expect(
+    (await request('POST', '/models', [{ providerId, modelId: 'second', endpointTypes: [responses] }])).status
+  ).toBe(201)
+  const other = await getModelConfig('openrouter::second')
+  expect(other.endpoint).toBe(secondary)
+  expect(other.id.split('/')[1]).toEqual(first.id.split('/')[1])
+  await open()
+  expect(
+    (await request('POST', '/models', [{ providerId, modelId: 'primary', endpointTypes: [endpoint] }])).status
+  ).toBe(201)
+  expect(await getModelConfig('openrouter::primary')).toMatchObject({ id: 'openrouter::primary', endpoint: router })
+  expect((await request('PATCH', '/models/' + uid, { endpointTypes: [endpoint] })).status).toBe(200)
+  expect(await getModelConfig(uid)).toMatchObject({ id: uid, endpoint: router })
 })

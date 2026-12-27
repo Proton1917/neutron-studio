@@ -67,7 +67,10 @@ describe('ProviderApiKeyListDrawer', () => {
     render(<ProviderApiKeyListDrawer providerId="openai" open onClose={vi.fn()} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.add_key' }))
-    fireEvent.change(screen.getByPlaceholderText('settings.provider.api.key.new_key.placeholder'), {
+    const input = screen.getByPlaceholderText('settings.provider.api.key.new_key.placeholder')
+    expect(input).toHaveAttribute('type', 'password')
+    expect(input).toHaveAttribute('autocomplete', 'off')
+    fireEvent.change(input, {
       target: { value: ' sk-new ' }
     })
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))

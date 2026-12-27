@@ -207,6 +207,8 @@ export type AiStreamOpenRequest = {
        * not auto-resolve to the active tip.
        */
       parentAnchorId?: string
+      /** An edited message becomes a sibling of this user turn when the new answers are reserved. */
+      forkSourceId?: string
       /** Content of the new user msg. */
       userMessageParts: CherryMessagePart[]
       /** Target intent captured by the chat composer; reserved intent must never degrade into a live steer. */

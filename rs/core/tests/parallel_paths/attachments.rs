@@ -106,6 +106,61 @@ async fn history_conflict_rejects_the_whole_group_before_reserving_any_turn() {
 }
 
 #[tokio::test]
+async fn edited_follow_up_checks_history_before_grouping_and_keeps_the_original_parent() {
+    let profile = Profile::new();
+    let service = Provider::new().await;
+    let both = native(&service);
+    let text = service.model("text");
+    profile.configure(vec![both.clone(), text.clone()]);
+    save_media(&profile, &both);
+    let mut app = profile.open();
+    let old = app.engine.chat_send(input(&both, "原追问")).unwrap();
+    service.request(CHAT).await.answer("原答", 11, 0.0).await;
+    app.complete().await;
+    let edited = |model: &ModelConfig| {
+        let mut req = input(model, "改后追问");
+        req.parent_anchor_id = Some("reply".into());
+        req.fork_source_id = Some(old.question_id.clone());
+        req
+    };
+    assert!(
+        app.engine
+            .chat_send(edited(&text))
+            .unwrap_err()
+            .contains("02.png")
+    );
+    let mut wrong = edited(&both);
+    wrong.parent_anchor_id = None;
+    assert!(app.engine.chat_send(wrong).is_err());
+    assert_eq!(app.store.messages("default").unwrap().len(), 4);
+    assert!(
+        app.store
+            .message(&old.question_id)
+            .unwrap()
+            .group_id
+            .is_none()
+    );
+    assert_eq!(
+        app.store.topic("default").unwrap().active_leaf_id.as_ref(),
+        old.answer_ids.last()
+    );
+    let next = app.engine.chat_send(edited(&both)).unwrap();
+    let wire = service.request(CHAT).await;
+    let turns = wire.body["messages"].as_array().unwrap();
+    assert_eq!(turns.len(), 4);
+    assert_eq!(turns[1]["content"][3]["file"]["filename"], "03.pdf");
+    assert_eq!(turns[3]["content"], "改后追问");
+    wire.answer("新答", 15, 0.0).await;
+    app.complete().await;
+    let original = app.store.message(&old.question_id).unwrap();
+    let updated = app.store.message(&next.question_id).unwrap();
+    assert_eq!(updated.parent_id.as_deref(), Some("reply"));
+    assert!(original.group_id.is_some());
+    assert_eq!(updated.group_id, original.group_id);
+    assert_eq!(app.store.messages("default").unwrap().len(), 6);
+}
+
+#[tokio::test]
 async fn only_media_on_the_selected_branch_after_the_last_context_boundary_counts() {
     let profile = Profile::new();
     let service = Provider::new().await;

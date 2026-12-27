@@ -71,6 +71,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { imageExts } from '@shared/utils/file'
+import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { getRawModelId, isGPT5SeriesReasoningModel, isVisionModel } from '@shared/utils/model'
 import { getProModeEffort, resolveProMode } from '@shared/utils/proMode'
 
@@ -1721,7 +1722,11 @@ const ChatComposerInner = ({
         }
       } catch (error) {
         logger.warn('edited message save failed', { error, role: editingMessageForCurrentTopic.message.role })
-        toast.error(t('message.error.operation_unavailable'))
+        const reason =
+          '__TAURI_INTERNALS__' in window && !isAssistantReply
+            ? getSafeLocalErrorMessage(error instanceof Error ? error.message : error)
+            : undefined
+        toast.error(reason || t('message.error.operation_unavailable'))
       } finally {
         if (editSaveInFlightSessionIdRef.current === editingSessionId) {
           editSaveInFlightSessionIdRef.current = null

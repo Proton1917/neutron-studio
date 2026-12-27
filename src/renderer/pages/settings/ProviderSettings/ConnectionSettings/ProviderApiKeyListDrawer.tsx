@@ -55,7 +55,8 @@ function toDraft(entry: ApiKeyEntry): DraftState {
 
 export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: ProviderApiKeyListDrawerProps) {
   const { t } = useTranslation()
-  const { data: apiKeysData } = useProviderApiKeys(providerId)
+  const { data: apiKeysData, error, isLoading, refetch } = useProviderApiKeys(providerId)
+  const readError = '__TAURI_INTERNALS__' in window && error
   const { addApiKey, updateApiKey, deleteApiKey } = useProviderMutations(providerId)
   const apiKeys = useMemo(() => apiKeysData?.keys ?? [], [apiKeysData?.keys])
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -84,8 +85,15 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
         await mutation()
         return true
       } catch (error) {
-        logger.error('Failed to persist provider API keys', { providerId, error })
-        toast.error(t('settings.provider.api_key.save_failed'))
+        logger.error('Failed to persist provider API keys', {
+          providerId,
+          errorType: error instanceof Error ? error.name : typeof error
+        })
+        toast.error(
+          '__TAURI_INTERNALS__' in window && error instanceof Error
+            ? error.message
+            : t('settings.provider.api_key.save_failed')
+        )
         return false
       } finally {
         savingRef.current = false
@@ -166,12 +174,33 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
     [persist, updateApiKey]
   )
 
+  const drawer = {
+    open,
+    onClose,
+    title: t('settings.provider.api.key.list.title'),
+    description: t('settings.provider.api_key.list_description')
+  }
+
+  if (readError || isLoading) {
+    return (
+      <ProviderSettingsDrawer {...drawer}>
+        {readError ? (
+          <div role="alert" className="flex items-center gap-2 text-sm">
+            <span>{readError.message}</span>
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              {t('common.retry')}
+            </Button>
+          </div>
+        ) : (
+          <div role="status">{t('common.loading')}</div>
+        )}
+      </ProviderSettingsDrawer>
+    )
+  }
+
   return (
     <ProviderSettingsDrawer
-      open={open}
-      onClose={onClose}
-      title={t('settings.provider.api.key.list.title')}
-      description={t('settings.provider.api_key.list_description')}
+      {...drawer}
       footer={
         <div className={apiKeyListClasses.summaryMeta}>
           {enabledCount} / {apiKeys.length} {t('settings.provider.api_key.enabled_suffix')}
@@ -249,6 +278,8 @@ function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDra
           onChange={(event) => onChange({ ...draft, label: event.target.value })}
         />
         <Input
+          type="password"
+          autoComplete="off"
           value={draft.key}
           placeholder={draft.storedReference ? t('common.saved') : t('settings.provider.api.key.new_key.placeholder')}
           className={apiKeyListClasses.keyDraftInput}

@@ -803,6 +803,34 @@ describe('useChatWriteActions — fork and resend', () => {
     }
   }
 
+  it('submits the RS edit with the original parent and both models before creating any branch', async ({
+    onTestFinished
+  }) => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const first = uiMsg('a2', 'assistant', 'u2')
+    const second = uiMsg('a3', 'assistant', 'u2')
+    first.metadata.modelId = 'local::vision'
+    second.metadata.modelId = 'local::text'
+    const { actions, cache, seedReservedMessages } = renderActions([uiMsg('u2', 'user', 'a1'), first, second])
+    const parts = [{ type: 'text' as const, text: '只核对上一轮附件名' }]
+    streamOpen.mockRejectedValueOnce(new Error('02.png 不支持图片'))
+    await expect(actions.forkAndResend('u2', parts)).rejects.toThrow('02.png')
+    expect(streamOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: 'submit-message',
+        forkSourceId: 'u2',
+        parentAnchorId: 'a1',
+        userMessageParts: parts,
+        mentionedModelIds: ['local::vision', 'local::text']
+      })
+    )
+    expect(cache.createSiblingTrigger).not.toHaveBeenCalled()
+    expect(seedReservedMessages).not.toHaveBeenCalled()
+  })
+
   it('opens a stream after a successful edit-and-resend', async () => {
     const cache = makeCache()
     vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce(createForkedUser() as never)

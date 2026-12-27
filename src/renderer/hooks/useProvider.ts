@@ -265,7 +265,10 @@ export function useProviderAuthConfig(providerId: string) {
 }
 
 export function useProviderApiKeys(providerId: string) {
-  return useQuery('/providers/:providerId/api-keys', { params: { providerId } })
+  return useQuery('/providers/:providerId/api-keys', {
+    params: { providerId },
+    swrOptions: { keepPreviousData: false }
+  })
 }
 
 /** Read a sparse projection of the provider's effective registry preset. */

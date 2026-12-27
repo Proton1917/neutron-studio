@@ -83,6 +83,7 @@ pub fn application(visible: bool) -> tauri::App {
         window.incognito = isolated;
         if background {
             window.visible = visible;
+            window.visible_on_all_workspaces = visible;
             window.focus = false;
             window.focusable = false;
             window.always_on_bottom = true;

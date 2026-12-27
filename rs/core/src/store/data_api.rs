@@ -352,7 +352,7 @@ fn edit(
     one(db, &item.id)
 }
 
-fn sibling(db: &Connection, id: &str, input: Edit) -> DbResult<Value> {
+fn grouped_source(db: &Connection, id: &str) -> DbResult<Message> {
     let mut source = stored(db, id)?;
     if source.status.is_active() || source.awaiting_input || source.context_boundary {
         return Err(Invalid("这条消息暂不能作为编辑分支"));
@@ -361,6 +361,11 @@ fn sibling(db: &Connection, id: &str, input: Edit) -> DbResult<Value> {
         source.group_id = Some(Uuid::new_v4().to_string());
         save_edit(db, &mut source)?;
     }
+    Ok(source)
+}
+
+fn sibling(db: &Connection, id: &str, input: Edit) -> DbResult<Value> {
+    let source = grouped_source(db, id)?;
     let item = Message {
         id: Uuid::new_v4().to_string(),
         topic_id: source.topic_id.clone(),
@@ -463,6 +468,30 @@ fn remove(db: &Connection, id: &str, cascade: bool, group: bool, clear: bool) ->
 }
 
 impl Store {
+    pub(crate) fn begin_fork(
+        &self,
+        source_id: &str,
+        question: &mut Message,
+        answers: &[Message],
+    ) -> Result<(), String> {
+        self.write(|db| {
+            let source = grouped_source(db, source_id)?;
+            if source.role != Role::User
+                || source.topic_id != question.topic_id
+                || source.parent_id != question.parent_id
+            {
+                return Err(Invalid("原问题或分支已变更，请重新编辑"));
+            }
+            question.group_id = source.group_id;
+            question.model = source.model;
+            let selected = answers
+                .len()
+                .checked_sub(1)
+                .ok_or(Invalid("请选择回答模型"))?;
+            Self::insert_turn(db, Some(question), answers, selected, None)
+        })
+    }
+
     /// Match 2.3.5 regeneration grouping. Set it on the jobs too, so later checkpoints retain it.
     pub(crate) fn begin_chat(
         &self,

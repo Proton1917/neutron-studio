@@ -378,40 +378,54 @@ export function useChatWriteActions(params: Params): Result {
       const inheritedModelIds = getDirectAssistantModelIds(uiMessages, messageId)
       const sourceMessage = uiMessages.find((message) => message.id === messageId)
       const effectiveTurnOptions = turnOptions ?? getInheritedTurnOptions(uiMessages, sourceMessage)
-      const newMessage = await createSiblingTrigger({
-        params: { id: messageId },
-        body: { parts: editedParts }
-      })
-      await seedReservedMessages([
-        {
-          id: newMessage.id,
-          role: 'user',
-          parts: editedParts,
-          metadata: {
-            parentId: newMessage.parentId,
-            siblingsGroupId: newMessage.siblingsGroupId ?? undefined,
-            status: newMessage.status,
-            createdAt: newMessage.createdAt
-          }
-        }
-      ])
-      await refresh()
-      logger.info('Forked user message', { sourceId: messageId, newId: newMessage.id })
-      const shouldPreserveInheritedModelIds =
+      const mentionedModelIds =
         inheritedModelIds.length > 1 || (!topic.assistantId && inheritedModelIds.length === 1)
-
-      // Bypass `regenerateWithCapabilities` here: its `uiMessages`
-      // closure is still the pre-fork snapshot in this microtask (the
-      // outer ChatContent hasn't re-rendered with the refreshed SWR
-      // data yet), so the anchor lookup would miss the new user. We
-      // already know the anchor is the new user's own id.
-      const ack = await ipcApi.request('ai.stream.open', {
-        trigger: 'regenerate-message',
+          ? inheritedModelIds
+          : undefined
+      const options = {
         topicId: topic.id,
-        parentAnchorId: newMessage.id,
-        ...(shouldPreserveInheritedModelIds && { mentionedModelIds: inheritedModelIds }),
+        ...(mentionedModelIds && { mentionedModelIds }),
         ...turnOptionsRequestFields(effectiveTurnOptions, turnOptions?.serviceTier ?? composerServiceTier)
-      })
+      }
+      const native = '__TAURI_INTERNALS__' in window
+      let ack: AiStreamOpenResponse
+      if (native) {
+        ack = await ipcApi.request('ai.stream.open', {
+          ...options,
+          trigger: 'submit-message',
+          targetMode: 'active-path',
+          forkSourceId: messageId,
+          parentAnchorId: sourceMessage?.metadata?.parentId ?? undefined,
+          userMessageParts: editedParts
+        })
+      } else {
+        const newMessage = await createSiblingTrigger({
+          params: { id: messageId },
+          body: { parts: editedParts }
+        })
+        await seedReservedMessages([
+          {
+            id: newMessage.id,
+            role: 'user',
+            parts: editedParts,
+            metadata: {
+              parentId: newMessage.parentId,
+              siblingsGroupId: newMessage.siblingsGroupId ?? undefined,
+              status: newMessage.status,
+              createdAt: newMessage.createdAt
+            }
+          }
+        ])
+        await refresh()
+        logger.info('Forked user message', { sourceId: messageId, newId: newMessage.id })
+
+        // The current render still holds the pre-fork snapshot, so use the newly persisted ID directly.
+        ack = await ipcApi.request('ai.stream.open', {
+          ...options,
+          trigger: 'regenerate-message',
+          parentAnchorId: newMessage.id
+        })
+      }
 
       if (ack.mode === 'blocked') {
         throw new Error(getStreamBlockedMessage(ack))
@@ -421,6 +435,7 @@ export function useChatWriteActions(params: Params): Result {
         activeExecutions: ack.activeExecutions,
         preserveActiveNode: ack.preserveActiveNode
       })
+      if (native) await refresh()
       scrollToBottom()
     },
     [

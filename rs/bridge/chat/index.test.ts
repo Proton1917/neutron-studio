@@ -210,6 +210,8 @@ it('生成中插队只提交用户行，切分支时不会误插队', async () =
   await expect(ipcApi.request('ai.stream.open', { ...req, targetMode: 'reserved-branch' })).rejects.toThrow(
     '当前回答完成'
   )
+  const fork = aiRequestSchemas['ai.stream.open'].input.parse({ ...req, forkSourceId: 'question' })
+  await expect(ipcApi.request('ai.stream.open', fork)).rejects.toThrow('当前回答完成')
   fixture.invoke.mockResolvedValueOnce(reservation([]))
   await expect(ipcApi.request('ai.stream.open', req)).resolves.toMatchObject({
     mode: 'injected',

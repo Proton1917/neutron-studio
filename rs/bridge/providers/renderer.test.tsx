@@ -2,11 +2,13 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import type { ModelConfig } from '../../src/types'
+import { copyForIpc } from '../preferences/cache'
 import { createBridge } from '../runtime'
 import { getDefaultModelId, getModel, getModelConfig, getProvider, install } from './index'
 
@@ -45,6 +47,7 @@ const owners = [
 ]
 let keys: ApiKeyEntry[] = []
 const keyWrites: ApiKeyEntry[][] = []
+const checkedKeys: string[] = []
 
 beforeEach(async () => {
   const settings = { models: [defaultModel, alternate], defaultModel: defaultModel.id, proxy: '' }
@@ -61,6 +64,7 @@ beforeEach(async () => {
   sent.length = 0
   keys = []
   keyWrites.length = 0
+  checkedKeys.length = 0
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
   vi.stubGlobal(
     'ResizeObserver',
@@ -76,22 +80,22 @@ beforeEach(async () => {
       case 'apply_window_appearance':
         return
       case 'get_settings':
-        return structuredClone(settings)
+        return copyForIpc(settings)
       case 'has_api_key':
         return false
       case 'save_settings':
-        Object.assign(settings, structuredClone(data.settings))
-        return structuredClone(settings)
+        Object.assign(settings, copyForIpc(data.settings))
+        return copyForIpc(settings)
       case 'read_records':
-        return structuredClone(data.key ? (records[data.scope]?.[data.key] ?? null) : (records[data.scope] ?? {}))
+        return copyForIpc(data.key ? (records[data.scope]?.[data.key] ?? null) : (records[data.scope] ?? {}))
       case 'patch_records':
-        Object.assign((records[data.scope] ??= {}), structuredClone(data.updates))
+        Object.assign((records[data.scope] ??= {}), copyForIpc(data.updates))
         return
       case 'library_index':
-        return structuredClone({ assistants: owners, topics, topicId: 'one', records: records.library ?? {} })
+        return copyForIpc({ assistants: owners, topics, topicId: 'one', records: records.library ?? {} })
       case 'library_change': {
         const patch = data.change.patch
-        Object.assign((records.library ??= {}), structuredClone(patch.updates))
+        Object.assign((records.library ??= {}), copyForIpc(patch.updates))
         for (const edit of patch.edits ?? []) {
           if (edit.op === 'updateTopic')
             topics.find((t) => t.id === edit.id)!.assistantId = edit.assistantId ?? '__unlinked__'
@@ -107,10 +111,16 @@ beforeEach(async () => {
         }
         return
       }
+      case 'list_provider_models':
+        return []
+      case 'check_provider_model':
+        checkedKeys.push(data.apiKeyOverride)
+        data.reply.onmessage({ Ok: { latency: 10 } })
+        return
       case 'provider_keys':
-        return keys
+        return data.model.id === alternate.id ? [] : keys
       case 'update_provider_keys':
-        keyWrites.push(structuredClone(data.keys))
+        keyWrites.push(copyForIpc(data.keys))
         keys = data.keys.map(({ id, label, isEnabled }: ApiKeyEntry) => ({
           id,
           label,
@@ -130,6 +140,7 @@ beforeEach(async () => {
   const { loggerService } = await import('@logger')
   loggerService.initWindowSource('MainWindow')
   install(runtime.bridge)
+  ;(await import('../model')).install(runtime.bridge)
   const preferences = await import('../preferences')
   preferences.install(runtime.bridge)
   const library = await import('../library')
@@ -223,7 +234,7 @@ test('原版自定义服务商编辑器和添加模型表单保存密钥状态�
   const edit = await screen.findByRole('button', { name: '编辑' })
   expect(screen.queryByRole('button', { name: /复制/ })).toBeNull()
   await user.click(edit)
-  const keyInput = screen.getByPlaceholderText('已保存') as HTMLInputElement
+  const keyInput = screen.getByPlaceholderText<HTMLInputElement>('已保存')
   expect(keyInput.value).toBe('')
   await user.type(keyInput, 'synthetic-replacement')
   await user.click(screen.getByRole('button', { name: '保存' }))
@@ -334,3 +345,34 @@ test('前端初始显示与发送的模型一致，切换助手或话题后保�
   await waitFor(() => expect(hook.result.current.topic?.assistantId).toBeUndefined())
   await check('one', defaultModel)
 }, 20000)
+
+test('首次保存只用第一条密钥引用检测模型，不向检测请求转发输入框明文', async () => {
+  const user = userEvent.setup()
+  const { default: Setup } =
+    await import('@renderer/pages/settings/ProviderSettings/ConnectionSettings/ProviderApiSetupDialog')
+  render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <Setup providerId="openrouter" initialStep="api-key" onClose={() => {}} />
+    </SWRConfig>
+  )
+  await user.type(await screen.findByLabelText('API 密钥'), 'sample-first,sample-second')
+  await user.click(screen.getByRole('button', { name: '下一步' }))
+  await user.click(await screen.findByRole('button', { name: '添加所选模型' }))
+  await screen.findByRole('button', { name: '完成' })
+  expect(keys).toHaveLength(2)
+  expect(checkedKeys).toEqual([keys[0].key])
+  expect(JSON.stringify([checkedKeys, records])).not.toContain('sample-')
+}, 15000)
+
+test('切换服务商后新查询完成前不返回上一家的密钥引用', async () => {
+  const { useProviderApiKeys } = await import('@renderer/hooks/useProvider')
+  keys = [{ id: 'sample', key: 'RS-KEYCHAIN-sample', isEnabled: true }]
+  const hook = renderHook((id) => useProviderApiKeys(id), {
+    initialProps: 'openrouter',
+    wrapper: ({ children }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>
+  })
+  await waitFor(() => expect(hook.result.current.data?.keys).toHaveLength(1))
+  hook.rerender('openai')
+  expect(hook.result.current.data).toBeUndefined()
+  await waitFor(() => expect(hook.result.current.data?.keys).toEqual([]))
+})

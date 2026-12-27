@@ -81,6 +81,7 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
 
   const { topic, assistant, maxMessages } = await context(topicId)
   const submit = request.trigger === 'submit-message'
+  const forkSourceId = submit ? request.forkSourceId : undefined
   const anchor = parentAnchorId === rootId(topicId) ? undefined : parentAnchorId
   let reserved = submit && request.targetMode === 'reserved-branch'
   if (submit && request.targetMode === undefined && anchor) {
@@ -90,7 +91,7 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
   if (reserved && !anchor) throw new Error('请选择待填写的分支')
   const live = activeMessages(topicId).length > 0
   const steer = live && submit
-  if (steer && reserved) throw new Error('请等当前回答完成后再发送新分支')
+  if (steer && (reserved || forkSourceId)) throw new Error('请等当前回答完成后再发送新分支')
   if (live && !submit && !appendToLiveGroupMessageId) throw new Error('当前话题仍在生成，请稍后重试')
 
   const mentioned = request.mentionedModelIds
@@ -126,7 +127,7 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
       ...(pro && { proSummaryModel }),
       text,
       initialTitle:
-        submit && !anchor && !steer && !isTemporary(topicId) && !topic.isNameManuallyEdited
+        submit && !forkSourceId && !anchor && !steer && !isTemporary(topicId) && !topic.isNameManuallyEdited
           ? buildFirstUserMessageTitle(text)
           : undefined,
       attachments,
@@ -134,6 +135,7 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
       maxMessages,
       system: assistant?.prompt ?? '',
       parentAnchorId: submit ? anchor : undefined,
+      forkSourceId,
       questionId: submit ? undefined : anchor,
       appendToLiveGroupMessageId: live ? appendToLiveGroupMessageId : undefined,
       reserved,
@@ -144,7 +146,7 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
   const ids = [result.questionId, ...result.answerIds]
   const preserveActiveNode = live && Boolean(appendToLiveGroupMessageId)
   receiveReservations(topicId, result.rows, assistant)
-  messagesChanged(bridge, topicId, ids, true)
+  messagesChanged(bridge, topicId, forkSourceId ? [forkSourceId, ...ids] : ids, true)
   return {
     mode: result.answerIds.length === 0 ? 'injected' : 'started',
     preserveActiveNode,

@@ -50,6 +50,30 @@ fn reload_preserves_overrides_and_invalid_saves_leave_prior_settings() {
 }
 
 #[test]
+fn cached_settings_follow_same_length_edits_and_never_hide_a_broken_file() {
+    let profile = Profile::new();
+    let dir = &profile.0;
+    let file = dir.join("settings.json");
+    let cache = SettingsCache::default();
+    let mut settings = Settings::default();
+    settings.proxy = Some("http://127.0.0.1:12121".into());
+    save(dir, &settings).unwrap();
+    let original = cache.load(dir).unwrap();
+    assert_eq!(original.proxy, settings.proxy);
+
+    settings.proxy = Some("http://127.0.0.1:12122".into());
+    save(dir, &settings).unwrap();
+    assert_eq!(cache.load(dir).unwrap().proxy, settings.proxy);
+    assert_eq!(original.proxy.as_deref(), Some("http://127.0.0.1:12121"));
+
+    settings.models[0].endpoint = "invalid".into();
+    fs::write(&file, serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(cache.load(dir).unwrap_err(), load(dir).unwrap_err());
+    fs::remove_file(file).unwrap();
+    assert_eq!(cache.load(dir).unwrap().proxy, Settings::default().proxy);
+}
+
+#[test]
 fn credentials_in_urls_or_routing_fields_are_rejected_without_echo() {
     for address in [
         "https://user:example@chat.invalid/v1",
@@ -224,6 +248,26 @@ fn provider_credentials_are_scoped_masked_rotated_and_replaced_by_id() {
         decode_keys("legacy-secret").unwrap()[0].key,
         "legacy-secret"
     );
+}
+
+#[test]
+fn model_check_rejects_stale_and_disabled_references_but_accepts_explicit_input() {
+    let saved: Vec<ProviderKey> = serde_json::from_value(json!([
+        {"id":"a","key":"sample-active","isEnabled":true},
+        {"id":"b","key":"sample-disabled","isEnabled":false}
+    ]))
+    .unwrap();
+    assert_eq!(
+        resolve_key(&saved, "RS-KEYCHAIN-a", None).unwrap(),
+        "sample-active"
+    );
+    assert!(resolve_key(&[], "RS-KEYCHAIN-a", None).is_err());
+    assert!(resolve_key(&saved, "RS-KEYCHAIN-b", None).is_err());
+    assert_eq!(
+        resolve_key(&saved, "RS-KEYCHAIN-b", Some("b")).unwrap(),
+        "sample-disabled"
+    );
+    assert_eq!(resolve_key(&[], "temporary", None).unwrap(), "temporary");
 }
 
 #[test]

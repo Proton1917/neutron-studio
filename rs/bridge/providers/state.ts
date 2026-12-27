@@ -48,6 +48,14 @@ export function initialize(bridge: Bridge) {
   ready = undefined
 }
 
+function modelEndpoint(extra: Extras, model: ModelConfig) {
+  return (
+    extra.models[toModelId(model)]?.endpointTypes?.[0] ??
+    model.options?.openRouterProtocol ??
+    endpointType(model.protocol)
+  )
+}
+
 async function load(): Promise<State> {
   const [settings, stored] = await Promise.all([
     invoke<Settings>('get_settings'),
@@ -58,16 +66,12 @@ async function load(): Promise<State> {
   const checks: Promise<boolean>[] = []
   for (const model of settings.models) {
     const id = providerId(model)
-    const type =
-      extra.models[toModelId(model)]?.endpointTypes?.[0] ??
-      model.options?.openRouterProtocol ??
-      endpointType(model.protocol)
+    const type = modelEndpoint(extra, model)
     const meta = (extra.providers[id] ??= { id })
     if (!presets.includes(id) && !meta.name) {
       meta.name = new URL(model.endpoint).host
       meta.presetProviderId = providerIds[model.protocol]
     }
-    if (!seen.has(id)) meta.scope ??= scopeOf(model.id)
     const preset = catalogEndpoints(meta.presetProviderId ?? id)?.[type]
     const existing = meta.endpointConfigs?.[type]?.baseUrl ?? preset?.baseUrl
     if (!existing || apiBase(providerView(meta, []), type) !== model.endpoint.replace(/\/+$/, '')) {
@@ -77,8 +81,9 @@ async function load(): Promise<State> {
       }
     }
     if (!meta.defaultChatEndpoint && !presets.includes(id)) meta.defaultChatEndpoint = type
-    if (seen.has(id)) continue
+    if (seen.has(id) || type !== providerView(meta, []).defaultChatEndpoint) continue
     seen.add(id)
+    meta.scope ??= scopeOf(model.id)
     // For pre-bridge profiles, check only the Keychain item's existence at boot.
     if (meta.apiKeys === undefined)
       checks.push(
@@ -143,7 +148,10 @@ export function providerConfig(s: State, id: string, modelId?: string): ModelCon
   const rows = configs(s, id)
   const found = modelId
     ? rows.find((m) => m.model === modelId || toModelId(m) === modelId)
-    : rows.find((m) => m.protocol === protocol && [original, endpoint].includes(checkedAddress(m.endpoint)))
+    : (rows.find((m) => m.protocol === protocol && checkedAddress(m.endpoint) === endpoint) ??
+      rows.find(
+        (m) => m.protocol === protocol && modelEndpoint(s.extra, m) === type && checkedAddress(m.endpoint) === original
+      ))
   if (found) return found
   const raw = modelId ?? 'pending'
   const scope = metadata(s, id).scope ?? crypto.randomUUID()
@@ -179,6 +187,10 @@ export async function replaceKeys(s: State, id: string, keys: ApiKeyEntry[]): Pr
   const views = await invoke<ApiKeyEntry[]>('update_provider_keys', {
     model: target,
     keys: keys.map(({ id, key, label, isEnabled }) => ({ id, key, label, isEnabled }))
+  }).catch((error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error)
+    if (keys.some(({ key }) => reason.includes(key))) throw new Error('RS 钥匙串未能保存密钥')
+    throw error
   })
   meta.apiKeys = views.map(({ id, isEnabled }) => ({ id, isEnabled }))
 }

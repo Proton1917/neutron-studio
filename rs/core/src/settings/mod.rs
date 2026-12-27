@@ -11,7 +11,7 @@ use std::{
     io::{ErrorKind, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 use uuid::Uuid;
 
@@ -55,13 +55,51 @@ fn endpoint(raw: &str) -> Result<String, String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
+fn read_file(dir: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(dir.join("settings.json")) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("读取 RS 设置失败，请检查资料目录的访问权限".into()),
+    }
+}
+
+fn parse(data: &[u8]) -> Result<Settings, String> {
+    decode(data).map_err(|reason| format!("RS 设置文件无效。{reason}。原文件已保留。"))
+}
+
 pub fn load(dir: &Path) -> Result<Settings, String> {
-    let data = match fs::read(dir.join("settings.json")) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Settings::default()),
-        Err(_) => return Err("读取 RS 设置失败，请检查资料目录的访问权限".into()),
-    };
-    decode(&data).map_err(|reason| format!("RS 设置文件无效。{reason}。原文件已保留。"))
+    read_file(dir)?
+        .as_deref()
+        .map_or_else(|| Ok(Settings::default()), parse)
+}
+
+struct Snapshot {
+    bytes: Vec<u8>,
+    settings: Arc<Settings>,
+}
+
+#[derive(Default)]
+pub(crate) struct SettingsCache(Mutex<Option<Snapshot>>);
+
+impl SettingsCache {
+    // Admission and connection each read the current file. Only identical bytes share validation.
+    pub(crate) fn load(&self, dir: &Path) -> Result<Arc<Settings>, String> {
+        let Some(bytes) = read_file(dir)? else {
+            return Ok(Arc::default());
+        };
+        let mut current = self.0.lock().unwrap();
+        if let Some(snapshot) = current.as_ref()
+            && snapshot.bytes == bytes
+        {
+            return Ok(snapshot.settings.clone());
+        }
+        let settings = Arc::new(parse(&bytes)?);
+        *current = Some(Snapshot {
+            bytes,
+            settings: settings.clone(),
+        });
+        Ok(settings)
+    }
 }
 
 fn decode(data: &[u8]) -> Result<Settings, String> {
@@ -404,7 +442,10 @@ fn resolve_key<'a>(
     if let Some(id) = input.strip_prefix(KEY_REFERENCE) {
         return keys
             .iter()
-            .find(|item| item.id == id && expected_id.is_none_or(|wanted| id == wanted))
+            // Editing may preserve a disabled entry. A probe may only use an enabled one.
+            .find(|item| {
+                item.id == id && expected_id.map_or(item.is_enabled, |wanted| id == wanted)
+            })
             .map(|item| item.key.as_str())
             .ok_or_else(|| "密钥引用已失效，请重新打开供应商设置".into());
     }

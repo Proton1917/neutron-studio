@@ -53,6 +53,7 @@ struct Control {
 }
 
 pub struct Engine {
+    settings: Arc<settings::SettingsCache>,
     waiting: Mutex<HashMap<String, dispatch::Waiting>>,
     preferences: Arc<Store>,
     store: Arc<Store>,
@@ -113,6 +114,7 @@ impl Engine {
         emit: impl Fn(&Message) + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
+            settings: Arc::default(),
             waiting: Mutex::default(),
             preferences,
             store,
