@@ -6,6 +6,11 @@ html.light {
   background-color: #e2e2e4;
 }
 
+/* WebKit's pretty wrapping shortens full Chinese lines by several characters. */
+html:lang(zh) .message-content-container .markdown p {
+  text-wrap-style: auto;
+}
+
 /* Native traffic lights stay at (13, 16) in window points when WKWebView changes pageZoom. */
 body[os='mac'] [data-ui~='app.title-bar'] {
   --rs-traffic-lights: calc(84px / var(--rs-page-zoom, 1));
