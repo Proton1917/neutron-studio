@@ -22,7 +22,7 @@ const AUTH_FAILED: i32 = -25293;
 const INTERACTION_NOT_ALLOWED: i32 = -25308;
 const INTERACTION_REQUIRED: i32 = -25315;
 const INVALID_RESULT: &str = "RS 钥匙串未返回有效的密钥条目，请检查访问权限";
-const BUSY: &str = "RS 钥匙串正在处理密钥更改，请完成操作后重试";
+const BUSY: &str = "RS 钥匙串正在处理其他操作，请稍后重试";
 
 // The file-based Keychain's interaction switch is process-local. Keep all RS writes outside this scope.
 static ACCESS: RwLock<()> = RwLock::new(());
@@ -129,15 +129,34 @@ pub(super) fn read(account: &str) -> Result<Option<String>, String> {
     })
 }
 
-pub(super) fn read_for_update(account: &str) -> Result<Option<String>, String> {
-    let _write = ACCESS.write().map_err(|_| BUSY)?;
-    result(query(account, true, None).search())?
-        .map(decode)
-        .transpose()
+// Never queue an explicit edit behind a stalled read or another authorization prompt.
+fn edit<T>(action: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let _write = ACCESS.try_write().map_err(|_| BUSY)?;
+    action()
+}
+
+pub(super) fn modify(
+    account: &str,
+    needs_current: bool,
+    prepare: impl FnOnce(Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    edit(|| {
+        let current = if needs_current {
+            result(query(account, true, None).search())?
+                .map(decode)
+                .transpose()?
+        } else {
+            None
+        };
+        write(account, &prepare(current.as_deref())?)
+    })
 }
 
 pub(super) fn update(account: &str, key: &str) -> Result<(), String> {
-    let _write = ACCESS.write().map_err(|_| BUSY)?;
+    edit(|| write(account, key))
+}
+
+fn write(account: &str, key: &str) -> Result<(), String> {
     if key.is_empty() {
         return match passwords::delete_generic_password(SERVICE, account) {
             Err(error) if error.code() == ITEM_NOT_FOUND => Ok(()),
@@ -165,6 +184,19 @@ mod tests {
             assert!(blocked);
             let _options = query("isolated-query", true, Some(&first));
         });
+    }
+
+    #[test]
+    fn blocked_read_refuses_edits_without_leaving_a_delayed_write() {
+        let mut writes = 0;
+        let reader = ACCESS.read().unwrap();
+        let attempt = edit(|| {
+            writes += 1;
+            Ok(())
+        });
+        assert_eq!(attempt.unwrap_err(), BUSY);
+        drop(reader);
+        assert_eq!(writes, 0);
     }
 
     #[test]

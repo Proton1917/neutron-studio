@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, State};
 use tokio_util::sync::CancellationToken;
@@ -33,6 +33,16 @@ pub struct ImageInput {
     input_images: Vec<String>,
     mask: Option<String>,
     request_timeout_ms: Option<u64>,
+}
+
+impl ImageInput {
+    fn timeout(&self) -> Duration {
+        Duration::from_millis(
+            self.request_timeout_ms
+                .unwrap_or(1_800_000)
+                .clamp(10_000, 1_800_000),
+        )
+    }
 }
 
 struct Image {
@@ -299,6 +309,7 @@ struct Job<'a> {
     active: &'a PaintingRequests,
     id: &'a str,
     token: CancellationToken,
+    started: Instant,
 }
 
 impl Drop for Job<'_> {
@@ -319,6 +330,7 @@ impl PaintingRequests {
             active: self,
             id,
             token,
+            started: Instant::now(),
         })
     }
 
@@ -347,7 +359,8 @@ pub async fn painting_generate(
     let dir = crate::data_dir(&app)?;
     let state = db.clone();
     let model_id = input.model_id.clone();
-    let (client, key, model) = tokio::task::spawn_blocking(move || {
+    let limit = input.timeout().min(Duration::from_secs(30));
+    let read = crate::settings::read_provider(limit, move || {
         let settings = settings::load(&dir)?;
         let model = settings
             .models
@@ -363,9 +376,12 @@ pub async fn painting_generate(
         .map_err(|e| e.to_string())?;
         let key = settings::api_key(&dir, &model)?;
         Ok::<_, String>((client, key, model))
-    })
-    .await
-    .map_err(|_| "读取绘图配置中断")??;
+    });
+    let (client, key, model) = tokio::select! {
+        biased;
+        _ = job.token.cancelled() => return Err("绘图已取消。".into()),
+        result = read => result?,
+    };
     execute(&job, db, client, &key, &model, &input).await
 }
 
@@ -377,12 +393,10 @@ async fn execute(
     model: &ModelConfig,
     input: &ImageInput,
 ) -> Result<Vec<Value>, String> {
-    let timeout = Duration::from_millis(
-        input
-            .request_timeout_ms
-            .unwrap_or(1_800_000)
-            .clamp(10_000, 1_800_000),
-    );
+    let timeout = input
+        .timeout()
+        .checked_sub(job.started.elapsed())
+        .ok_or("绘图准备超时，尚未发送请求。")?;
     let images = tokio::select! {
         biased;
         _ = job.token.cancelled() => return Err("绘图已取消。".into()),

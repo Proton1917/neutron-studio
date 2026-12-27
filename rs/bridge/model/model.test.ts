@@ -32,6 +32,23 @@ function pair(providerId: string, protocol: Protocol, name: string) {
 }
 
 describe('原版模型与用户选项', () => {
+  it('Astra 的本地工具上限为零时，助手默认轮数不能重新开启调用', () => {
+    const { config, model, provider } = pair('openrouter', 'openRouter', 'openai/gpt-6.3-astra')
+    const selection = { proModeModelId: model.id }
+    for (const tools of [false, true]) {
+      const saved = { ...config, tools, maxToolRounds: 0, maxTokens: 1024 }
+      expect(configure(saved, model, provider, selection, DEFAULT_ASSISTANT_SETTINGS).config).toMatchObject({
+        tools,
+        maxToolRounds: 0,
+        retries: 0,
+        maxTokens: 1024,
+        effort: 'pro'
+      })
+    }
+    const settings = { ...DEFAULT_ASSISTANT_SETTINGS, maxToolCalls: 3 }
+    expect(configure(config, model, provider, selection, settings).config.maxToolRounds).toBe(3)
+  })
+
   it.each([
     ['openrouter', 'openRouter', 'openai/gpt-6.3-astra'],
     ['openai', 'responses', 'gpt-6.3-astra']

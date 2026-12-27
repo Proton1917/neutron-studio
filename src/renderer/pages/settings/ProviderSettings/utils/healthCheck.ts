@@ -236,6 +236,7 @@ export async function checkApi(
 ): Promise<{ latency: number }> {
   options?.signal?.throwIfAborted()
   return await ipcApi.request('ai.provider.model.check', {
+    ...(options?.signal && '__TAURI_INTERNALS__' in window ? { signal: options.signal } : {}),
     apiKeyOverride: options?.apiKey,
     uniqueModelId,
     timeout: options?.timeout ?? 15000

@@ -84,6 +84,7 @@ pub fn application(visible: bool) -> tauri::App {
         if background {
             window.visible = visible;
             window.focus = false;
+            window.focusable = false;
             window.always_on_bottom = true;
         }
     }
@@ -94,7 +95,12 @@ pub fn application(visible: bool) -> tauri::App {
         .manage(export::ExportAccess::default())
         .manage(painting::PaintingRequests::default())
         .manage(utility::UtilityRequests::default())
-        .setup(|app| {
+        .setup(move |app| {
+            if background && visible {
+                let main = app.get_webview_window("main").ok_or("未找到后台主窗口")?;
+                main.set_always_on_bottom(true)?;
+                main.set_ignore_cursor_events(true)?;
+            }
             let dir = data_dir(app.handle())?;
             std::fs::create_dir_all(&dir)?;
             let db = Arc::new(Store::open(&dir.join("neutron.sqlite3"))?);
@@ -126,6 +132,7 @@ pub fn application(visible: bool) -> tauri::App {
             utility::utility_abort,
             model_bridge::list_provider_models,
             model_bridge::check_provider_model,
+            model_bridge::cancel_provider_check,
             model_bridge::test_proxy_connection,
             desktop::desktop_info,
             desktop::desktop_window,

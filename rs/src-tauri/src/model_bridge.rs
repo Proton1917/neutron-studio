@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State, ipc::Channel};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
@@ -21,13 +21,13 @@ const PROXY_TARGET: &str = "https://www.gstatic.com/generate_204";
 
 async fn connection(
     app: AppHandle,
-    db: State<'_, Arc<Store>>,
+    store: Arc<Store>,
     model: ModelConfig,
     selected: Option<String>,
+    limit: Duration,
 ) -> Result<(Client, String, ModelConfig), String> {
     let dir = crate::data_dir(&app)?;
-    let store = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    crate::settings::read_provider(limit.min(Duration::from_secs(30)), move || {
         let settings = settings::load(&dir)?;
         let rules = store.record("preferences", "app.proxy.bypass_rules")?;
         let (client, _) = transport::client_for(
@@ -40,7 +40,6 @@ async fn connection(
         Ok((client, key, model))
     })
     .await
-    .map_err(|_| "读取供应商设置时任务中断")?
 }
 
 #[derive(Deserialize)]
@@ -191,14 +190,17 @@ pub async fn list_provider_models(
     db: State<'_, Arc<Store>>,
     model: ModelConfig,
     source: CatalogSource,
+    timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
-    let (client, key, model) = connection(app, db, model, None).await?;
-    timeout(
-        Duration::from_secs(15),
-        catalog(&client, &key, &model, source),
-    )
-    .await
-    .map_err(|_| "获取模型目录超时，请检查网络和代理")?
+    let started = Instant::now();
+    let limit = Duration::from_millis(timeout_ms.unwrap_or(15_000).min(15_000));
+    let (client, key, model) = connection(app, db.inner().clone(), model, None, limit).await?;
+    let remaining = limit
+        .checked_sub(started.elapsed())
+        .ok_or("获取模型目录超时")?;
+    timeout(remaining, catalog(&client, &key, &model, source))
+        .await
+        .map_err(|_| "获取模型目录超时，请检查网络和代理")?
 }
 
 async fn probe(
@@ -234,18 +236,50 @@ async fn probe(
     Ok(started.elapsed().as_millis())
 }
 
+// Register before returning to the renderer so even an immediate cancellation has a target.
 #[tauri::command]
-pub async fn check_provider_model(
+pub fn check_provider_model(
     app: AppHandle,
     db: State<'_, Arc<Store>>,
+    request_id: String,
     model: ModelConfig,
     api_key_override: Option<String>,
     timeout_ms: Option<u64>,
-) -> Result<Value, String> {
-    let (client, key, model) = connection(app, db, model, api_key_override).await?;
+    reply: Channel<Result<Value, String>>,
+) -> Result<(), String> {
+    let jobs = app
+        .state::<crate::utility::UtilityRequests>()
+        .inner()
+        .clone();
+    let id = format!("provider-check:{request_id}");
+    let token = jobs.begin(&id)?;
+    let store = db.inner().clone();
     let duration = Duration::from_millis(timeout_ms.unwrap_or(15_000));
-    let latency = probe(&client, &key, model, duration).await?;
-    Ok(json!({"latency":latency}))
+    let started = Instant::now();
+    tauri::async_runtime::spawn(async move {
+        let result = tokio::select! {
+            biased;
+            _ = token.cancelled() => Err("模型检测已取消".into()),
+            result = async {
+                let (client, key, model) = connection(app, store, model, api_key_override, duration).await?;
+                let remaining = duration.checked_sub(started.elapsed()).ok_or("检测模型超时")?;
+                if token.is_cancelled() { return Err("模型检测已取消".into()); }
+                let latency = probe(&client, &key, model, remaining).await?;
+                Ok(json!({"latency":latency}))
+            } => result,
+        };
+        jobs.finish(&id);
+        let _ = reply.send(result);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_provider_check(
+    requests: State<'_, crate::utility::UtilityRequests>,
+    request_id: String,
+) {
+    requests.abort(&format!("provider-check:{request_id}"));
 }
 
 #[tauri::command]

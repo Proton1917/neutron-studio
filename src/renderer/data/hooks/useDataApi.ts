@@ -1612,10 +1612,20 @@ function findMatchingInfiniteKeys(cache: Cache, patterns: string[]): string[] {
  * @internal
  */
 async function invalidatePathPatterns(cache: Cache, globalMutate: ScopedMutator, patterns: string[]): Promise<void> {
-  await globalMutate(createMultiKeyMatcher(patterns))
+  const matches = createMultiKeyMatcher(patterns)
+  const subscriptions = SWRGlobalState.get(cache)?.[0]
+  await globalMutate((key) => {
+    if (!matches(key)) return false
+    // An inactive catalog has no revalidator. Drop its rows so opening the picker
+    // after a settings change never offers an old list pending the next frame.
+    if (subscriptions && Array.isArray(key) && (key[0] === '/models' || key[0] === '/providers')) {
+      const id = unstable_serialize(key)
+      if (!subscriptions[id]?.length) cache.delete(id)
+    }
+    return true
+  })
   const infiniteKeys = findMatchingInfiniteKeys(cache, patterns)
   if (infiniteKeys.length > 0) {
-    const subscriptions = SWRGlobalState.get(cache)?.[0]
     await Promise.all(
       infiniteKeys.map((key) => {
         const path = extractInfinitePath(key)

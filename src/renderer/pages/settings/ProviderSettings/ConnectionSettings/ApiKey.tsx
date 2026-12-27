@@ -39,7 +39,7 @@ export default function ApiKey({
   const { provider, deleteApiKey, isDeletingApiKey } = useProvider(providerId)
   const meta = useProviderMeta(providerId)
   const { inputApiKey, setInputApiKey, hasPendingSync, commitInputApiKeyNow } = useAuthenticationApiKey()
-  const { data: apiKeysData, isLoading: isLoadingApiKeys } = useProviderApiKeys(providerId)
+  const { data: apiKeysData, isLoading: isLoadingApiKeys, error, refetch } = useProviderApiKeys(providerId)
   const [showApiKey, setShowApiKey] = useState(false)
   const [keyListOpen, setKeyListOpen] = useState(false)
   const [apiKeyEdited, setApiKeyEdited] = useState(false)
@@ -103,7 +103,14 @@ export default function ApiKey({
             </div>
           }
           titleClassName="text-foreground">
-          {requiresApiKey ? (
+          {error && '__TAURI_INTERNALS__' in window ? (
+            <div role="alert" className="flex items-center gap-2 text-sm">
+              <span>{error.message}</span>
+              <Button variant="outline" size="sm" onClick={() => void refetch()}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : requiresApiKey ? (
             isLoadingApiKeys ? (
               <div className={fieldClasses.inputGroupBlock} aria-label={t('common.loading')}>
                 <span className="text-sm text-muted-foreground">{t('common.loading')}</span>

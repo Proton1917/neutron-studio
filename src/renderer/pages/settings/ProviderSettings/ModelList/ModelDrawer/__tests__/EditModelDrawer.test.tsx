@@ -1,3 +1,4 @@
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -393,6 +394,32 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock.mock.calls[0][2]).toEqual(expect.objectContaining({ contextWindow: 1 }))
     expect(updateModelMock.mock.calls[0][2]).not.toHaveProperty('maxInputTokens')
     expect(updateModelMock.mock.calls[0][2]).not.toHaveProperty('maxOutputTokens')
+  })
+
+  it('keeps a catalog output limit out of the request when the user only focuses and leaves the field', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...makePricingModel(),
+      id: 'openrouter::deepseek/deepseek-v4.1-flash-1214' as Model['id'],
+      providerId: 'openrouter',
+      maxOutputTokens: 393_216,
+      hasCustomMaxOutputTokens: false
+    }
+    useProviderMock.mockReturnValue({ provider: { id: 'openrouter', name: 'OpenRouter', settings: {} } })
+    MockUseDataApiUtils.mockQueryData('/providers/openrouter/models/:modelId*/routes', {
+      protocols: ['openai-chat-completions'],
+      upstreams: []
+    })
+    render(<EditModelDrawer providerId="openrouter" open onClose={vi.fn()} model={model} />)
+
+    const field = screen.getByLabelText('settings.models.add.max_output_tokens.label')
+    expect(field).toHaveValue('')
+    await user.click(field)
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].maxOutputTokens ?? null).toBeNull()
+    await user.type(field, '32768')
+    await user.tab()
+    await waitFor(() => expect(updateModelMock.mock.lastCall?.[2].maxOutputTokens).toBe(32_768))
   })
 
   it('maps a cleared token limit to null without changing the other numeric limits', async () => {

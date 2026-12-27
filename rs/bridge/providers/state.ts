@@ -38,6 +38,8 @@ export interface State {
 
 let ready: Promise<State> | undefined
 let writes = Promise.resolve()
+let editingCredentials = false
+const editingMessage = '正在更新供应商密钥，请完成当前操作后重试'
 let connection: Bridge
 
 export function initialize(bridge: Bridge) {
@@ -52,7 +54,7 @@ async function load(): Promise<State> {
   ])
   const extra: Extras = stored ?? { providers: {}, models: {}, order: [] }
   const seen = new Set<string>()
-  const checks: Promise<void>[] = []
+  const checks: Promise<boolean>[] = []
   for (const model of settings.models) {
     const id = providerId(model)
     const type =
@@ -79,20 +81,23 @@ async function load(): Promise<State> {
     // For pre-bridge profiles, check only the Keychain item's existence at boot.
     if (meta.apiKeys === undefined)
       checks.push(
-        invoke<boolean>('has_api_key', { model }).then(
-          (present) => {
-            if (present) meta.apiKeys = [{ id: 'primary', isEnabled: true }]
-          },
-          () => {}
-        )
+        invoke<boolean>('has_api_key', { model }).then((present) => {
+          if (present) meta.apiKeys = [{ id: 'primary', isEnabled: true }]
+          return present
+        })
       )
   }
-  await Promise.all(checks)
+  // Metadata is optional at startup. Resolve actual credentials only in the native request path.
+  const owner = connection
+  void Promise.allSettled(checks).then((results) => {
+    if (connection === owner && results.some((result) => result.status === 'fulfilled' && result.value))
+      owner.changed([{ endpoint: '/providers', kind: 'projection' }, { endpoint: '/providers/:providerId' }])
+  })
   return { settings, extra }
 }
 
 export async function state() {
-  await writes
+  if (!editingCredentials) await writes
   return (ready ??= load())
 }
 
@@ -173,7 +178,9 @@ export async function replaceKeys(s: State, id: string, keys: ApiKeyEntry[]): Pr
   meta.apiKeys = views.map(({ id, isEnabled }) => ({ id, isEnabled }))
 }
 
-export function transact<T>(apply: (s: State) => T | Promise<T>): Promise<T> {
+export function transact<T>(apply: (s: State) => T | Promise<T>, credentials = false): Promise<T> {
+  if (editingCredentials) return Promise.reject(new Error(editingMessage))
+  if (credentials) editingCredentials = true
   const pending = writes.then(async () => {
     const current = await (ready ??= load())
     const next = structuredClone(current)
@@ -203,13 +210,19 @@ export function transact<T>(apply: (s: State) => T | Promise<T>): Promise<T> {
     () => {},
     () => {}
   )
-  return pending
+  return credentials
+    ? pending.finally(() => {
+        editingCredentials = false
+      })
+    : pending
 }
 
 export async function getModelConfig(id: string) {
+  if (editingCredentials) throw new Error(editingMessage)
   return structuredClone(config(await state(), id))
 }
 export async function getProviderConfig(providerId: string, modelId?: string) {
+  if (editingCredentials) throw new Error(editingMessage)
   return structuredClone(providerConfig(await state(), providerId, modelId))
 }
 export async function getDefaultModelId(): Promise<UniqueModelId> {

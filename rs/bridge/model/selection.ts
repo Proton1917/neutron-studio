@@ -150,7 +150,12 @@ export function configure(
       provider: upstream
         ? { ...config.provider, only: [upstream], order: [upstream], allow_fallbacks: false }
         : config.provider,
-      maxToolRounds: settings ? (limit && limit >= 1 && limit <= 1000 ? limit : 100) : config.maxToolRounds,
+      maxToolRounds:
+        settings && config.maxToolRounds !== 0
+          ? limit && limit >= 1 && limit <= 1000
+            ? limit
+            : 100
+          : config.maxToolRounds,
       ...(Object.keys(options).length && { options })
     }
   }

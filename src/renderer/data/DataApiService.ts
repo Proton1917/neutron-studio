@@ -120,6 +120,12 @@ export class DataApiService implements ApiClient {
     }
     let errorMetadata: DataResponse['metadata'] | undefined
     let didTimeout = false
+    // A native Keychain authorization may outlive the HTTP-style timeout. Never replay its mutation.
+    const nativeCredentialEdit =
+      '__TAURI_INTERNALS__' in window &&
+      request.method !== 'GET' &&
+      (/^\/providers\/[^/]+\/api-keys(?:\/[^/]+)?$/.test(request.path) ||
+        (request.method === 'POST' && request.path === '/providers' && request.body?.apiKeys?.length > 0))
     DataApiDevtools.recordStart({
       requestId: request.id,
       method: request.method,
@@ -149,15 +155,20 @@ export class DataApiService implements ApiClient {
       // IPC invoke cannot be cancelled. Reads spend their recovery budget on the
       // original response instead of sending overlapping retries after three seconds.
       let timeoutId: ReturnType<typeof setTimeout> | undefined
-      const response = await Promise.race([
-        window.api.dataApi.request(request),
-        new Promise<never>((_, reject) => {
-          timeoutId = setTimeout(() => {
-            didTimeout = true
-            reject(DataApiErrorFactory.timeout(request.path, timeoutMs, requestContext))
-          }, timeoutMs)
-        })
-      ]).finally(() => clearTimeout(timeoutId))
+      const input =
+        readDeadline !== undefined && '__TAURI_INTERNALS__' in window ? { ...request, readDeadline } : request
+      const pending = window.api.dataApi.request(input)
+      const response = nativeCredentialEdit
+        ? await pending
+        : await Promise.race([
+            pending,
+            new Promise<never>((_, reject) => {
+              timeoutId = setTimeout(() => {
+                didTimeout = true
+                reject(DataApiErrorFactory.timeout(request.path, timeoutMs, requestContext))
+              }, timeoutMs)
+            })
+          ]).finally(() => clearTimeout(timeoutId))
 
       if (response.error) {
         // Reconstruct DataApiError from serialized response
@@ -196,6 +207,7 @@ export class DataApiService implements ApiClient {
 
       // Check if should retry using the error's built-in isRetryable getter
       if (
+        !nativeCredentialEdit &&
         retryCount < this.defaultRetryOptions.maxRetries &&
         apiError.isRetryable &&
         !(readDeadline !== undefined && didTimeout)

@@ -447,20 +447,13 @@ pub fn update_provider_keys(
     mut keys: Vec<ProviderKey>,
 ) -> Result<Vec<KeyView>, String> {
     let target = key_account(dir, model)?;
-    let current = if keys
+    let needs_current = keys
         .iter()
-        .any(|entry| entry.key.starts_with(KEY_REFERENCE))
-    {
-        keychain::read_for_update(&target)?
-            .as_deref()
-            .map(decode_keys)
-            .transpose()?
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let stored = encode_keys(&mut keys, &current)?;
-    keychain::update(&target, &stored)?;
+        .any(|entry| entry.key.starts_with(KEY_REFERENCE));
+    keychain::modify(&target, needs_current, |stored| {
+        let current = stored.map(decode_keys).transpose()?.unwrap_or_default();
+        encode_keys(&mut keys, &current)
+    })?;
     Ok(keys.into_iter().map(ProviderKey::view).collect())
 }
 

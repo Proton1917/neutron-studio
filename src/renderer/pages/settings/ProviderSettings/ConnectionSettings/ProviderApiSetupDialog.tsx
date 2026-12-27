@@ -103,6 +103,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   const initializedRef = useRef(false)
   const apiKeyInputInitializedRef = useRef(false)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const closedRef = useRef(false)
   const persistedModelsRef = useRef(new Map<UniqueModelId, Model>())
   const modelsPersistedRef = useRef(false)
   const probeSucceededModelIdRef = useRef<string | null>(null)
@@ -166,7 +167,13 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     closeTimerRef.current = null
   }, [])
 
-  useEffect(() => clearCloseTimer, [clearCloseTimer])
+  useEffect(() => {
+    closedRef.current = false
+    return () => {
+      closedRef.current = true
+      clearCloseTimer()
+    }
+  }, [clearCloseTimer])
 
   useEffect(() => {
     if (
@@ -183,6 +190,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   }, [apiKeysData, initialStep, isLoadingApiKeys, storedApiKeyEntries])
 
   const requestClose = useCallback(() => {
+    closedRef.current = true
     clearCloseTimer()
     setDialogOpen(false)
     closeTimerRef.current = setTimeout(() => {
@@ -213,6 +221,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   }, [provider?.isEnabled, updateProvider])
 
   const loadModels = useCallback(async () => {
+    if (closedRef.current) return
     setBusyState('loading-models')
     setError(null)
     setRequiresManualConfirmation(false)
@@ -225,6 +234,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
 
     try {
       await keepProviderDisabled()
+      if (closedRef.current) return
       const result = await reloadModels()
       if (!result) {
         return

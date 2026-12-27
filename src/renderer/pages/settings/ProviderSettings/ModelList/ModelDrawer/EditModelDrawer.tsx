@@ -154,7 +154,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     setProModeHarness(model.proModeHarness)
     setContextWindow(model.contextWindow ?? null)
     setMaxInputTokens(model.maxInputTokens ?? null)
-    setMaxOutputTokens(model.maxOutputTokens ?? null)
+    setMaxOutputTokens(model.hasCustomMaxOutputTokens === false ? null : (model.maxOutputTokens ?? null))
     setPricing(model.pricing)
     setInitializedModel(model)
   }, [model, open])

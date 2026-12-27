@@ -181,12 +181,13 @@ export function projectModel(provider: Provider, modelId: string, meta: ModelMet
     capabilities: [...tags],
     inputModalities: [...input],
     outputModalities: meta.outputModalities ?? preset?.outputModalities ?? ['text'],
-    endpointTypes: meta.endpointTypes?.length ? meta.endpointTypes : [type],
+    endpointTypes: meta.endpointTypes ?? [type],
     availableChatEndpoints: endpoints,
     supportsStreaming: meta.supportsStreaming ?? true,
     contextWindow: config?.contextWindow ?? preset?.contextWindow,
     maxInputTokens: meta.maxInputTokens ?? preset?.maxInputTokens,
     maxOutputTokens: config?.maxTokens ?? preset?.maxOutputTokens,
+    hasCustomMaxOutputTokens: config?.protocol === 'openRouter' ? config.maxTokens != null : undefined,
     supportsFastMode: override?.supportsFastMode,
     requestControls: tier
       ? {

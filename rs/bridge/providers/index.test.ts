@@ -7,6 +7,7 @@ import { ProviderSchema } from '@shared/data/types/provider'
 import { resolveOpenAIProMode } from '@shared/utils/openAIProMode'
 
 import type { ModelConfig } from '../../src/types'
+import * as preferences from '../preferences'
 import { createBridge } from '../runtime'
 import {
   getDefaultModelId,
@@ -150,9 +151,15 @@ test('原版模型和供应商可直接用于两条 Astra Pro 路径，斜杠 ID
   await Promise.all([setDefaultModelId('openai::gpt-6.3-astra'), setProxy('')])
   await open()
   expect(await getModelConfig(uid)).toMatchObject({ id: 'router-flash', maxTokens: 180000, effort: 'high' })
+  expect(await getModel(uid)).toMatchObject({ maxOutputTokens: 180000, hasCustomMaxOutputTokens: true })
   expect(backend.settings).toMatchObject({ proxy: '', defaultModel: 'astra' })
   await request('PATCH', '/models/' + uid, { maxOutputTokens: null })
+  await open()
   expect((await getModelConfig(uid)).maxTokens).toBeNull()
+  expect(ModelSchema.parse(await getModel(uid))).toMatchObject({
+    maxOutputTokens: 393216,
+    hasCustomMaxOutputTokens: false
+  })
 })
 
 test('同地址独立服务商先设密钥再加模型，重开后可分别编辑。换地址及改回均不带旧密钥', async () => {
@@ -212,6 +219,48 @@ test('批量更新中途失败不提交，拒绝明文凭据、跨供应商同�
   expect((await request('DELETE', '/models/' + uid)).status).toBe(400)
   expect((await request('POST', '/providers/openai/models:reconcile', { toAdd: [], toRemove: [uid] })).status).toBe(400)
   expect(backend.writes).toEqual([])
+})
+
+test('清理失效模型时保留三类默认模型和自定义项，重开后只移除其余失效预设', async ({ onTestFinished }) => {
+  const defaults = new Map([
+    ['feature.quick_assistant.model_id', 'openai::claude-sonnet-5-5'],
+    ['feature.translate.model_id', 'openai::gpt-4o-mini']
+  ])
+  const preference = vi.spyOn(preferences, 'getPreference').mockImplementation((key) => defaults.get(key) ?? null)
+  onTestFinished(() => preference.mockRestore())
+  const added = ['claude-sonnet-5-5', 'gpt-4o-mini', 'deepseek-v4-flash', 'my-vendor/custom']
+  const result = await request(
+    'POST',
+    '/models',
+    added.map((modelId) => ({ providerId: 'openai', modelId }))
+  )
+  expect(result.status).toBe(201)
+  const chat = 'openai::gpt-6.3-astra'
+  await setDefaultModelId(chat)
+  const saved = [chat, ...defaults.values(), 'openai::my-vendor/custom']
+  const cleaned = await request('POST', '/providers/openai/models:reconcile', {
+    toAdd: [],
+    toRemove: [...saved, 'openai::deepseek-v4-flash']
+  })
+  expect(cleaned.data).toMatchObject(saved.map((id) => ({ id })))
+  await open()
+  expect((await listModels()).filter((m) => m.providerId === 'openai').map((m) => m.id)).toEqual(saved)
+  expect(await getDefaultModelId()).toBe(chat)
+})
+
+test('New API 重开后区分未指定和已清空端点类型，不改写实际对话地址', async () => {
+  const id = 'new-api::sample'
+  const url = 'https://profile.invalid/v1'
+  backend.settings.models.push({ ...base, id, protocol: 'chat', endpoint: url, model: 'sample' })
+  await open()
+  expect((await getModel(id)).endpointTypes).toEqual([endpoint])
+  for (const endpointTypes of [[endpoint, 'openai-image-edit'], []]) {
+    const updated = await request('PATCH', '/models/' + id, { endpointTypes })
+    expect(updated.data).toMatchObject({ endpointTypes })
+    await open()
+    expect((await getModel(id)).endpointTypes).toEqual(endpointTypes)
+    expect(await getModelConfig(id)).toMatchObject({ protocol: 'chat', endpoint: url })
+  }
 })
 
 test('指定的首选协议不可用时拒绝新建，不得将凭据绑定到其他候选地址', async () => {

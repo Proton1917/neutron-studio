@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 pub struct UtilityRequests(Arc<Mutex<HashMap<String, CancellationToken>>>);
 
 impl UtilityRequests {
-    fn begin(&self, id: &str) -> Result<CancellationToken, String> {
+    pub(crate) fn begin(&self, id: &str) -> Result<CancellationToken, String> {
         let mut jobs = self.0.lock().unwrap();
         if id.is_empty() || jobs.contains_key(id) {
             return Err("请求标识为空或已有同名请求正在执行".into());
@@ -29,10 +29,14 @@ impl UtilityRequests {
         Ok(token)
     }
 
-    fn abort(&self, id: &str) {
+    pub(crate) fn abort(&self, id: &str) {
         if let Some(token) = self.0.lock().unwrap().get(id) {
             token.cancel();
         }
+    }
+
+    pub(crate) fn finish(&self, id: &str) {
+        self.0.lock().unwrap().remove(id);
     }
 }
 
@@ -91,7 +95,7 @@ async fn generate(
     let dir = crate::data_dir(&app)?;
     let mut model = input.model;
     model.tools = false;
-    let (client, key, model) = tokio::task::spawn_blocking(move || {
+    let (client, key, model) = crate::settings::read_provider(Duration::from_secs(30), move || {
         let saved = settings::load(&dir)?;
         validate_model(&model, &saved)?;
         let rules = store.record("preferences", "app.proxy.bypass_rules")?;
@@ -104,8 +108,7 @@ async fn generate(
         let key = settings::api_key(&dir, &model)?;
         Ok::<_, String>((client, key, model))
     })
-    .await
-    .map_err(|_| "读取模型设置中断")??;
+    .await?;
     let request = Request {
         model,
         system: input.system,
@@ -172,7 +175,7 @@ pub fn utility_text(
                 }
             } => result
         };
-        jobs.0.lock().unwrap().remove(&id);
+        jobs.finish(&id);
         let terminal = match result {
             Ok(reply) => UtilityEvent::Done {
                 text: reply.text,

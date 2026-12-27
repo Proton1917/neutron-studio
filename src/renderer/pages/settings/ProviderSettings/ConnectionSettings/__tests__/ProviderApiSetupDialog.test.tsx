@@ -216,20 +216,28 @@ describe('ProviderApiSetupDialog', () => {
 
   it('allows the model-loading dialog to close while the request is still pending', async () => {
     const onClose = vi.fn()
-    fetchResolvedProviderModelsMock.mockReturnValue(new Promise(() => {}))
+    const pending = Promise.withResolvers<{ models: Model[] }>()
+    fetchResolvedProviderModelsMock.mockReturnValueOnce(pending.promise)
 
-    render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={onClose} />)
+    const { unmount } = render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={onClose} />)
 
-    await waitFor(() => expect(fetchResolvedProviderModelsMock).toHaveBeenCalledWith('openai'))
+    await waitFor(() => expect(fetchResolvedProviderModelsMock).toHaveBeenCalledExactlyOnceWith('openai', true))
     const cancelButton = screen.getByRole('button', { name: 'settings.provider.api_setup.skip' })
     expect(cancelButton).toBeEnabled()
 
     fireEvent.click(cancelButton)
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    unmount()
+    await act(async () => pending.resolve({ models: [createModel('alpha')] }))
+    expect(createModelsMock).not.toHaveBeenCalled()
+    expect(checkApiMock).not.toHaveBeenCalled()
+    expect(enableProviderMock).not.toHaveBeenCalled()
   })
 
   it('requires a non-empty key, saves it explicitly, and leaves every model unselected', async () => {
+    const saved = Promise.withResolvers<void>()
+    updateApiKeysMock.mockReturnValueOnce(saved.promise)
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
 
     const heading = screen.getByRole('heading')
@@ -238,13 +246,22 @@ describe('ProviderApiSetupDialog', () => {
     const nextButton = screen.getByRole('button', { name: 'settings.provider.api_setup.next' })
     expect(nextButton).toBeDisabled()
 
-    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: 'sk-valid' } })
+    const input = 'form-placeholder'
+    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: input } })
+    expect(updateApiKeysMock).not.toHaveBeenCalled()
     fireEvent.click(nextButton)
 
+    await waitFor(() =>
+      expect(updateApiKeysMock).toHaveBeenCalledExactlyOnceWith([
+        { id: expect.any(String), key: input, isEnabled: true }
+      ])
+    )
+    expect(nextButton).toBeDisabled()
+    expect(fetchResolvedProviderModelsMock).not.toHaveBeenCalled()
+    await act(async () => saved.resolve())
     await screen.findAllByText('alpha')
     expect(screen.getByRole('heading', { name: /settings\.provider\.api_setup\.models_title/ })).toBeInTheDocument()
-    expect(updateApiKeysMock).toHaveBeenCalledWith([{ id: expect.any(String), key: 'sk-valid', isEnabled: true }])
-    expect(fetchResolvedProviderModelsMock).toHaveBeenCalledWith('openai')
+    expect(fetchResolvedProviderModelsMock).toHaveBeenCalledExactlyOnceWith('openai', true)
     expect(screen.getAllByLabelText('settings.provider.api_setup.select_model')).toHaveLength(2)
     expect(
       screen.getAllByLabelText('settings.provider.api_setup.select_model').every((item) => !item.matches(':checked'))
@@ -482,7 +499,40 @@ describe('ProviderApiSetupDialog', () => {
     storedApiKeysLoading = false
     rerender(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
 
-    await waitFor(() => expect(fetchResolvedProviderModelsMock).toHaveBeenCalledWith('openai'))
+    await waitFor(() => expect(fetchResolvedProviderModelsMock).toHaveBeenCalledExactlyOnceWith('openai', true))
+    await screen.findAllByText('alpha')
+    expect(updateApiKeysMock).not.toHaveBeenCalled()
+    expect(enableProviderMock).not.toHaveBeenCalled()
+  })
+
+  it('skipping setup while stored status is pending prevents a late model lookup during exit', async () => {
+    vi.useFakeTimers()
+    storedApiKeysLoading = true
+    const onClose = vi.fn()
+    const dialog = <ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={onClose} />
+    const { rerender } = render(dialog)
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.skip' }))
+    storedApiKeysLoading = false
+    rerender(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={onClose} />)
+    await act(async () => vi.advanceTimersByTime(DIALOG_UNMOUNT_DELAY_MS))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(fetchResolvedProviderModelsMock).not.toHaveBeenCalled()
+    expect(updateProviderMock).not.toHaveBeenCalled()
+  })
+
+  it('skipping setup while the provider change is pending prevents a late model lookup', async () => {
+    provider.isEnabled = true
+    const updated = Promise.withResolvers<void>()
+    updateProviderMock.mockReturnValueOnce(updated.promise)
+    const onClose = vi.fn()
+    const { unmount } = render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={onClose} />)
+    await waitFor(() => expect(updateProviderMock).toHaveBeenCalledExactlyOnceWith({ isEnabled: false }))
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.skip' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    unmount()
+    await act(async () => updated.resolve())
+    expect(fetchResolvedProviderModelsMock).not.toHaveBeenCalled()
+    expect(enableProviderMock).not.toHaveBeenCalled()
   })
 
   it('returns to key entry when the saved keys are all disabled', async () => {

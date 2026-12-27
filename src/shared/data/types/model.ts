@@ -403,6 +403,8 @@ export const ModelSchema = z.object({
   contextWindow: z.number().optional(),
   /** Maximum output tokens */
   maxOutputTokens: z.number().optional(),
+  /** False when the effective limit comes from the catalog and the request override is unset. */
+  hasCustomMaxOutputTokens: z.boolean().optional(),
   /** Maximum input tokens */
   maxInputTokens: z.number().optional(),
   /** Supported endpoint types */

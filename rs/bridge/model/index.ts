@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import * as z from 'zod'
 
 import { parseUniqueModelId, type ListedModels } from '@shared/data/types/model'
@@ -86,23 +86,51 @@ async function listModels(request: Listing): Promise<ListedModels> {
   return { models }
 }
 
-async function checkModel(input: Selection & { apiKeyOverride?: string; timeout?: number }) {
+async function checkModel(input: Selection & { apiKeyOverride?: string; timeout?: number; signal?: AbortSignal }) {
+  const { signal } = input
+  const deadline = Date.now() + (input.timeout ?? 15000)
+  signal?.throwIfAborted()
   const id = input.uniqueModelId ?? (input.assistantId && (await getAssistant(input.assistantId)).modelId)
   if (!id) throw new Error('请选择要检测的模型')
   const [config, model] = await Promise.all([getModelConfig(id), getModel(id)])
   const provider = await getProvider(model.providerId)
   const probe = configure(config, model, provider, { reasoningEffort: 'none' })
-  return invoke<{ latency: number }>('check_provider_model', {
-    model: probe.config,
-    apiKeyOverride: input.apiKeyOverride,
-    timeoutMs: input.timeout ?? 15000
-  })
+  signal?.throwIfAborted()
+  const timeoutMs = deadline - Date.now()
+  if (timeoutMs <= 0) throw new Error('检测模型超时，尚未发送请求。')
+  const requestId = crypto.randomUUID()
+  let abort: (() => void) | undefined
+  try {
+    return await new Promise<{ latency: number }>((resolve, reject) => {
+      abort = () => {
+        void invoke('cancel_provider_check', { requestId }).then(() => reject(signal?.reason), reject)
+      }
+      signal?.addEventListener('abort', abort, { once: true })
+      const reply = new Channel<{ Ok: { latency: number } } | { Err: string }>((result) => {
+        if (signal?.aborted) reject(signal.reason)
+        else if ('Err' in result) reject(new Error(result.Err))
+        else resolve(result.Ok)
+      })
+      void invoke('check_provider_model', {
+        model: probe.config,
+        apiKeyOverride: input.apiKeyOverride,
+        timeoutMs,
+        requestId,
+        reply
+      }).catch(reject)
+    })
+  } finally {
+    if (abort) signal?.removeEventListener('abort', abort)
+  }
 }
 
-export async function getOpenRouterRoutes(modelId: string) {
+export async function getOpenRouterRoutes(modelId: string, deadline = Date.now() + 15000) {
   const model = await getProviderConfig('openrouter')
-  const read = (kind: 'preset' | 'endpoints' | 'models', id?: string) =>
-    invoke<unknown>('list_provider_models', { model, source: { kind, id } })
+  const read = (kind: 'preset' | 'endpoints' | 'models', id?: string) => {
+    const timeoutMs = deadline - Date.now()
+    if (timeoutMs <= 0) throw new Error('获取模型路由超时')
+    return invoke<unknown>('list_provider_models', { model, source: { kind, id }, timeoutMs })
+  }
   const rows = z
     .array(z.object({ id: z.string(), endpoints: z.array(z.string()).nullish() }))
     .parse(await read('models'))

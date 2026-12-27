@@ -22,7 +22,9 @@ import type { DataRequest } from '@shared/data/api/types'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
 import type { Bridge } from '../contract'
+import { getPreference } from '../preferences'
 import { catalogEndpoints, projectModel, registry } from './catalog'
+import { toModelId } from './identity'
 import {
   createModel,
   createProvider,
@@ -103,10 +105,12 @@ async function apiKeys({ method, body, params }: DataRequest, id: string, keyId?
     return { keys: q.enabled ? keys.filter((k) => k.isEnabled) : keys }
   }
   return transact(async (s) => {
-    const keys = await keyViews(s, id)
     if (!keyId && method === 'PUT') {
       await replaceKeys(s, id, parse(ReplaceProviderApiKeysSchema, body).keys)
-    } else if (!keyId && method === 'POST') {
+      return provider(s, id)
+    }
+    const keys = await keyViews(s, id)
+    if (!keyId && method === 'POST') {
       await replaceKeys(s, id, [
         ...keys,
         { id: crypto.randomUUID(), isEnabled: true, ...parse(AddProviderApiKeySchema, body) }
@@ -120,17 +124,20 @@ async function apiKeys({ method, body, params }: DataRequest, id: string, keyId?
       await replaceKeys(s, id, next)
     } else throw new Error('不支持的密钥操作')
     return provider(s, id)
-  })
+  }, true)
 }
 
-async function providers(request: DataRequest, id?: string, path?: string) {
+async function providers(request: DataRequest & { readDeadline?: number }, id?: string, path?: string) {
   const { method, body, params } = request
   if (!id) {
     if (method === 'GET') {
       const { enabled } = parse(ListProvidersQuerySchema, params ?? {})
       return (await listProviders()).filter((p) => enabled === undefined || p.isEnabled === enabled)
     }
-    if (method === 'POST') return transact((s) => createProvider(s, parse(CreateProviderSchema, body)))
+    if (method === 'POST') {
+      const dto = parse(CreateProviderSchema, body)
+      return transact((s) => createProvider(s, dto), !!dto.apiKeys?.length)
+    }
     throw new Error('不支持的供应商操作')
   }
   if (!path) {
@@ -154,7 +161,19 @@ async function providers(request: DataRequest, id?: string, path?: string) {
     }
     return transact((s) => {
       provider(s, id)
-      removeModels(s, toRemove)
+      if (toRemove.length) {
+        const requested = new Set(toRemove)
+        const defaults = new Set([
+          getPreference('feature.quick_assistant.model_id'),
+          getPreference('feature.translate.model_id')
+        ])
+        const removable = configs(s, id)
+          .filter((row) => row.id !== s.settings.defaultModel && requested.has(toModelId(row)))
+          .map((row) => model(s, row))
+          .filter((item) => item.presetModelId && !defaults.has(item.id))
+          .map((item) => item.id)
+        removeModels(s, removable)
+      }
       for (const item of toAdd) createModel(s, item)
       return configs(s, id).map((m) => model(s, m))
     })
@@ -182,7 +201,8 @@ async function providers(request: DataRequest, id?: string, path?: string) {
       return (Array.isArray(ids) ? ids : [ids]).map((raw) => projectModel(p, raw))
     }
     const route = path?.match(/^models\/(.+)\/routes$/)
-    if (route && id === 'openrouter') return (await import('../model')).getOpenRouterRoutes(route[1])
+    if (route && id === 'openrouter')
+      return (await import('../model')).getOpenRouterRoutes(route[1], request.readDeadline)
     const image = path?.match(/^models\/(.+)\/image-generation-support$/)
     if (image) return registry.findModel(image[1])?.imageGeneration ?? null
   }

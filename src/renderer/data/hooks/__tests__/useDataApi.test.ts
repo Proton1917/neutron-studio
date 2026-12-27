@@ -437,6 +437,36 @@ describe('findMatchingInfiniteKeys', () => {
   })
 })
 
+describe('model picker cache invalidation', () => {
+  it.each(['/models', '/providers'])(
+    'drops an inactive %s list without fetching it until the next open',
+    async (path) => {
+      const { Wrapper, cache } = makeWrapper()
+      const { result: cfg } = renderHook(() => useSWRConfig(), { wrapper: Wrapper })
+      const key = [path, { enabled: true }]
+      let rows = ['before']
+      const fetchList = vi.fn(async () => rows)
+      const mount = () => renderHook(() => useSWR(key, fetchList, { dedupingInterval: 5000 }), { wrapper: Wrapper })
+      const picker = mount()
+      const active = renderHook(() => useSWR([path], () => rows).data, { wrapper: Wrapper })
+      await waitFor(() => expect(picker.result.current.data).toEqual(['before']))
+      expect(active.result.current).toEqual(['before'])
+      picker.unmount()
+      await invalidatePathPatterns(cache, cfg.current.mutate, ['/topics'])
+      expect(cache.get(unstable_serialize(key))?.data).toEqual(['before'])
+
+      rows = ['after']
+      await act(() => invalidatePathPatterns(cache, cfg.current.mutate, [path]))
+      expect(active.result.current).toEqual(['after'])
+      expect(fetchList).toHaveBeenCalledTimes(1)
+      const reopened = mount()
+      expect(reopened.result.current.data).not.toEqual(['before'])
+      await waitFor(() => expect(reopened.result.current.data).toEqual(['after']))
+      expect(fetchList).toHaveBeenCalledTimes(2)
+    }
+  )
+})
+
 describe('invalidatePathPatterns with live useSWRInfinite', () => {
   // These tests assert the end-to-end invariant: when we call
   // invalidatePathPatterns with a matching path, a live useSWRInfinite hook's

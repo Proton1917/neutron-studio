@@ -245,6 +245,7 @@ impl Engine {
         let mut tools = Vec::new();
         if answer.pro.is_none() {
             if model.tools
+                && model.max_tool_rounds > 0
                 && answer
                     .tool_names
                     .as_ref()
@@ -464,6 +465,62 @@ mod timing_tests;
 #[cfg(test)]
 mod setup_tests {
     use super::*;
+
+    #[test]
+    fn astra_distinguishes_disabled_local_tools_from_exhausted_replay() {
+        use crate::store::Store;
+        use std::{path::Path, sync::Arc};
+
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.context/tmp")
+            .join(uuid::Uuid::new_v4().to_string());
+        let engine = Engine::new(
+            Arc::new(Store::open(Path::new(":memory:")).unwrap()),
+            dir,
+            Default::default(),
+            |_| {},
+        );
+        let mut answer = Message {
+            role: Role::Assistant,
+            tool_names: Some(vec!["python_execute".into()]),
+            ..Default::default()
+        };
+        let mut model = ModelConfig {
+            model: "openai/gpt-6.3-astra".into(),
+            protocol: Protocol::OpenRouter,
+            effort: Some("pro".into()),
+            tools: true,
+            max_tool_rounds: 0,
+            ..Default::default()
+        };
+        let tools = |answer: &Message, model: &ModelConfig| {
+            let saved = Message {
+                model: Some(model.clone()),
+                ..answer.clone()
+            };
+            let (request, _) = engine
+                .request_for(&saved, model, Vec::new(), false)
+                .unwrap();
+            responses::build(&request, "").unwrap().body["tools"].clone()
+        };
+        let clock = serde_json::json!([{"type":"clock"}]);
+        assert_eq!(tools(&answer, &model), clock);
+        model.max_tool_rounds = 1;
+        answer.remaining_rounds = 1;
+        model.tools = false;
+        assert_eq!(tools(&answer, &model), clock);
+        model.tools = true;
+        let original = tools(&answer, &model);
+        assert_eq!(original[0]["name"], "python_execute");
+        assert_eq!(original[1]["type"], "clock");
+        answer.remaining_rounds = 0;
+        answer.rounds.push(Turn {
+            role: Role::Assistant,
+            raw: serde_json::json!({"output":[],"tools":original}),
+            ..Default::default()
+        });
+        assert_eq!(tools(&answer, &model), original);
+    }
 
     #[tokio::test]
     async fn stopping_while_credentials_are_unavailable_does_not_dispatch() {

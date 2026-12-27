@@ -229,7 +229,7 @@ export function GlassSelection({
   return (
     <Group
       ref={setGroupRef}
-      role={role}
+      {...(role && { role })}
       aria-label={label}
       className={cn(className, isMac && 'mac-glass-selection')}
       data-glass-selection={isMac ? orientation : undefined}
