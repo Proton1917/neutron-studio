@@ -1,6 +1,6 @@
 //! Original renderer message operations, backed by the same tree and checkpoints as the engine.
 use super::{DbResult, Invalid, Store, messages::insert, search::searchable_text, view::project};
-use crate::model::{Attachment, Message, ModelConfig, Role, Segment, Status, Usage};
+use crate::model::{Attachment, Message, ModelConfig, Role, Segment, Status, Usage, UsageModel};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -580,6 +580,8 @@ impl Store {
             created_at: i64,
             usage: Usage,
             round_usage: Vec<Usage>,
+            #[serde(default)]
+            summary_models: std::collections::BTreeMap<usize, UsageModel>,
             timings: Option<crate::model::MessageTimings>,
             model: Option<ModelConfig>,
         }
@@ -602,6 +604,9 @@ impl Store {
                     "usage":m.usage,"roundUsage":m.round_usage,
                     "configId":model.id,"modelId":model.model,"name":model.name,"protocol":model.protocol
                 });
+                if !m.summary_models.is_empty() {
+                    entry["summaryModels"] = json!(m.summary_models);
+                }
                 if let Some(timings) = m.timings {
                     entry["roundTimings"] = json!(timings.rounds);
                 }

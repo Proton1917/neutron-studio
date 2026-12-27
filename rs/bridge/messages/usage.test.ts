@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 
 import { AiUsageRecordEntrySchema } from '@shared/data/types/aiUsageRecord'
 
-import { entries, stats, timeline } from './usage'
+import { entries, list, stats, timeline } from './usage'
 
 const usage = { input: 10, output: 2, cached: 3, reasoning: 1, cost: 0.25 }
 const when = new Date('2026-11-01T00:00:00Z').valueOf()
@@ -66,4 +66,38 @@ test('时间线按整个区间排名并分开无报价和实际金额，人民�
   expect(result.costTotals).toEqual([{ currency: 'USD', total: 0.5 }])
   expect(result.dailyCosts).toHaveLength(1)
   expect(stats(rows, { ...query, currency: 'CNY' }).totals.totalCost).toBe(0)
+})
+
+test('阶段摘要按实际回执归属快速模型，区分零费用和未报价', () => {
+  const quick = { id: 'rs-provider/scope/other::fast', model: 'fast', name: 'Quick', protocol: 'chat' as const }
+  const items = entries([
+    {
+      ...question,
+      roundUsage: [usage, { ...usage, cost: null }, usage, { ...usage, cost: 0 }],
+      summaryModels: { 1: quick, 3: quick }
+    }
+  ])
+  expect(items[1]).toMatchObject({
+    providerId: 'other',
+    modelId: 'fast',
+    modelName: 'Quick',
+    cost: null,
+    costSource: null
+  })
+  expect(items[3]).toMatchObject({ cost: 0, costSource: 'provider', costCurrency: 'USD' })
+  const result = stats(items, { ...query, limit: 2 })
+  expect(result.buckets).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ providerId: 'openrouter', modelId: 'flash', requestCount: 2, totalCost: 0.5 }),
+      expect.objectContaining({ providerId: 'other', modelId: 'fast', requestCount: 2, unpricedRequestCount: 1 })
+    ])
+  )
+  const filtered = list(items, {
+    providerId: 'other',
+    sortBy: 'cost',
+    costCurrency: 'USD',
+    sortOrder: 'asc',
+    limit: 10
+  })
+  expect(filtered.items.map((row) => row.cost)).toEqual([0])
 })

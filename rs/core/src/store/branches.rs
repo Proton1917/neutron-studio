@@ -201,6 +201,7 @@ pub(super) fn copy_branch_tx(
         item.group_id = None;
         item.usage = Default::default();
         item.round_usage.clear();
+        item.summary_models.clear();
         if item.status.is_active() {
             item.status = Status::Error;
             item.error = Some("原回答仍在生成，已复制保存的进度".into());

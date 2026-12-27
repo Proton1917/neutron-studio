@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     engine::timing,
-    model::{Completion, Delta, Message, Request, Segment, Status, Usage},
+    model::{Completion, Delta, Message, Request, Segment, Status, Usage, UsageModel},
     transport::TransportError,
 };
 
@@ -32,6 +32,7 @@ struct Active {
     saw_reasoning: bool,
     usage: watch::Receiver<Option<Usage>>,
     recorded: Option<(usize, Usage)>,
+    summary_model: Option<UsageModel>,
 }
 
 impl Active {
@@ -114,6 +115,13 @@ where
     let initial_usage = answer.usage;
     let prior_rounds = answer.round_usage.len();
     let initial_ledger = session.coord.ledger.clone();
+    let charge = |session: &mut Session, msg: &Message, round: usize| {
+        let model = msg
+            .summary_models
+            .get(&round)
+            .map_or(&request.model.model, |m| &m.model);
+        session.charge(msg.round_usage[round], model);
+    };
     let record = |session: &mut Session, msg: &mut Message, job: Job, child: &mut Active| {
         child.sample(session);
         let Some(usage) = *child.usage.borrow() else {
@@ -131,16 +139,20 @@ where
             msg.round_usage[round] = usage;
             msg.usage = initial_usage;
             session.coord.ledger.restore_usage(&initial_ledger);
-            for &receipt in &msg.round_usage[prior_rounds..] {
-                msg.usage += receipt;
-                session.charge(receipt, &request.model.model);
+            for index in prior_rounds..msg.round_usage.len() {
+                msg.usage += msg.round_usage[index];
+                charge(session, msg, index);
             }
         } else {
-            child.recorded = Some((msg.round_usage.len(), *subtotal));
+            let index = msg.round_usage.len();
+            child.recorded = Some((index, *subtotal));
+            if let Some(model) = child.summary_model.take() {
+                msg.summary_models.insert(index, model);
+            }
             *subtotal += usage;
             msg.round_usage.push(usage);
             msg.usage += usage;
-            session.charge(usage, &request.model.model);
+            charge(session, msg, index);
         }
     };
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -214,6 +226,15 @@ where
                         saw_reasoning: false,
                         usage,
                         recorded: None,
+                        summary_model: match (&job, &next_request) {
+                            (Job::Summary(_), Ok(req)) => Some(UsageModel {
+                                id: req.model.id.clone(),
+                                model: req.model.model.clone(),
+                                name: req.model.name.clone(),
+                                protocol: req.model.protocol,
+                            }),
+                            _ => None,
+                        },
                     },
                 );
                 let sender = tx.clone();

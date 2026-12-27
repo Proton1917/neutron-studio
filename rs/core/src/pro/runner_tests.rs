@@ -1034,7 +1034,10 @@ async fn sqlite_reopen_between_exploration_and_summary_does_not_reissue_routes()
         role: Role::Assistant,
         model: Some(req.model.clone()),
         status: Status::Streaming,
-        pro: Some(json!({})),
+        pro: Some(json!({"summaryModel":{
+            "id":"quick-provider::light", "name":"Quick", "model":"light", "protocol":"chat",
+            "endpoint":"https://summary.invalid/v1", "options":{"temperature":0.5}
+        }})),
         ..Default::default()
     };
     store
@@ -1108,6 +1111,7 @@ async fn sqlite_reopen_between_exploration_and_summary_does_not_reissue_routes()
         |req, _, mut sink| async move {
             if req.tools.is_empty() {
                 assert_eq!(req.turns.len(), 1);
+                assert_eq!(req.model.model, "light");
                 sink(Delta::Usage(receipt))?;
                 return std::future::pending().await;
             }
@@ -1160,6 +1164,13 @@ async fn sqlite_reopen_between_exploration_and_summary_does_not_reissue_routes()
     assert_eq!(branch[1].usage.cost, Some(0.25));
     assert_eq!(branch[1].round_usage.len(), 8);
     assert_eq!(branch[1].pro.as_ref().unwrap()["summaryUsage"]["input"], 18);
+    let rows = store.usage_records(None, None, Some("a")).unwrap();
+    let summary =
+        json!({"id":"quick-provider::light","name":"Quick","model":"light","protocol":"chat"});
+    assert_eq!(rows[0]["summaryModels"], json!({"5":summary, "6":summary}));
+    assert_eq!(rows[0]["roundUsage"][5]["cost"], 0.125);
+    assert!(rows[0]["roundUsage"][6]["cost"].is_null());
+    assert!(!rows[0].to_string().contains("summary.invalid"));
     // On the same branch a continuation reconstructs its own synthesis prompt.
     assert_eq!(recovery::history(&branch, &input().model).unwrap().len(), 1);
     branch.push(Message {

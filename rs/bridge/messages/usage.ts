@@ -17,7 +17,7 @@ import {
 import type { AiUsageRecordEntry as Entry } from '@shared/data/types/aiUsageRecord'
 import type { Currency } from '@shared/data/types/model'
 
-import type { Protocol, RoundTiming, Usage } from '../../src/types'
+import type { ModelConfig, Protocol, RoundTiming, Usage } from '../../src/types'
 import type { DataHandler } from '../contract'
 import { generationMs } from '../projection/timing'
 import { providerId } from '../providers/identity'
@@ -34,6 +34,7 @@ interface Receipt {
   protocol: Protocol
   usage: Usage
   roundUsage: Usage[]
+  summaryModels?: Record<number, Pick<ModelConfig, 'id' | 'model' | 'name' | 'protocol'>>
   roundTimings?: (RoundTiming | null)[]
 }
 
@@ -49,9 +50,10 @@ export function entries(receipts: Receipt[], from?: number, to?: number): Entry[
   const rows: Entry[] = []
   for (const receipt of receipts) {
     const { configId, modelId, protocol, sourceId, sourceName, id, roundUsage } = receipt
-    const provider = providerId({ id: configId, model: modelId, protocol })
+    const primary = { id: configId, model: modelId, protocol, name: receipt.name }
     const rounds = roundUsage.length ? roundUsage : [receipt.usage]
     rounds.forEach(({ input, output, cached, reasoning, cost }, i) => {
+      const model = receipt.summaryModels?.[i] ?? primary
       const timing = receipt.roundTimings?.[i]
       const completedAt = timing?.completedAt ?? receipt.createdAt
       if ((from != null && completedAt < from) || (to != null && completedAt > to)) return
@@ -63,9 +65,9 @@ export function entries(receipts: Receipt[], from?: number, to?: number): Entry[
         modality: 'language',
         messageId: id,
         messageKind: 'chat',
-        modelId: modelId || null,
-        modelName: receipt.name || null,
-        providerId: provider,
+        modelId: model.model || null,
+        modelName: model.name || null,
+        providerId: providerId(model),
         providerName: null,
         sourceType: sourceId === '__unlinked__' ? null : 'assistant',
         sourceId: sourceId === '__unlinked__' ? null : sourceId,

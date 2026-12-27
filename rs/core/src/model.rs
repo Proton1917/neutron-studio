@@ -1,6 +1,7 @@
 //! Types shared by the durable conversation tree and protocol adapters.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +79,14 @@ pub struct Usage {
     pub reasoning: u64,
     pub cached: u64,
     pub cost: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsageModel {
+    pub id: String,
+    pub model: String,
+    pub name: String,
+    pub protocol: Protocol,
 }
 
 impl std::ops::AddAssign for Usage {
@@ -306,6 +315,9 @@ pub struct Message {
     pub finish_reason: Option<String>,
     pub usage: Usage,
     pub round_usage: Vec<Usage>,
+    /// Keyed by receipt index, since summaries can finish between two route calls.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub summary_models: BTreeMap<usize, UsageModel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timings: Option<MessageTimings>,
     pub remaining_rounds: u32,

@@ -882,6 +882,15 @@ fn branch_copy_is_an_independent_snapshot_without_a_live_job_or_duplicate_usage(
     a.status = Status::Running;
     a.usage.input = 123;
     a.round_usage.push(a.usage);
+    a.summary_models.insert(
+        0,
+        crate::model::UsageModel {
+            id: "quick::light".into(),
+            model: "light".into(),
+            name: "Quick".into(),
+            protocol: crate::model::Protocol::Chat,
+        },
+    );
     a.attempt_id = "original".into();
     a.group_id = Some("parallel".into());
     a.segments.push(Segment::Tool {
@@ -926,6 +935,7 @@ fn branch_copy_is_an_independent_snapshot_without_a_live_job_or_duplicate_usage(
     assert!(items[1].group_id.is_none() && items[1].attempt_id.is_empty());
     assert_eq!(items[1].usage, Usage::default());
     assert!(items[1].round_usage.is_empty());
+    assert!(items[1].summary_models.is_empty());
     assert_eq!(db.search("文稿.txt").unwrap().len(), 2);
     db.delete_topic("default").unwrap();
     assert_eq!(db.path(&items[1].id).unwrap(), items);
