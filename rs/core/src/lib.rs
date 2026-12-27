@@ -11,6 +11,9 @@ pub mod python;
 pub mod recovery;
 pub mod responses;
 pub mod settings;
+/// Term parsing and Markdown excerpts shared with the desktop storage API.
+#[path = "../../../native/storage-ops/src/snippet.rs"]
+pub mod snippet;
 pub mod store;
 pub mod xai;
 pub use provider::invoke as invoke_model;

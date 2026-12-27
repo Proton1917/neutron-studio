@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { omit } from 'es-toolkit'
 
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -78,13 +79,11 @@ export function requireRow<T extends { id: string; deletedAt?: string }>(rows: T
 }
 
 export function assistantMeta(row: Assistant): AssistantMeta {
-  const { id, name, prompt, createdAt, modelName, ...meta } = row
-  return meta
+  return omit(row, ['id', 'name', 'prompt', 'createdAt', 'modelName'])
 }
 
 export function topicMeta(row: Topic): TopicMeta {
-  const { id, name, assistantId, activeNodeId, lastActivityAt, ...meta } = row
-  return meta
+  return omit(row, ['id', 'name', 'assistantId', 'activeNodeId', 'lastActivityAt'])
 }
 
 export function projectTopic(row: RowTopic, meta: TopicMeta): Topic {
@@ -216,8 +215,21 @@ export async function readCatalog(seedModel?: UniqueModelId): Promise<Catalog> {
 
 export async function snapshot(seedModel?: UniqueModelId): Promise<Catalog> {
   // Reordering and prompt edits work on a private copy until SQLite accepts the transaction.
-  const { topics, ...others } = await readCatalog(seedModel)
-  return { ...structuredClone(others), topics: topics.map((t) => ({ ...t })) }
+  const db = await readCatalog(seedModel)
+  return {
+    topics: db.topics.map((t) => ({ ...t })),
+    assistants: db.assistants.map((a) => ({
+      ...a,
+      settings: { ...a.settings, customParameters: a.settings.customParameters.map((p) => ({ ...p })) },
+      mcpServerIds: [...a.mcpServerIds],
+      knowledgeBaseIds: [...a.knowledgeBaseIds]
+    })),
+    pins: db.pins.map((p) => ({ ...p })),
+    groups: db.groups.map((g) => ({ ...g })),
+    prompts: db.prompts.map((p) => ({ ...p })),
+    tags: db.tags.map((t) => ({ ...t, entities: t.entities.map((e) => ({ ...e })) })),
+    bindings: Object.fromEntries(Object.entries(db.bindings).map(([key, ids]) => [key, [...ids]]))
+  }
 }
 
 // Coalesce callers from the same synchronous refresh, never a later checkpoint or clock event.

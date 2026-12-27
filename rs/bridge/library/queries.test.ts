@@ -80,3 +80,32 @@ describe('原版对话列表', () => {
     expect(key > 'a0' && key < 'a1').toBe(true)
   })
 })
+
+it('逐页读取跨越置顶区，切换排序、改名、归档及恢复后不复用旧位置', () => {
+  const db = fixture()
+  const page = (cursor?: string) => listTopics(db, { limit: 1, cursor })
+  const first = page()
+  expect(first.items[0].id).toBe('pinned')
+  expect(first.nextCursor).toBe('entity:')
+  first.items[0].name = '未提交的修改'
+  expect(page().items[0].name).toBe('置顶')
+  const second = page(first.nextCursor)
+  expect(second.items[0].id).toBe('alpha')
+  expect(page(second.nextCursor).items[0].id).toBe('beta')
+  expect(listTopics(db, { sortBy: 'lastActivityAt' }).items.map((t) => t.id)).toEqual([
+    'pinned',
+    'beta',
+    'alpha',
+    'loose'
+  ])
+  db.topics = db.topics.map((t) => (t.id === 'alpha' ? { ...t, name: '百分数%: 题', deletedAt: stamp } : t))
+  expect(listTopics(db, { inTrash: true, q: '%:' }).items.map((t) => t.id)).toEqual(['alpha'])
+  expect(page(first.nextCursor).items[0].id).toBe('beta')
+  db.topics = db.topics.map((t) => (t.id === 'alpha' ? { ...t, deletedAt: undefined } : t))
+  db.pins = []
+  const restored = listTopics(db, { ids: ['pinned', 'alpha'], limit: 1 })
+  expect(restored.items[0].name).toBe('百分数%: 题')
+  expect(listTopics(db, { cursor: restored.nextCursor, ids: ['pinned', 'alpha'] }).items.map((t) => t.id)).toEqual([
+    'pinned'
+  ])
+})

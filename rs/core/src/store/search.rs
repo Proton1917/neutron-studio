@@ -1,8 +1,12 @@
-use super::{Invalid, Store};
-use crate::model::{Message, Segment};
-use rusqlite::{OptionalExtension, params};
-use serde::Serialize;
-use std::cmp::Reverse;
+use super::{DbResult, Invalid, Store};
+use crate::{
+    model::{Message, Segment},
+    snippet as text,
+};
+use regex::Regex;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::{borrow::Cow, cmp::Reverse};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +27,7 @@ pub(super) fn searchable_text(message: &Message) -> String {
                 parts.push(call.name.as_str());
                 parts.extend(result.as_deref());
             }
-            Segment::Notice { .. } => {}
+            Segment::Notice { text } => parts.push(text),
         }
     }
     parts.extend(
@@ -32,7 +36,67 @@ pub(super) fn searchable_text(message: &Message) -> String {
             .iter()
             .map(|attachment| attachment.name.as_str()),
     );
+    parts.extend(
+        message
+            .translations
+            .iter()
+            .filter_map(|p| p["data"]["content"].as_str()),
+    );
+    parts.extend(message.error.as_deref());
     parts.join("\n")
+}
+
+// The broad index also contains tool results, filenames and reasoning. Only display parts
+// participate in the renderer's message search, matching MessageService.search.
+#[derive(Deserialize)]
+struct DisplayPart<'a> {
+    kind: &'a str,
+    #[serde(default, borrow)]
+    text: Cow<'a, str>,
+}
+
+#[derive(Deserialize)]
+struct Document<'a> {
+    #[serde(borrow)]
+    segments: Vec<DisplayPart<'a>>,
+    #[serde(default)]
+    translations: Vec<serde_json::Value>,
+    error: Option<String>,
+}
+
+fn excerpt(payload: &[u8], terms: &[Regex]) -> DbResult<Option<String>> {
+    let doc: Document = serde_json::from_slice(payload)?;
+    let mut body = String::new();
+    let mut contiguous = false;
+    for segment in &doc.segments {
+        if segment.kind == "text" {
+            if !body.is_empty() && !contiguous {
+                body.push(' ');
+            }
+            body.push_str(&segment.text);
+        }
+        contiguous = segment.kind == "text";
+    }
+    for extra in doc
+        .segments
+        .iter()
+        .filter(|s| s.kind == "notice")
+        .map(|s| s.text.as_ref())
+        .chain(
+            doc.translations
+                .iter()
+                .filter_map(|p| p["data"]["content"].as_str()),
+        )
+        .chain(doc.error.as_deref())
+    {
+        if !body.is_empty() {
+            body.push(' ');
+        }
+        body.push_str(extra);
+    }
+    let plain = text::strip_markdown_formatting(&body);
+    Ok(text::matches_all_regexes(&plain, terms)
+        .then(|| text::build_search_snippet_from_plain(&plain, terms)))
 }
 
 // instr(blob) gives a byte offset. SQLite substr(text) truncates at embedded NULs.
@@ -93,7 +157,7 @@ impl Store {
                     },
                     topic_id: row.get(0)?,
                     message_id,
-                    snippet: snippet(body,pos,width),
+                    snippet: snippet(body, pos, width),
                 };
                 let order: (i64, i64, bool, i64) =
                     (stamp, row.get(3)?, hit.message_id.is_none(), seq);
@@ -117,51 +181,317 @@ impl Store {
         if query.is_empty() || !(1..=1000).contains(&limit) {
             return Err("搜索词或每页条数无效".into());
         }
-        self.read(|db|{
-            let tx=db.unchecked_transaction()?;
-            let pattern=query.to_ascii_lowercase();
-            let needle=pattern.as_bytes();
-            let fold=query.bytes().any(|b|b.is_ascii_alphabetic());
-            let width=query.chars().count()+96;
-            let scope=if topic_id.is_some() {"m.topic_id=?3"} else {"?3 IS NULL"};
+        let terms = text::split_keywords_to_terms(query);
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        // SQLite lower() only folds ASCII. An uncased span can still narrow mixed-language searches.
+        let pattern = terms
+            .iter()
+            .flat_map(|term| {
+                term.split(|c: char| !c.is_ascii() && (c.is_uppercase() || c.is_lowercase()))
+            })
+            .filter(|part| !part.trim().is_empty())
+            .max_by_key(|part| part.len());
+        let matches = text::compile_substring_regexes(&terms);
+        if matches.len() != terms.len() {
+            return Err("搜索关键词过长".into());
+        }
+        self.read(|db| {
+            let tx = db.unchecked_transaction()?;
+            let needle = pattern.map(str::as_bytes);
+            let fold = needle.is_some_and(|bytes| bytes.iter().any(u8::is_ascii_alphabetic));
+            let scope = if topic_id.is_some() { "m.topic_id=?3" } else { "?3 IS NULL" };
+            let prefilter = if needle.is_some() {
+                "AND instr(CAST(CASE WHEN ?2 THEN lower(m.searchable_text) ELSE m.searchable_text END AS BLOB),?1)>0"
+            } else { "" };
             // Scan searchable text first and use the timestamp index only for actual matches.
-            let source=format!(
+            let source = format!(
                 "FROM message m CROSS JOIN topic t ON t.id=m.topic_id
                  CROSS JOIN message d INDEXED BY message_timestamp_idx ON d.id=m.id
                  WHERE {scope} AND t.archived=0 AND (d.payload ->> '$.createdAt')>=?4
-                 AND instr(CAST(CASE WHEN ?2 THEN lower(m.searchable_text) ELSE m.searchable_text END AS BLOB),?1)>0"
+                 {prefilter}"
             );
-            let before=if let Some(id)=cursor {
-                Some(tx.query_row(
-                    &format!("SELECT d.payload ->> '$.createdAt' {source} AND m.id=?5"),
-                    params![needle,fold,topic_id,from,id],|row|row.get::<_,i64>(0),
-                ).optional()?.ok_or(Invalid("消息搜索结果已更新，请重新搜索"))?)
-            } else {None};
-            let mut hits=Vec::with_capacity(limit+1);
+            let before = if let Some(id) = cursor {
+                let mut cursor_query = tx.prepare_cached(
+                    &format!("SELECT d.payload ->> '$.createdAt',m.payload {source} AND m.id=?5"))?;
+                let mut result = cursor_query.query(params![needle, fold, topic_id, from, id])?;
+                let stale = || Invalid("消息搜索结果已更新，请重新搜索");
+                let row = result.next()?.ok_or_else(stale)?;
+                excerpt(row.get_ref(1)?.as_bytes().map_err(rusqlite::Error::from)?, &matches)?.ok_or_else(stale)?;
+                Some(row.get::<_,i64>(0)?)
+            } else {
+                None
+            };
+            let mut hits = Vec::with_capacity(limit + 1);
             {
-                let mut stmt=tx.prepare_cached(&format!(
+                // Sort IDs only. Hidden and Markdown-only matches must not consume a page slot.
+                let mut stmt = tx.prepare_cached(&format!(
                     "SELECT m.rowid,m.id,d.payload ->> '$.createdAt' AS stamp {source}
                      AND (?6 IS NULL OR stamp<?6 OR (stamp=?6 AND m.id>?5))
-                     ORDER BY stamp DESC,m.id ASC LIMIT ?7"
+                     ORDER BY stamp DESC,m.id ASC"
                 ))?;
-                let mut rows=stmt.query(params![needle,fold,topic_id,from,cursor,before,limit as i64 + 1])?;
-                let mut detail=tx.prepare_cached(
-                    "SELECT topic_id,role,searchable_text,
-                       instr(CAST(CASE WHEN ?2 THEN lower(searchable_text) ELSE searchable_text END AS BLOB),?1)
-                     FROM message WHERE rowid=?3",
-                )?;
-                while let Some(row)=rows.next()? {
-                    let mut match_rows=detail.query(params![needle,fold,row.get::<_,i64>(0)?])?;
-                    let m=match_rows.next()?.ok_or(Invalid("找不到匹配的消息"))?;
-                    let body=m.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
-                    hits.push(SearchHit{
-                        topic_id:m.get(0)?,message_id:Some(row.get(1)?),role:Some(m.get(1)?),
-                        created_at:row.get(2)?,snippet:snippet(body,m.get(3)?,width),
+                let mut rows = stmt.query(params![needle, fold, topic_id, from, cursor, before])?;
+                // Without a safe SQL fragment, test the index text before reading large checkpoints.
+                let mut unicode_scan = needle.is_none()
+                    .then(|| tx.prepare_cached("SELECT searchable_text FROM message WHERE rowid=?1")).transpose()?;
+                let mut detail = tx.prepare_cached("SELECT topic_id,role,payload FROM message WHERE rowid=?1")?;
+                while let Some(row) = rows.next()? {
+                    let seq = row.get::<_,i64>(0)?;
+                    if let Some(index) = &mut unicode_scan
+                        && !index.query_row([seq], |raw| {
+                            let value = raw.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                            Ok(text::matches_all_regexes(value,&matches))
+                        })? { continue; }
+                    let mut match_rows = detail.query([seq])?;
+                    let m = match_rows.next()?.ok_or(Invalid("找不到匹配的消息"))?;
+                    let payload = m.get_ref(2)?.as_bytes().map_err(rusqlite::Error::from)?;
+                    let Some(snippet) = excerpt(payload,&matches)? else { continue; };
+                    hits.push(SearchHit {
+                        topic_id: m.get(0)?,
+                        message_id: Some(row.get(1)?),
+                        role: Some(m.get(1)?),
+                        created_at: row.get(2)?,
+                        snippet,
                     });
+                    if hits.len()>limit { break; }
                 }
             }
             tx.commit()?;
             Ok(hits)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Role;
+    use std::path::Path;
+
+    #[test]
+    #[ignore = "measure 10,000-message search on demand"]
+    fn ten_thousand_message_search() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        db.write(|tx| {
+            for n in 0..10_000 {
+                let label = if n % 100 == 0 {
+                    "OpenRouter Σ Π ΔΕΛΤΑ"
+                } else {
+                    "Local"
+                };
+                let msg = Message {
+                    id: format!("m{n:05}"),
+                    topic_id: "default".into(),
+                    role: Role::Assistant,
+                    created_at: n,
+                    segments: vec![
+                        Segment::Thinking {
+                            text: "尝试分割与合并".into(),
+                        },
+                        Segment::Text {
+                            text: format!(
+                                "第 {n} 轮。{label} 逐一比较排列，最少需要 **7 个矩形**。"
+                            ),
+                        },
+                    ],
+                    ..Default::default()
+                };
+                super::super::messages::insert(tx, &msg)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        for query in [
+            "矩",
+            "矩形",
+            "OPENROUTER",
+            "第 9999 轮",
+            "不存在",
+            "OpenRouter 矩形",
+            "排列 矩形",
+            "\"7 个矩形\"",
+            "Σ",
+            "ΔΕΛΤΑ",
+            "Π OpenRouter",
+            "Ж",
+        ] {
+            let mut us = Vec::new();
+            let mut count = 0;
+            for _ in 0..11 {
+                let start = std::time::Instant::now();
+                count = db.search_page(query, None, 0, None, 50).unwrap().len();
+                us.push(start.elapsed().as_micros());
+            }
+            us.sort_unstable();
+            println!(
+                "search_page {query:?}: {count} results incl. lookahead, median {} us",
+                us[5]
+            );
+        }
+    }
+
+    #[test]
+    fn unicode_case_folding_is_not_lost_in_the_sql_prefilter() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let message = Message {
+            id: "unicode".into(),
+            topic_id: "default".into(),
+            segments: vec![Segment::Text {
+                text: "Σ Π ΤΕΛΟΣ МИР AlphaΣ Μήλο e\u{301}cole 词".into(),
+            }],
+            ..Default::default()
+        };
+        let answer = Message {
+            id: "reply".into(),
+            topic_id: "default".into(),
+            parent_id: Some("unicode".into()),
+            role: Role::Assistant,
+            segments: vec![Segment::Text { text: "Π".into() }],
+            created_at: 1,
+            ..Default::default()
+        };
+        db.begin(Some(&message), &[answer]).unwrap();
+        for query in [
+            "Σ",
+            "σ",
+            "ς",
+            "Π",
+            "π",
+            "ΤΕΛΟΣ",
+            "τελοσ",
+            "τελος",
+            "МИР",
+            "мИр",
+            "Alphaσ",
+            "μήλο",
+            "E\u{301}COLE",
+            "词 Π",
+        ] {
+            let hits = db.search_page(query, None, 0, None, 5).unwrap();
+            assert!(
+                hits.iter()
+                    .any(|h| h.message_id.as_deref() == Some("unicode")),
+                "{query}"
+            );
+        }
+        let page = db.search_page("π", None, 0, Some("reply"), 1).unwrap();
+        assert_eq!(page[0].message_id.as_deref(), Some("unicode"));
+        assert!(db.search_page("Π 终", None, 0, None, 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn content_search_matches_all_visible_terms_and_pages_past_false_candidates() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        db.write(|tx| {
+            for (n, text) in [
+                "第 1 轮的 **矩形** 排列约束",
+                "求最少矩形数",
+                "排列完成再分割矩形",
+                "查看[图形](https://docs.invalid/排列)的矩形",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let msg = Message {
+                    id: format!("a{n}"),
+                    topic_id: "default".into(),
+                    role: Role::Assistant,
+                    created_at: n as i64,
+                    segments: vec![
+                        Segment::Thinking {
+                            text: "隐藏思考 矩形 排列".into(),
+                        },
+                        Segment::Text {
+                            text: (*text).into(),
+                        },
+                    ],
+                    ..Default::default()
+                };
+                super::super::messages::insert(tx, &msg)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        for query in ["矩形 排列", "排列 矩形"] {
+            let page = db.search_page(query, None, 0, None, 1).unwrap();
+            assert_eq!(page.len(), 2);
+            assert_eq!(page[0].message_id.as_deref(), Some("a2"));
+            assert_eq!(page[1].snippet, "第 1 轮的 矩形 排列约束");
+            let older = db.search_page(query, None, 0, Some("a2"), 1).unwrap();
+            assert_eq!(older[0].message_id.as_deref(), Some("a0"));
+            assert!(db.search_page(query, None, 0, Some("a1"), 1).is_err());
+        }
+        let phrase = db.search_page("\"最少矩形数\"", None, 0, None, 1).unwrap();
+        assert_eq!(phrase[0].snippet, "求最少矩形数");
+        assert!(
+            db.search_page("隐藏思考", None, 0, None, 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(db.search_page("''", None, 0, None, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn paged_content_uses_the_last_matching_id_and_respects_ties_archives_and_scope() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let archived = db.create_topic("default", "100%_OK").unwrap();
+        let add = |topic_id: &str, id: &str, stamp: i64| {
+            let user = Message {
+                id: format!("question-{id}"),
+                topic_id: topic_id.to_owned(),
+                ..Default::default()
+            };
+            let reply = Message {
+                id: id.to_owned(),
+                parent_id: Some(user.id.clone()),
+                topic_id: topic_id.to_owned(),
+                role: Role::Assistant,
+                created_at: stamp,
+                segments: vec![Segment::Text {
+                    text: format!("{}\0📐100%_OK", "数学".repeat(100)),
+                }],
+                ..Default::default()
+            };
+            db.begin(Some(&user), &[reply]).unwrap();
+        };
+        add("default", "b", 50);
+        add("default", "c", 40);
+        add("default", "a", 50);
+        add(&archived.id, "d", 60);
+        db.archive_topic(&archived.id, true).unwrap();
+        let ids = |rows: Vec<SearchHit>| {
+            rows.into_iter()
+                .map(|r| r.message_id.unwrap())
+                .collect::<Vec<_>>()
+        };
+        let first = db.search_page("100%_ok", None, 0, None, 1).unwrap();
+        assert!(first[0].snippet.ends_with("📐100%_OK"));
+        assert_eq!(ids(first), ["a", "b"]);
+        assert_eq!(
+            ids(db.search_page("100%_ok", None, 0, Some("a"), 1).unwrap()),
+            ["b", "c"]
+        );
+        assert_eq!(
+            ids(db
+                .search_page("100%_ok", Some("default"), 50, None, 5)
+                .unwrap()),
+            ["a", "b"]
+        );
+        assert!(db.search_page("100%_ok", None, 0, Some("d"), 1).is_err());
+        assert!(db.search_page("其他关键词", None, 0, Some("a"), 1).is_err());
+        db.archive_topic(&archived.id, false).unwrap();
+        assert_eq!(
+            ids(db
+                .search_page("100%_ok", Some(&archived.id), 0, None, 2)
+                .unwrap()),
+            ["d"]
+        );
+        assert_eq!(
+            ids(db.search_page("100%_ok", None, 0, None, 3).unwrap()),
+            ["d", "a", "b", "c"]
+        );
+        db.delete_message("a").unwrap();
+        assert!(db.search_page("100%_ok", None, 0, Some("a"), 1).is_err());
     }
 }

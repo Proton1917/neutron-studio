@@ -17,7 +17,7 @@ it('旧 RS 资料只在首次补齐模型，新建后保留话题自己的模型
   mockIPC((command, payload) => {
     if (command === 'library_index')
       return {
-        records: structuredClone(records),
+        records: { ...records },
         assistants: [{ id: 'default', name: '数学家', prompt: '仅本地使用', createdAt: now }],
         topics: ['math', 'attachment', 'cleared'].map((id) => ({
           id,
@@ -107,4 +107,50 @@ it('同一轮读取同一话题只查一次，切换分支、归档和临时会�
   } finally {
     temporary.delete('temp')
   }
+})
+
+it('同一版本的单话题写入更新列表，并发插入后使用新快照', async () => {
+  const { readCatalog, save } = await import('./state')
+  const initial = { id: 't', assistantId: 'a', title: '未归档', updatedAt: 1, activeLeafId: 'reply', archived: false }
+  const meta = { createdAt: stamp, updatedAt: stamp, isNameManuallyEdited: true, orderKey: 'a0' }
+  let clock = 112
+  let archived = false
+  let concurrent = false
+  let full = 0
+  mockIPC((cmd, value) => {
+    const args = value as { revision?: number; change: { patch: { edits: { archived: boolean }[] } } }
+    if (cmd === 'library_index') {
+      if (clock === args.revision) return { revision: clock, unchanged: true, topics: [], assistants: [] }
+      full++
+      return {
+        revision: clock,
+        assistants: [],
+        topics: [{ ...initial, archived }, ...(concurrent ? [{ ...initial, id: 't2' }] : [])],
+        records: { 'topic:t': meta, 'topic:t2': { ...meta, orderKey: 'a1' } }
+      }
+    }
+    if (cmd === 'library_change') {
+      const known = clock === args.revision
+      archived = args.change.patch.edits[0].archived
+      clock++
+      return known ? [clock, { ...initial, archived }] : null
+    }
+    throw new Error(cmd)
+  })
+  const old = await readCatalog('openrouter::flash')
+  await save({
+    edits: [{ op: 'setArchived', id: 't', archived: true }],
+    updates: { 'topic:t': { ...meta, deletedAt: stamp } }
+  })
+  expect((await readCatalog()).topics[0].deletedAt).toBe(stamp)
+  expect(old.topics[0].deletedAt).toBeUndefined()
+  expect(full).toBe(1)
+  concurrent = true
+  clock++
+  await save({ edits: [{ op: 'setArchived', id: 't', archived: false }], updates: { 'topic:t': meta } })
+  expect((await readCatalog()).topics.map((t) => [t.id, t.deletedAt])).toEqual([
+    ['t', undefined],
+    ['t2', undefined]
+  ])
+  expect(full).toBe(2)
 })

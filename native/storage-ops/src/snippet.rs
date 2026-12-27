@@ -143,11 +143,11 @@ fn merge_ranges(ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
     sorted.sort_by_key(|r| r.0);
     let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
     for (start, end) in sorted {
-        if let Some(last) = merged.last_mut() {
-            if start <= last.1.saturating_add(1) {
-                last.1 = last.1.max(end);
-                continue;
-            }
+        if let Some(last) = merged.last_mut()
+            && start <= last.1.saturating_add(1)
+        {
+            last.1 = last.1.max(end);
+            continue;
         }
         merged.push((start, end));
     }
@@ -313,21 +313,32 @@ mod tests {
     #[test]
     fn splits_quoted_and_unquoted_terms() {
         assert_eq!(split_keywords_to_terms("   "), Vec::<String>::new());
-        assert_eq!(split_keywords_to_terms("Alpha Needle"), vec!["alpha", "needle"]);
+        assert_eq!(
+            split_keywords_to_terms("Alpha Needle"),
+            vec!["alpha", "needle"]
+        );
         assert_eq!(
             split_keywords_to_terms(r#""Hello World" 'foo bar' baz"#),
             vec!["hello world", "foo bar", "baz"]
         );
-        assert_eq!(split_keywords_to_terms("50% 50_ C#"), vec!["50%", "50_", "c#"]);
+        assert_eq!(
+            split_keywords_to_terms("50% 50_ C#"),
+            vec!["50%", "50_", "c#"]
+        );
     }
 
     #[test]
     fn strips_markdown_identically() {
         assert_eq!(
-            strip_markdown_formatting("**needle** [docs](https://example.com) `code` <span>markup</span>"),
+            strip_markdown_formatting(
+                "**needle** [docs](https://example.com) `code` <span>markup</span>"
+            ),
             "needle docs code markup"
         );
-        assert_eq!(strip_markdown_formatting("我在用 C# 写一个爬虫"), "我在用 C# 写一个爬虫");
+        assert_eq!(
+            strip_markdown_formatting("我在用 C# 写一个爬虫"),
+            "我在用 C# 写一个爬虫"
+        );
         assert_eq!(
             strip_markdown_formatting("# 标题一\n## 标题二\n正文"),
             "标题一\n标题二\n正文"

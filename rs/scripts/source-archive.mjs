@@ -106,6 +106,7 @@ const files = [
   'native/external-app/build.cjs',
   'native/pro-mode/build.cjs',
   'native/python-scheduler/build.cjs',
+  'native/storage-ops/src/snippet.rs',
   'rs/.gitignore',
   'rs/scripts/environment.zsh',
   'rs/index.html',
@@ -125,6 +126,9 @@ const files = [
   'rs/src-tauri/build.rs',
   'rs/src-tauri/tauri.conf.json',
   'rs/tests/compare/fixtures/03.pdf',
+  'rs/tests/macos/renderer/fixtures/combined.ax',
+  'rs/tests/macos/renderer/fixtures/model.ax',
+  'rs/tests/macos/renderer/fixtures/search.ax',
   ...globSync(
     [
       'rs/README.md',

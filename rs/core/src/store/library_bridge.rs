@@ -581,6 +581,45 @@ mod tests {
     }
 
     #[test]
+    fn single_topic_delta_requires_the_matching_base_and_no_other_changes() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let catalog = || db.library_index(None, None, None, false).unwrap();
+        let update = |archived, extra| {
+            let mut changes = json!({"edits":[{"op":"setArchived","id":"default","archived":archived}],
+                "updates":{"topic:default":{"orderKey":"a0"}}});
+            if extra {
+                changes["deletions"] = json!(["pin:test"]);
+            }
+            serde_json::from_value(changes).unwrap()
+        };
+        let start = catalog().revision;
+        let (revision, topic) = db
+            .library_patch_delta(update(true, false), Some(start))
+            .unwrap()
+            .unwrap();
+        assert!(topic.archived);
+        assert!(
+            db.library_index(None, None, Some(revision), false)
+                .unwrap()
+                .unchanged
+        );
+        db.create_topic("default", "并发新增").unwrap();
+        assert!(
+            db.library_patch_delta(update(false, false), Some(revision))
+                .unwrap()
+                .is_none()
+        );
+        let fresh = catalog();
+        assert_eq!(fresh.topics.len(), 2);
+        assert!(fresh.topics.iter().all(|t| !t.archived));
+        assert!(
+            db.library_patch_delta(update(true, true), Some(fresh.revision))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn catalog_clock_tracks_committed_rows_and_metadata_not_answer_checkpoints() {
         let dir = Fixture::new();
         let db = dir.open();
