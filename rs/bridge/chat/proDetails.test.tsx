@@ -85,6 +85,23 @@ it('实时与重开的公开路径内容一致，运行中强退后不把过期�
   expect(toUIMessage({ ...answer, pro: null }).metadata?.proDetails).toBeUndefined()
 })
 
+it('只有公开摘要的历史消息保留原始估算，不显示虚构的分支', () => {
+  const thinkingTokens = { count: 12789, estimated: true }
+  const restored = toUIMessage({
+    ...example(),
+    status: 'complete',
+    error: null,
+    pro: { thinkingTokens },
+    segments: [
+      { kind: 'thinking', text: '核对反例。' },
+      { kind: 'text', text: '2 是偶素数。' }
+    ]
+  })
+  expect(restored.metadata?.thinkingTokens).toEqual(thinkingTokens)
+  expect(restored.metadata?.proDetails).toBeUndefined()
+  expect(restored.metadata?.proMode).toBe(true)
+})
+
 it('发布首段时开始计时，后续摘要合并为一块，保留估计标记并排除摘要本身的用量', () => {
   const row = example()
   const pro = { ...(row.pro as object), thinkingTokens: { count: 256700, estimated: true } }

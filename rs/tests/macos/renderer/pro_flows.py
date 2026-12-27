@@ -120,7 +120,9 @@ def take(ui, key, *markers, question=legacy.QUESTION, messages=(), **extra):
 
 
 def menu(ui):
-    ui.press(flows.PICKER)
+    ui.wait(flows.PICKER)
+    if not ui.has(flows.MODEL):
+        ui.press(flows.PICKER)
     ui.wait(flows.MODEL, MULTI, "AXList")
 
 
@@ -270,8 +272,10 @@ def stages(ui, models):
     submit(ui)
     ui.wait(PAUSE, absent=(PANEL, "AXButton=~Reasoning"), condition=lambda: wire(ui)["requests"] == 4)
     take(ui, "stage-before", PAUSE)
-    ui.wait("AXButton=~Reasoning", "=~核对素数定义", PAUSE, absent=(PANEL,), timeout=10)
-    take(ui, "stage-progress", "AXButton=~Reasoning", "=~核对素数定义")
+    # The live preview is aria-hidden. Check its saved public section and the rendered screenshot.
+    ui.wait("AXButton=~Reasoning", PAUSE, absent=(PANEL,), timeout=10,
+            condition=lambda: "核对素数定义" in body(ui.saved()[0], "thinking"))
+    take(ui, "stage-progress", "AXButton=~Reasoning", PAUSE, messages=[ui.saved()[0]])
     label = "AXButton=~Reasoned"
     ui.wait(label, "=~并非所有素数都是奇数", SEND, absent=(PANEL, PAUSE), timeout=12,
             condition=lambda: ui.selected_status("complete"))

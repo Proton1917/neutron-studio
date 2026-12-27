@@ -94,12 +94,29 @@ async fn exercise_server(server: TcpListener) {
                 .unwrap()
                 .contains("共 4 条")
         );
-        assert!(
-            body["tools"]
-                .as_array()
-                .unwrap()
+        let tools = body["tools"].as_array().unwrap();
+        let parameters = |name: &str| {
+            &tools
                 .iter()
-                .any(|t| t["function"]["name"] == "propose_claim")
+                .find(|t| t["function"]["name"] == name)
+                .unwrap()["function"]["parameters"]
+        };
+        assert_eq!(
+            parameters("propose_claim")["required"],
+            json!(["statement"])
+        );
+        assert!(parameters("check_peers").get("required").is_none());
+        assert_eq!(
+            parameters("check_peers")["properties"]["route"]["description"],
+            "要查看的路线（可选，A, B, C, D）"
+        );
+        assert_eq!(
+            parameters("send_peer_message")["properties"]["to"]["description"],
+            "目标路线（A, B, C, D 或 all）"
+        );
+        assert_eq!(
+            parameters("submit_candidate")["properties"]["evidence"]["description"],
+            "关键推导步骤、取等点或反例验证"
         );
         assert!(!body.to_string().contains("python"));
         assert_eq!(&body, first.get_or_insert(body.clone()));
@@ -1192,6 +1209,18 @@ async fn blocking_claims_spawn_two_extra_routes_and_preserve_independent_tool_ro
                 let turn = &req.turns[1];
                 if turn.role == Role::User {
                     assert!(turn.text.contains("动态调度子任务"));
+                    let send = req
+                        .tools
+                        .iter()
+                        .find(|t| t.name == "send_peer_message")
+                        .unwrap();
+                    let targets = send.parameters["properties"]["to"]["description"]
+                        .as_str()
+                        .unwrap();
+                    assert!(targets.contains("A, B, C, D, E"));
+                    if turn.text.contains("命题 C2") {
+                        assert!(targets.contains("E, F"));
+                    }
                     return Ok(response("独立验证"));
                 }
                 assert_eq!(turn.calls.len(), 1);

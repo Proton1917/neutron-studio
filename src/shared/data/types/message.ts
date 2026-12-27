@@ -131,7 +131,10 @@ export const MessageStatsSchema = z.strictObject({
   timeThinkingMs: z.number().optional()
 })
 export type MessageStats = z.infer<typeof MessageStatsSchema>
-const ThinkingTokenCountSchema = z.strictObject({ count: z.number().int().nonnegative(), estimated: z.boolean() })
+export const ThinkingTokenCountSchema = z.strictObject({
+  count: z.number().int().nonnegative(),
+  estimated: z.boolean()
+})
 export type ThinkingTokenCount = z.infer<typeof ThinkingTokenCountSchema>
 export type MessageRuntimeStatsInput = Readonly<Pick<MessageStats, 'runtimeTiming' | 'contextTokens'>>
 
@@ -152,7 +155,6 @@ const ProUsageSchema = z.object({
 
 /** Only published candidates and receipts cross the renderer boundary. */
 export const ProDetailsSchema = z.object({
-  thinkingTokens: ThinkingTokenCountSchema.optional(),
   routes: z
     .array(
       z.object({

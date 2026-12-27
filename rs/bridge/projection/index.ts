@@ -22,7 +22,7 @@ import type { Bridge } from '../contract'
 import { fileParts } from '../files/registry'
 import { approvalId, getToolInfo, toolOutput, type ToolSegment } from '../mcp/approval'
 import { toModelId } from '../providers/identity'
-import { toProDetails } from './pro'
+import { proThinkingTokens, toProDetails } from './pro'
 import { performanceStats, thoughtMetadata } from './timing'
 
 export interface ProjectionOptions {
@@ -240,7 +240,7 @@ export function toMessage(message: RustMessage, options: ProjectionOptions = {})
   const pro = message.pro != null || model?.effort === 'pro'
   const proDetails = toProDetails(message)
   const thinkingTokens =
-    proDetails?.thinkingTokens ?? (usage.reasoning > 0 ? { count: usage.reasoning, estimated: false } : undefined)
+    proThinkingTokens(message.pro) ?? (usage.reasoning > 0 ? { count: usage.reasoning, estimated: false } : undefined)
   const turnOptions: AssistantTurnOptions = {}
   if (pro && isUniqueModelId(modelId)) turnOptions.proModeModelId = modelId
   else if (model?.effort) {
