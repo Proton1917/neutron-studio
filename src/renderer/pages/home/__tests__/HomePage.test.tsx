@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cacheService } from '@data/CacheService'
 import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
 import { useCommandHandler } from '@renderer/hooks/command'
+import { requestConversationLocate } from '@renderer/hooks/useConversationLocateRequest'
+import { emitResourceListReveal } from '@renderer/services/resourceListRevealEvents'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 
 const initialTopic: Topic = {
@@ -86,7 +88,6 @@ const homeMocks = vi.hoisted(() => ({
   assistantResourceListTopicsSource: undefined as unknown,
   createdAssistantTopicsSource: undefined as unknown,
   forceActiveTopicUndefined: false,
-  homeTabsTopicsSource: undefined as unknown,
   // The topic the entry interceptor resolved before the page mounted; `undefined` → bare entry.
   entryTopic: undefined as Topic | undefined,
   persistCacheValues: new Map<string, unknown>(),
@@ -309,6 +310,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
     t: (key: string) =>
       ({
         'chat.topics.title': '对话',
+        'chat.input.reference_panel.topic.title': '话题',
         'common.back': 'Back',
         'common.loading': 'Loading...'
       })[key] ?? key
@@ -436,72 +438,20 @@ vi.mock('../components/ChatNavbar', () => ({
   )
 }))
 
-vi.mock('../Tabs/HomeTabs', () => ({
-  default: ({
-    historyRecordsActive,
-    assistantTopicsSource,
-    onManageAssistants,
-    onOpenHistoryRecords,
-    onSetPanePosition,
-    revealRequest,
-    setActiveTopic
-  }: any) => {
-    homeMocks.homeTabsTopicsSource = assistantTopicsSource
-
-    return (
-      <div
-        data-history-active={String(Boolean(historyRecordsActive))}
-        data-reveal-request={JSON.stringify(revealRequest ?? null)}
-        data-testid="home-tabs">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTopic?.({
-              id: 'topic-next',
-              assistantId: 'assistant-default',
-              name: 'Topic Next',
-              messages: [],
-              createdAt: '2026-01-02T00:00:00.000Z',
-              updatedAt: '2026-01-02T00:00:00.000Z'
-            })
-          }}>
-          Select topic next
-        </button>
-        {onOpenHistoryRecords && (
-          <button type="button" onClick={onOpenHistoryRecords}>
-            Open history records
-          </button>
-        )}
-        {onSetPanePosition && (
-          <>
-            <button type="button" onClick={() => void onSetPanePosition('right')}>
-              Move topics right
-            </button>
-            <button type="button" onClick={() => void onSetPanePosition('left')}>
-              Move topics left
-            </button>
-          </>
-        )}
-        {onManageAssistants && (
-          <button type="button" onClick={() => void onManageAssistants()}>
-            assistants.presets.manage.title
-          </button>
-        )}
-      </div>
-    )
-  }
-}))
-
 vi.mock('../Tabs/components/topics', () => ({
   Topics: ({
     assistantIdFilter,
     assistantTopicsSource,
     presentation,
+    revealRequest,
+    setActiveTopic,
     onLocalTopicArchivePendingChange
   }: {
     assistantIdFilter?: string | null
     assistantTopicsSource?: unknown
     presentation?: string
+    revealRequest?: { itemId: string; requestId: number }
+    setActiveTopic: (topic: Topic) => void
     onLocalTopicArchivePendingChange?: (id: string | null) => void
   }) => {
     homeMocks.topicPanelTopicsSource = assistantTopicsSource
@@ -511,8 +461,21 @@ vi.mock('../Tabs/components/topics', () => ({
       <div
         data-assistant-id={assistantIdFilter ?? ''}
         data-presentation={presentation ?? ''}
-        data-testid="topic-resource-panel"
-      />
+        data-reveal-request={JSON.stringify(revealRequest ?? null)}
+        data-testid="topic-resource-panel">
+        <button
+          type="button"
+          onClick={() =>
+            setActiveTopic({
+              ...historyTopic,
+              id: 'topic-next',
+              assistantId: assistantIdFilter ?? undefined,
+              name: 'Topic Next'
+            })
+          }>
+          Select topic next
+        </button>
+      </div>
     )
   }
 }))
@@ -735,7 +698,6 @@ describe('HomePage', () => {
     homeMocks.activeTopicOptions = undefined
     homeMocks.assistantResourceListTopicsSource = undefined
     homeMocks.createdAssistantTopicsSource = undefined
-    homeMocks.homeTabsTopicsSource = undefined
     homeMocks.topicPanelTopicsSource = undefined
     homeMocks.persistCacheValues.clear()
     homeMocks.addAssistant.mockResolvedValue({
@@ -1357,7 +1319,9 @@ describe('HomePage', () => {
   it('forwards a reveal request when navigation asks the current chat tab to reveal its selection', async () => {
     render(<HomePage />)
 
-    expect(JSON.parse(screen.getByTestId('home-tabs').getAttribute('data-reveal-request') ?? 'null')).toBeNull()
+    const reveal = () =>
+      JSON.parse(screen.getByTestId('topic-resource-panel').getAttribute('data-reveal-request') ?? 'null')
+    expect(reveal()).toBeNull()
 
     const revealHandler = vi
       .mocked(EventEmitter.on)
@@ -1369,7 +1333,7 @@ describe('HomePage', () => {
       revealHandler?.({ source: 'assistants', tabId: 'chat-tab' })
     })
 
-    expect(JSON.parse(screen.getByTestId('home-tabs').getAttribute('data-reveal-request') ?? 'null')).toEqual({
+    expect(reveal()).toEqual({
       itemId: 'topic-initial',
       requestId: 1
     })
@@ -1378,7 +1342,7 @@ describe('HomePage', () => {
       await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
     })
 
-    expect(JSON.parse(screen.getByTestId('home-tabs').getAttribute('data-reveal-request') ?? 'null')).toBeNull()
+    expect(reveal()).toBeNull()
   })
 
   it('collapses the topic sidebar when the shared shell requests it', async () => {
@@ -1594,6 +1558,8 @@ describe('HomePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Toggle sidebar' }))
     expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
 
+    expect(screen.getByTestId('pane-position')).toHaveTextContent('left')
+    fireEvent.click(screen.getByRole('button', { name: '话题' }))
     fireEvent.click(screen.getByRole('button', { name: 'Select topic next' }))
     expect(screen.getByTestId('active-topic')).toHaveTextContent('topic-next')
     expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
@@ -1659,6 +1625,33 @@ describe('HomePage', () => {
 
     expect(screen.getByTestId('active-topic')).toHaveTextContent('topic-next')
     expect(screen.getByTestId('locate-message-id')).toHaveTextContent('')
+  })
+
+  it('cancels only the local deferred sidebar reveal when a user selects another topic before paint', async () => {
+    render(<HomePage />)
+    const current = { source: 'assistants', tabId: 'chat-tab' } as const
+    const other = { source: 'assistants', tabId: 'another-tab' } as const
+    emitResourceListReveal(current)
+    emitResourceListReveal(other)
+    fireEvent.click(screen.getByRole('button', { name: 'Select topic next' }))
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+    expect(EventEmitter.emit).toHaveBeenCalledWith(EVENT_NAMES.REVEAL_ACTIVE_RESOURCE_LIST, other)
+    expect(EventEmitter.emit).not.toHaveBeenCalledWith(EVENT_NAMES.REVEAL_ACTIVE_RESOURCE_LIST, current)
+  })
+
+  it('does not replay a queued locate after a manual choice supersedes a still-loading route', async () => {
+    const user = userEvent.setup()
+    homeMocks.routeSearch = { topicId: initialTopic.id }
+    const view = render(<HomePage />)
+    act(() => requestConversationLocate('chat-tab', historyTopic.id, 'abandoned-message'))
+    await user.click(screen.getByRole('button', { name: 'Select topic next' }))
+    expect(screen.getByTestId('active-topic')).toHaveTextContent('topic-next')
+
+    homeMocks.routeSearch = { topicId: historyTopic.id }
+    homeMocks.activeTopicOverride = historyTopic
+    view.rerender(<HomePage />)
+    expect(screen.getByTestId('active-topic')).toHaveTextContent(historyTopic.id)
+    expect(screen.getByTestId('locate-message-id')).toBeEmptyDOMElement()
   })
 
   it('drops a pending message locate when the route swaps the topic underneath', async () => {

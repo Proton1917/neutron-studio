@@ -32,12 +32,12 @@ import { toCreateAssistantDtoFromCatalogPreset } from '@renderer/hooks/useAssist
 import { useClassicLayoutRightPaneOpen } from '@renderer/hooks/useClassicLayoutRightPaneOpen'
 import { useComposerFocusRequest } from '@renderer/hooks/useComposerFocusRequest'
 import { useConversationCenterSurface } from '@renderer/hooks/useConversationCenterSurface'
-import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
+import { clearConversationLocate, useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { useModelById } from '@renderer/hooks/useModel'
 import { mapApiTopicToRendererTopic, useActiveTopic, useTopicMutations } from '@renderer/hooks/useTopic'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
+import { cancelResourceListReveal, type ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import type { Topic } from '@renderer/types/topic'
@@ -314,7 +314,12 @@ const HomePage: FC = () => {
     }
   }, [allTopics, topicListPosition, t, visibleAssistantId])
   const targetTopicId = activeTopicId ?? undefined
-  const { locateMessageId, locateToEnd, requestLocate, clearLocate } = useConversationLocateRequest({
+  const {
+    locateMessageId,
+    locateToEnd,
+    requestLocate,
+    clearLocate: handleLocateMessageHandled
+  } = useConversationLocateRequest({
     navigationTabId: currentTabId ?? undefined,
     activeConversationId: targetTopicId,
     visibleConversationId: visibleTopic?.id
@@ -343,6 +348,16 @@ const HomePage: FC = () => {
   const [topicPaneUserOpenIntentSeq, setTopicPaneUserOpenIntentSeq] = useState(0)
   useCommandHandler('app.sidebar.toggle', toggleShellPane)
 
+  // A new selection supersedes even a queued locate whose topic has not mounted yet.
+  const clearLocate = useCallback(() => {
+    if (currentTabId) {
+      clearConversationLocate(currentTabId)
+      cancelResourceListReveal(currentTabId)
+    }
+    handleLocateMessageHandled()
+    setTopicRevealRequest(undefined)
+  }, [currentTabId, handleLocateMessageHandled])
+
   const setActiveTopicAndCloseResourceView = useCallback(
     (topic: Topic) => {
       closeSurface()
@@ -367,8 +382,9 @@ const HomePage: FC = () => {
   )
   const clearActiveTopicAndCloseResourceView = useCallback(() => {
     closeSurface()
+    clearLocate()
     reenterChatRoute()
-  }, [closeSurface, reenterChatRoute])
+  }, [clearLocate, closeSurface, reenterChatRoute])
 
   const activateCreatedTopic = useCallback(
     (topic: Topic) => {
@@ -614,7 +630,6 @@ const HomePage: FC = () => {
     }
   }, [currentTabId])
 
-  const handleLocateMessageHandled = clearLocate
   const resourceCenter = useMemo(
     () =>
       activeResourceKind

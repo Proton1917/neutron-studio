@@ -929,6 +929,11 @@ function renderPart(
           content={part.text || ''}
           livePart={isStreaming && message.role === 'assistant' ? part : undefined}
           isStreaming={isStreaming}
+          interruptedStatus={
+            message.role === 'assistant' && (message.status === 'paused' || message.status === 'error')
+              ? message.status
+              : undefined
+          }
           citations={converted?.citations}
           citationReferences={converted?.citationReferences}
           inlineHtmlPreviewMode={inlineHtmlPreviewMode}

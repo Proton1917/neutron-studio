@@ -164,6 +164,9 @@ const MessageErrorInfo: React.FC<{
   const providerId = authentication?.providerId ?? getMessageListItemModel(message)?.provider ?? errorProviderId
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   const localModelFailure = useMemo(() => getLocalModelResolutionFailure(error), [error])
+  const localInterruption =
+    error?.errorSource === 'local' && error.code === 'interrupted' && classification.category === 'unknown'
+
   // An app-owned i18nKey is the throwing code's own display text — prefer it over a
   // pattern-matched category heading, which can name the wrong subsystem entirely (an
   // OCR-fallback failure must not present as a chat-provider auth error). Keys that
@@ -171,6 +174,7 @@ const MessageErrorInfo: React.FC<{
   // would render the raw tags, and the provider branch needs the <Trans> link form.
   const localizedErrorMessage = useMemo(() => {
     if (hasAppOwnedI18nKey && !providerId) return t(appOwnedErrorKey)
+    if (localInterruption) return t('message.chat.completion.interrupted')
     if (localModelFailure) {
       const { providerId: failedProviderId, modelId } = localModelFailure
       if (!modelId && failedProviderId) return t('error.diagnosis.provider_unavailable', { provider: failedProviderId })
@@ -181,12 +185,22 @@ const MessageErrorInfo: React.FC<{
     }
     if (isUnattributedClaudeCodeExit(error)) return getClaudeCodeExitMessage(error, t)
     return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
-  }, [hasAppOwnedI18nKey, appOwnedErrorKey, classification.i18nKey, error, localModelFailure, providerId, t])
+  }, [
+    hasAppOwnedI18nKey,
+    appOwnedErrorKey,
+    classification.i18nKey,
+    error,
+    localInterruption,
+    localModelFailure,
+    providerId,
+    t
+  ])
 
   const canDiagnose =
     dataCollectionEnabled &&
     claudeCodeExitCategory === undefined &&
     !hasAppOwnedI18nKey &&
+    !localInterruption &&
     classification.category === 'unknown' &&
     !!errorMessage &&
     !!diagnoseMessageError

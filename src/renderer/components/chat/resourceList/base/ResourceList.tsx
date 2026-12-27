@@ -1,5 +1,5 @@
 import { SearchIcon, SquareMinus } from 'lucide-react'
-import type { ComponentProps, ReactNode, Ref } from 'react'
+import type { ComponentProps, KeyboardEvent, ReactNode, Ref } from 'react'
 import { createContext, use, useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -71,6 +71,7 @@ export type { ResourceListPresentation } from './resourceListLayout'
 type FrameProps = ComponentProps<'div'> & {
   presentation?: ResourceListPresentation
   active?: boolean
+  onEditItem?: (id: string) => void
   ref?: Ref<HTMLDivElement>
 }
 
@@ -80,7 +81,15 @@ function useResourceListPresentation() {
   return use(ResourceListPresentationContext)
 }
 
-function Frame({ className, presentation = 'left-panel', active = true, ref, children, ...props }: FrameProps) {
+function Frame({
+  className,
+  presentation = 'left-panel',
+  active = true,
+  onEditItem,
+  ref,
+  children,
+  ...props
+}: FrameProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const setRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -91,16 +100,59 @@ function Frame({ className, presentation = 'left-panel', active = true, ref, chi
     [ref]
   )
   const meta = useResourceListMeta()
+  const actions = useResourceListActions()
   const slidingRows = meta.variant === 'assistant' || meta.variant === 'topic'
   const presentationClassNames = RESOURCE_LIST_PRESENTATION_CLASS_NAMES[presentation]
+  const enabled =
+    active && !props.hidden && !props.inert && props['aria-hidden'] !== true && props['aria-hidden'] !== 'true'
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    props.onKeyDown?.(event)
+    const rename = event.key === 'F2' && !event.shiftKey
+    const menu = event.key === 'F10' && event.shiftKey
+    if (!enabled || !slidingRows || (!rename && !menu) || event.defaultPrevented) return
+    // WebKit can still send a legacy IME key code when isComposing is false.
+    // oxlint-disable-next-line no-deprecated
+    if (event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+
+    const target = event.target
+    if (
+      !(target instanceof HTMLElement) ||
+      target !== target.ownerDocument.activeElement ||
+      !event.currentTarget.contains(target)
+    )
+      return
+    const row =
+      target.role === 'listbox'
+        ? Array.from(target.querySelectorAll<HTMLElement>('[role="option"]')).find(
+            (option) => option.id === target.getAttribute('aria-activedescendant')
+          )
+        : target
+    if (row?.role !== 'option') return
+    const id = row.closest<HTMLElement>('[data-resource-menu-item]')?.dataset.resourceMenuItem
+    const edit = meta.variant === 'topic' ? actions.startRename : onEditItem
+    if (!id || (rename && !edit)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.repeat) return
+    if (rename) {
+      edit?.(id)
+    } else {
+      const rect = row.getBoundingClientRect()
+      row.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: rect.left + 12,
+          clientY: rect.bottom
+        })
+      )
+    }
+  }
 
   return (
-    <CommandFocusScope
-      rootRef={rootRef}
-      active={
-        active && !props.hidden && !props.inert && props['aria-hidden'] !== true && props['aria-hidden'] !== 'true'
-      }
-      context={{ 'resource.focused': true }}>
+    <CommandFocusScope rootRef={rootRef} active={enabled} context={{ 'resource.focused': true }}>
       <ResourceListPresentationContext value={presentation}>
         <div
           ref={setRef}
@@ -112,7 +164,8 @@ function Frame({ className, presentation = 'left-panel', active = true, ref, chi
             presentationClassNames.frame,
             className
           )}
-          {...props}>
+          {...props}
+          onKeyDown={handleKeyDown}>
           {slidingRows && (
             <SlidingRowLens
               rowSelector=".mac-resource-row"
@@ -557,19 +610,23 @@ function RenameField<T extends ResourceListItemBase>({
           event.stopPropagation()
           return
         }
-        if (event.key === 'Enter') {
-          event.preventDefault()
-          event.stopPropagation()
-          commitRename(event.currentTarget.value)
-        }
         if (event.key === ' ' || event.key === 'Spacebar') {
           event.stopPropagation()
         }
-        if (event.key === 'Escape') {
+        if (event.key === 'Enter' || event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()
-          didCommitRef.current = true
-          actions.cancelRename()
+          const listbox = event.currentTarget.closest<HTMLElement>('[role="listbox"]')
+          if (event.key === 'Enter') {
+            commitRename(event.currentTarget.value)
+          } else {
+            didCommitRef.current = true
+            actions.cancelRename()
+          }
+          if (listbox) {
+            actions.setActiveItem(id)
+            listbox.focus({ preventScroll: true })
+          }
         }
       }}
       {...props}

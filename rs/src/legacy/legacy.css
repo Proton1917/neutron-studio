@@ -111,6 +111,7 @@
   padding: 12px 0;
 }
 .legacy-history .msg-line,
+.legacy-history .legacy-section-title,
 .legacy-history .msg-tool-title,
 .legacy-history .message-identity-pill {
   display: flex;
@@ -143,31 +144,31 @@
 .legacy-history .msg-actions {
   justify-content: flex-end;
 }
-.legacy-history .msg-tool-title::-webkit-details-marker {
-  display: none;
-}
-.legacy-history .msg-tool[open] .msg-tool-title > svg:last-child {
+.legacy-history .msg-tool-title[aria-expanded='true'] > svg:last-child,
+.legacy-history .legacy-section-title[aria-expanded='true'] > svg:first-child {
   transform: rotate(90deg);
 }
-.legacy-history summary {
+.legacy-history button[aria-expanded] {
   color: var(--muted-foreground);
   cursor: pointer;
+  text-align: start;
+  max-width: 100%;
 }
-.legacy-history summary:hover {
+.legacy-history button[aria-expanded]:hover {
   color: var(--foreground);
 }
-.legacy-history summary:focus-visible,
+.legacy-history button[aria-expanded]:focus-visible,
 .legacy-history:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.legacy-history details[open] > summary {
+.legacy-history button[aria-expanded='true'] {
   margin-bottom: 8px;
 }
 .legacy-code > button {
   float: right;
 }
-.legacy-code summary {
+.legacy-code .legacy-section-title {
   min-height: 28px;
 }
 .legacy-code pre,

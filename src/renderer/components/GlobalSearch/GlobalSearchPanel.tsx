@@ -482,20 +482,19 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         return
       }
       emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
-          {
-            targetTabId,
-            topic
-          } satisfies GlobalSearchTopicSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
-            targetTabId,
-            topicId
-          }
-        )
-      })
+      // Deliver before the next user action. Another topic can already own this tab on the next frame.
+      emitGlobalSearchSelection(
+        EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
+        {
+          targetTabId,
+          topic
+        } satisfies GlobalSearchTopicSelectionPayload,
+        {
+          eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
+          targetTabId,
+          topicId
+        }
+      )
       onClose()
     },
     [onClose, chatNav]
@@ -526,18 +525,16 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       }
       requestConversationLocate(targetTabId, topicId, messageId)
       emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
-          { messageId, targetTabId, topic } satisfies GlobalSearchTopicMessageSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
-            messageId,
-            targetTabId,
-            topicId
-          }
-        )
-      })
+      emitGlobalSearchSelection(
+        EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
+        { messageId, targetTabId, topic } satisfies GlobalSearchTopicMessageSelectionPayload,
+        {
+          eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
+          messageId,
+          targetTabId,
+          topicId
+        }
+      )
       onClose()
     },
     [invalidateCache, onClose, chatNav]

@@ -36,6 +36,7 @@ interface Props {
   livePart?: CherryMessagePart
   inlineHtmlPreviewMode?: InlineHtmlPreviewMode
   isStreaming: boolean
+  interruptedStatus?: 'paused' | 'error'
   citations?: Citation[]
   citationReferences?: CitationReferenceView[]
   /** Tool/source-derived citations resolved from the message's own parts and earlier turns (assistant messages without legacy reference metadata). */
@@ -352,6 +353,7 @@ const MainTextBlock: React.FC<Props> = ({
   livePart,
   inlineHtmlPreviewMode,
   isStreaming: streaming,
+  interruptedStatus,
   citations = EMPTY_CITATIONS,
   citationReferences,
   messageCitations,
@@ -418,7 +420,7 @@ const MainTextBlock: React.FC<Props> = ({
   const block: MarkdownSource = {
     id,
     content: role === 'user' ? userDisplayContent : smoothedContent,
-    status: isStreaming ? 'streaming' : 'success'
+    status: isStreaming ? 'streaming' : (interruptedStatus ?? 'success')
   }
   // Upstream completion can precede the smooth-stream tail. Keep the iframe unmounted
   // until its first srcDoc contains the complete artifact.

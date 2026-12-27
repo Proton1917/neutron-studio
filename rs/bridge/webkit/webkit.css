@@ -28,6 +28,24 @@ html,
   display: none;
 }
 
+/* Leave space for the composer toolbar when the list is opened at high zoom.
+   Below 350px, keep two fifths of the available width for the list. */
+[data-chat-app-shell-root] [data-resource-list-pane] {
+  max-width: max(40%, 100% - 210px);
+}
+
+/* Below the toolbar's minimum width, keep the response gauge beside Send. */
+@media (width < 394px) {
+  [data-resource-list-pane][aria-hidden='false'] + [data-chat-app-shell-main-region] .model-speed-trigger {
+    width: 24px;
+    padding-inline: 0;
+
+    > :not(:first-child) {
+      display: none;
+    }
+  }
+}
+
 /* Reserve room for the provider form when both navigation columns are visible. */
 @media (width < 800px) {
   [data-ui~='settings.view']:has(aside[data-ui~='settings.provider-list']) [data-ui~='settings.navigation'] {

@@ -7,8 +7,17 @@ export type ResourceListRevealPayload = {
   tabId: string
 }
 
+const pendingReveals = new Map<string, () => void>()
+
+export function cancelResourceListReveal(tabId: string) {
+  pendingReveals.get(tabId)?.()
+  pendingReveals.delete(tabId)
+}
+
 export function emitResourceListReveal(payload: ResourceListRevealPayload) {
+  cancelResourceListReveal(payload.tabId)
   const emit = () => {
+    pendingReveals.delete(payload.tabId)
     void EventEmitter.emit(EVENT_NAMES.REVEAL_ACTIVE_RESOURCE_LIST, payload)
   }
 
@@ -18,9 +27,11 @@ export function emitResourceListReveal(payload: ResourceListRevealPayload) {
   }
 
   if (window.requestAnimationFrame) {
-    window.requestAnimationFrame(emit)
+    const frame = window.requestAnimationFrame(emit)
+    pendingReveals.set(payload.tabId, () => window.cancelAnimationFrame(frame))
     return
   }
 
-  window.setTimeout(emit, 0)
+  const timer = window.setTimeout(emit, 0)
+  pendingReveals.set(payload.tabId, () => window.clearTimeout(timer))
 }

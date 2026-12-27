@@ -272,7 +272,11 @@ export const SelectedModelsTrigger = ({
           ref={ref}
           variant="ghost"
           size="sm"
-          className={cn('min-w-0', className, iconOnly && hasVisibleTriggerIcon && 'w-8 justify-center px-0')}
+          className={cn(
+            'min-w-0 transition-colors',
+            className,
+            iconOnly && hasVisibleTriggerIcon && 'w-8 justify-center px-0'
+          )}
           aria-label={ariaLabel ?? selectedModelsLabel}
           {...buttonProps}
           data-model-picker-trigger="selected"

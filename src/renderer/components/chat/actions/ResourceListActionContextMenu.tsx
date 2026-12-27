@@ -79,7 +79,7 @@ export function ResourceListActionContextMenu<T extends ResourceListItemBase, TA
       onOpenChange={onContextMenuOpenChange}
       extraItems={getActions ? EMPTY_EXTRA_ITEMS : extraItems}
       getExtraItems={getActions ? getExtraItems : undefined}>
-      <span className="contents" onContextMenu={markActiveItem}>
+      <span className="contents" data-resource-menu-item={getItemId(item)} onContextMenu={markActiveItem}>
         {children}
       </span>
     </CommandContextMenu>

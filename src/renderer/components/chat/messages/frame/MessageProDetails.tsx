@@ -59,7 +59,10 @@ export default function MessageProDetails({ messageId, details }: { messageId: s
                     {route.id} · {t('paintings.inference_steps')} {route.step} · {t(labels[route.status])}
                   </span>
                 </AccordionTrigger>
-                <AccordionContent className="space-y-1 pt-0 pb-2 text-foreground">
+                {/* The virtual list measures the full route once. Only the chevron animates. */}
+                <AccordionContent
+                  contentClassName="data-[state=open]:animate-none data-[state=closed]:animate-none"
+                  className="space-y-1 pt-0 pb-2 text-foreground">
                   <div className="text-xs text-muted-foreground">
                     <Usage value={route.usage} />
                   </div>

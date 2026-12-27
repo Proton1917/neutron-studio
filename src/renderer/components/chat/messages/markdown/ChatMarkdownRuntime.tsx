@@ -133,6 +133,7 @@ const ChatMarkdownRuntime: FC<ChatMarkdownProps> = ({
         <AppMarkdown
           id={block.id}
           isStreaming={isStreaming}
+          isInterrupted={block.status === 'paused' || block.status === 'error'}
           singleDollarMath={mathEnableSingleDollar}
           components={mergedComponents}
           remarkPlugins={remarkPlugins}

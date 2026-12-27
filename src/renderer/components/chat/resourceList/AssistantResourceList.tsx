@@ -565,6 +565,7 @@ export function AssistantResourceList({
           />
         }
         onSelect={handleSelect}
+        onEditItem={openAssistantEditor}
         onSelectedClick={() => void onSelectedAssistantClick?.()}
         onCollapsedStateChange={setCollapsedGroupIds}
         onReorder={isGroupGrouping ? undefined : handleReorder}

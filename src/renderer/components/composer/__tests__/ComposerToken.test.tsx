@@ -256,6 +256,9 @@ function ComposerEditorHarness({
     if (editor) onEditor(editor)
   }, [editor, onEditor])
 
+  // TipTap normally defers destruction to the next tick, after jsdom can be gone.
+  useEffect(() => () => editor?.destroy(), [editor])
+
   return <EditorContent editor={editor} />
 }
 

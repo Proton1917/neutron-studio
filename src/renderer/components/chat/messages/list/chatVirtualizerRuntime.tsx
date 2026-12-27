@@ -1039,16 +1039,42 @@ export function useChatVirtualizerRuntime<T>({
     (element: HTMLElement, align: 'start' | 'center' = 'start') => {
       const itemKey = element.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey
       if (itemKey) rememberNavigationBase(itemKey)
+      const navigation = explicitNavigationBaseRef.current
+      const messageId = element.dataset.messageId
+      let anchor = element
+      // Virtua can replace the destination while measuring a long jump. Only follow that exact message.
+      const resolveAnchor = () => {
+        if (anchor.isConnected) return anchor
+        if (
+          !readNavigationActiveRef.current ||
+          !navigation ||
+          navigation !== explicitNavigationBaseRef.current ||
+          !messageId ||
+          !element.id ||
+          navigation.key !== itemKey
+        )
+          return null
+        const next = element.ownerDocument.getElementById(element.id)
+        if (
+          next?.dataset.messageId !== messageId ||
+          !contentRef.current?.contains(next) ||
+          next.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey !== itemKey
+        )
+          return null
+        anchor = next
+        return next
+      }
       navigateForReading(
         (scroller) => {
-          if (!element.isConnected) return scroller.scrollTop
-          const elementRect = element.getBoundingClientRect()
+          const current = resolveAnchor()
+          if (!current) return scroller.scrollTop
+          const elementRect = current.getBoundingClientRect()
           const scrollerRect = scroller.getBoundingClientRect()
           const start = scroller.scrollTop + elementRect.top - scrollerRect.top
           return align === 'center' ? start - (scroller.clientHeight - elementRect.height) / 2 : start
         },
         'smooth',
-        () => (element.isConnected ? element : null)
+        resolveAnchor
       )
     },
     [navigateForReading, rememberNavigationBase]

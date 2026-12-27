@@ -120,6 +120,20 @@ describe('ErrorBlock', () => {
     vi.clearAllMocks()
   })
 
+  it('shows a local interrupted response as resumable progress with the saved explanation', () => {
+    const error = {
+      ...unknownError,
+      code: 'interrupted',
+      errorSource: 'local',
+      message: '上次生成被中断，已保留最后一次保存的进度'
+    }
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+    expect(screen.getByText('message.chat.completion.interrupted')).toBeInTheDocument()
+    expect(screen.getByText(error.message)).toBeInTheDocument()
+    expect(screen.queryByText('error.diagnosis.unknown')).not.toBeInTheDocument()
+    expect(screen.queryByText(AI_DIAGNOSIS_LABEL)).not.toBeInTheDocument()
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
     'shows the serialized local initialization cause without network guidance (%s)',
     (cause) => {

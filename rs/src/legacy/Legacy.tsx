@@ -11,7 +11,7 @@ import {
   RefreshCw,
   Wrench
 } from 'lucide-react'
-import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { Button, Input } from '@cherrystudio/ui'
 
@@ -81,6 +81,38 @@ function IconButton({ label, ...props }: Omit<ComponentProps<typeof Button>, 'si
   return <Button type="button" variant="ghost" size="icon-sm" title={label} aria-label={label} {...props} />
 }
 
+function Disclosure({
+  label,
+  tool = false,
+  defaultOpen = false,
+  children
+}: {
+  label: ReactNode
+  tool?: boolean
+  defaultOpen?: boolean
+  children: ReactNode
+}) {
+  const id = useId()
+  const [expanded, setExpanded] = useState(defaultOpen)
+  return (
+    <div className={tool ? 'msg-tool' : 'legacy-section'}>
+      <button
+        type="button"
+        className={tool ? 'msg-tool-title' : 'legacy-section-title'}
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => setExpanded((value) => !value)}>
+        {!tool && <ChevronRight size={14} />}
+        {label}
+        {tool && <ChevronRight size={14} />}
+      </button>
+      <div hidden={!expanded} id={id}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
 function ToolCode({ code }: { code: string }) {
   const [copied, setCopied] = useState<boolean>()
   const Icon = copied === undefined ? Copy : copied ? Check : CopyX
@@ -99,12 +131,11 @@ function ToolCode({ code }: { code: string }) {
         }}>
         <Icon size={14} />
       </IconButton>
-      <details open>
-        <summary>Python</summary>
+      <Disclosure label="Python" defaultOpen>
         <pre>
           <code>{code}</code>
         </pre>
-      </details>
+      </Disclosure>
     </div>
   )
 }
@@ -130,10 +161,9 @@ function Piece({ part }: { part: Part }) {
       return <ReadOnlyMarkdown source={part.text} />
     case 'thinking':
       return (
-        <details>
-          <summary>思考过程</summary>
+        <Disclosure label="思考过程">
           <ReadOnlyMarkdown source={part.text} />
-        </details>
+        </Disclosure>
       )
     case 'note':
       return (
@@ -144,16 +174,18 @@ function Piece({ part }: { part: Part }) {
       )
     case 'tool':
       return (
-        <details className="msg-tool">
-          <summary className="msg-tool-title">
-            <Wrench size={14} />
-            <strong>
-              工具 · {part.server && `${part.server} · `}
-              {part.name}
-            </strong>
-            <span>{Object.hasOwn(toolStates, part.state) ? toolStates[part.state] : part.state || '状态未知'}</span>
-            <ChevronRight size={14} />
-          </summary>
+        <Disclosure
+          tool
+          label={
+            <>
+              <Wrench size={14} />
+              <strong>
+                工具 · {part.server && `${part.server} · `}
+                {part.name}
+              </strong>
+              <span>{Object.hasOwn(toolStates, part.state) ? toolStates[part.state] : part.state || '状态未知'}</span>
+            </>
+          }>
           <div className="msg-tool-body">
             {part.id && <div className="msg-small">调用 ID　{part.id}</div>}
             {part.wire && <div className="msg-small">调用名称　{part.wire}</div>}
@@ -176,7 +208,7 @@ function Piece({ part }: { part: Part }) {
               </>
             )}
           </div>
-        </details>
+        </Disclosure>
       )
   }
 }

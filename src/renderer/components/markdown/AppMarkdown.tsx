@@ -28,6 +28,7 @@ export interface AppMarkdownProps {
   /** Content identity. Changing it resets renderer state and the block parser. */
   id?: string
   isStreaming?: boolean
+  isInterrupted?: boolean
   singleDollarMath?: boolean
   className?: string
   components?: Partial<Components>
@@ -51,6 +52,7 @@ function MarkdownContent({
   children,
   id,
   isStreaming = false,
+  isInterrupted = false,
   singleDollarMath = true,
   className,
   components,
@@ -82,6 +84,8 @@ function MarkdownContent({
     [remarkPlugins]
   )
   const markdownComponents = useMarkdownComponents({ components, hasStyleElement: /<style\b[^>]*>/i.test(content) })
+  // A trailing $$ formula otherwise becomes empty math metadata on a fresh static render.
+  const parseIncomplete = isStreaming || (isInterrupted && content.includes('$$'))
   const commonProps = {
     additionalLinkProtocols: EXTERNAL_LINK_PROTOCOLS,
     id,
@@ -96,14 +100,14 @@ function MarkdownContent({
 
   return (
     <MarkdownStreamingContext value={isStreaming}>
-      {hasStreamed || isStreaming ? (
+      {hasStreamed || parseIncomplete ? (
         <StreamingMarkdown
           {...commonProps}
           preserveRelativeImageSrcs={Boolean(resolveImageSrc)}
           animated={
             isStreaming && !document.hidden && content.length <= MAX_ANIMATED_CONTENT_LENGTH ? undefined : false
           }
-          parseIncompleteMarkdown={isStreaming}
+          parseIncompleteMarkdown={parseIncomplete}
           parseMarkdownIntoBlocksFn={parseMarkdownBlocks}>
           {content}
         </StreamingMarkdown>

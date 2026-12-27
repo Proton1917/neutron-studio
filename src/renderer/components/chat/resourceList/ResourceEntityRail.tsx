@@ -112,6 +112,7 @@ export type ResourceEntityRailProps<T extends ResourceEntityRailItem, TActionCon
   headerActions?: ReactNode
   listRef?: RefObject<HTMLDivElement | null>
   onAdd: () => void | Promise<void>
+  onEditItem?: (id: string) => void
   onContextMenuAction?: (item: T, action: ResolvedAction<TActionContext>) => void | Promise<void>
   onCollapsedStateChange?: (collapsedIds: string[]) => void
   onReorder?: (payload: ResourceListReorderPayload) => void | Promise<void>
@@ -152,6 +153,7 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
   onAdd,
   onCollapsedStateChange,
   onContextMenuAction,
+  onEditItem,
   onReorder,
   onGroupReorder,
   reorderEnabled: reorderEnabledProp = true,
@@ -381,6 +383,7 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
       onReorder={hasReorderHandler ? handleReorder : undefined}>
       <ResourceList.Frame
         active={active}
+        onEditItem={onEditItem}
         className="h-full min-h-0"
         data-testid={`${variant}-entity-rail`}
         presentation="left-panel">

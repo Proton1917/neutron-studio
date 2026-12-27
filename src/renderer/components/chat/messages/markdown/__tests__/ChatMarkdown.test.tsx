@@ -48,6 +48,18 @@ describe('ChatMarkdown adapter', () => {
     expect(opened).toEqual([{ path: 'src/main.ts', line: 42, endLine: 48 }])
   })
 
+  it.each(['paused', 'error'])('keeps an interrupted display formula visible after reopening (%s)', (status) => {
+    const formula = String.raw`\min_{\pi \in S_5} R(`
+    const partial = '已有 7 个矩形。\n\n$$' + formula
+    const view = render(<ChatMarkdown block={{ id: 'reply', content: partial, status }} />)
+    expect(view.container.querySelector('.katex annotation')?.textContent).toBe(formula)
+    const complete = formula + String.raw`\pi) = 7`
+    view.rerender(<ChatMarkdown block={{ id: 'reply', content: '$$' + complete + '$$', status: 'success' }} />)
+    const rendered = view.container.querySelectorAll('.katex annotation')
+    expect(rendered).toHaveLength(1)
+    expect(rendered[0].textContent).toBe(complete)
+  })
+
   it('keeps the paused message placeholder in the chat adapter', () => {
     render(<ChatMarkdown block={{ id: 'part', content: '', status: 'paused' }} />)
     expect(screen.getByText('message.chat.completion.paused')).toBeVisible()
