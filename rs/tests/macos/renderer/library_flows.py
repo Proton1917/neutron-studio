@@ -358,10 +358,7 @@ def selected_menu(ui, label):
     name = json.loads(re.match(r'AXStaticText ("(?:[^"\\]|\\.)*")', row)[1])
     target = "AXStaticText=" + name
     index = list(ui.lines(target)).index(row) + 1
-    if label == "编辑对话名":
-        ui.action("rename-topic", target, index)
-        return
-    ui.action("topic-menu", target, index)
+    ui.action("show-menu", target, index)
     ui.wait("=编辑对话名", "=归档")
     ui.press(flows.control(ui, label, ("AXMenuItem", "AXButton", "AXStaticText")))
 
@@ -408,12 +405,10 @@ def archive(ui, topic, token):
     require(ui.state()["topic"] == topic, "选中话题与预期不符")
     title = "组合数学记录" + token
     selected_menu(ui, "编辑对话名")
-    ui.wait(
-        "AXTextField", condition=lambda: any("[焦点]" in r and "搜索对话" not in r for r in ui.lines("AXTextField"))
-    )
-    (index,) = [n for n, row in enumerate(ui.lines("AXTextField"), 1) if "[焦点]" in row and "搜索对话" not in row]
-    ui.action("set", "AXTextField", index, value=title)
-    ui.action("focus", "AXTextArea")
+    field = "AXTextField=输入新名称"
+    ui.wait(field, "AXButton=保存")
+    flows.enter_text(ui, field, title)
+    ui.press("保存")
     sidebar = "AXStaticText=" + title + " 归档"
     ui.wait(sidebar, condition=lambda: topic_snapshot(ui, topic)["title"] == title)
     before = topic_snapshot(ui, topic)

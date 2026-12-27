@@ -209,9 +209,10 @@ def verify_reopen(ui, pending):
         flow = Comparison(ui, theme)
         select_answer(ui, detail)
         if step == "tool-reopen":
-            ui.wait("AXButton=~Tools")
+            headers = ("AXButton=~次工具调用", "AXButton=~Tools")
+            ui.wait(condition=lambda: ui.has("AXButton=~gcd") or any(map(ui.has, headers)))
             if not ui.has("AXButton=~gcd"):
-                ui.press("AXButton=~Tools")
+                ui.press(next(header for header in headers if ui.has(header)))
             ui.wait("AXButton=~gcd")
             if not ui.has("AXStaticText=36"):
                 ui.press("AXButton=~gcd")

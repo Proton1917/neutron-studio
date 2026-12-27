@@ -151,6 +151,41 @@ class Benchmark(unittest.TestCase):
             runner["label_observation"](dict(mode="short", pressed_ns=10, previous_scan_ns=3_000_010,
                                              latency_ms=2))
 
+    def test_sidebar_read_failures_do_not_imply_the_tab_was_unchanged(self):
+        def scan(start, end, selected, *, failures=0, hit=False):
+            controls = dict(assistants=int(selected), assistants_ns=(start + 1) * 1_000_000)
+            if hit:
+                controls["assistant_row_ns"] = (start + 2) * 1_000_000
+            return dict(start_ns=start * 1_000_000, end_ns=end * 1_000_000, reached=hit, web=True,
+                        failed_reads=failures, longest_read_ms=1, controls=controls)
+
+        for failures, lower in ((1, 0), (0, 2)):
+            row = dict(mode="assistants", pressed_ns=10_000_000, seen_ns=36_000_000,
+                       latency_ms=26, previous_scan_ns=20_000_000,
+                       scans=[scan(1, 4, False), scan(12, 16, False, failures=failures),
+                              scan(20, 24, True), scan(30, 36, True, hit=True)])
+            runner["sidebar_trace"](row, 13_000_000)
+            row["mode"] = "long_assistants"
+            runner["label_observation"](row)
+            self.assertEqual(row["press_call_ms"], 3)
+            self.assertEqual(row["tab_upper_bound_ms"], 11)
+            self.assertEqual(row["content_upper_bound_ms"], 22)
+            self.assertEqual(row["latency_upper_bound_ms"], 26)
+            self.assertEqual(row["max_scan_ms"], 6)
+            self.assertEqual(row["failed_reads"], failures)
+            self.assertEqual(row["bounds"]["ready"]["lower_ms"], lower)
+
+    def test_sidebar_press_can_return_after_the_observer_detects_the_target(self):
+        hit = dict(start_ns=10, end_ns=20, reached=True, web=True, failed_reads=0, longest_read_ms=0,
+                   controls={"search_ns": 15, "topics": 1, "topics_ns": 12})
+        row = dict(mode="topics", pressed_ns=11, seen_ns=20, scans=[hit])
+        runner["sidebar_trace"](row, 25)
+        self.assertEqual(row["press_return_ns"], 25)
+        self.assertEqual(row["content_upper_bound_ms"], 4 / 1e6)
+        self.assertNotIn("confirmed_previous_scan_ns", row)
+        with self.assertRaises(RuntimeError):
+            runner["sidebar_trace"](row, 10)
+
 
 if __name__ == "__main__":
     unittest.main()

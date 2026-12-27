@@ -41,7 +41,27 @@ func trusted(_ identifier: String) -> Bool {
     return AXIsProcessTrusted()
 }
 
+// Store only the inspected control states and timings. Message text stays out of the trace.
+final class SidebarScan {
+    var nodes = 0, failures = 0
+    var longestRead: UInt64 = 0
+    var controls: [String: Any] = [:]
+
+    func observed(_ began: UInt64, ok: Bool) {
+        longestRead = max(longestRead, now() - began)
+        if !ok { failures += 1 }
+    }
+
+    func record(_ scene: Scene, start: UInt64, end: UInt64) -> [String: Any] {
+        ["start_ns": start, "end_ns": end, "nodes": nodes, "failed_reads": failures,
+         "longest_read_ms": Double(longestRead) / 1e6, "web": !scene.web.isEmpty, "input": scene.input,
+         "send": scene.send, "search": scene.topics, "assistant_row": scene.assistants,
+         "reached": scene.reached, "controls": controls]
+    }
+}
+
 struct Scene {
+    let sidebar: SidebarScan? = traceSidebar ? SidebarScan() : nil
     var input = false, send = false, done = false
     var webArea: AXUIElement?, messages: AXUIElement?, editor: AXUIElement?, sendButton: AXUIElement?
     var topics = false, assistants = false, longQuestion = false, longAnswer = false
@@ -53,11 +73,30 @@ struct Scene {
         let keys = [kAXRoleAttribute, kAXChildrenAttribute, kAXEnabledAttribute, kAXSubroleAttribute,
                     kAXTitleAttribute, kAXDescriptionAttribute]
         var data: CFArray?
-        guard AXUIElementCopyMultipleAttributeValues(node, keys as CFArray, [], &data) == .success,
+        let began = sidebar == nil ? 0 : now()
+        let status = AXUIElementCopyMultipleAttributeValues(node, keys as CFArray, [], &data)
+        sidebar?.observed(began, ok: status == .success)
+        sidebar?.nodes += 1
+        guard status == .success,
               let values = data as? [AnyObject], values.count == keys.count,
               let role = values[0] as? String, role != kAXSheetRole,
               values[3] as? String != kAXSecureTextFieldSubrole else { return }
         let inside = inWeb || role == "AXWebArea"
+        if let sidebar, inside {
+            if role == kAXCheckBoxRole {
+                for (label, key) in [("助手", "assistants"), ("话题", "topics")]
+                    where values[4...5].contains(where: { $0 as? String == label }) {
+                    let began = now()
+                    let value = read(node, kAXValueAttribute)
+                    sidebar.observed(began, ok: value != nil)
+                    sidebar.controls[key + "_ns"] = now()
+                    sidebar.controls[key] = (value as? NSNumber)?.intValue ?? Int(value as? String ?? "")
+                }
+            }
+            if role == kAXButtonRole && values[4...5].contains(where: { $0 as? String == "添加助手" }) {
+                sidebar.controls["add_assistant_ns"] = now()
+            }
+        }
         if mode == "observe" && inside {
             if role == "AXWebArea" { webArea = node }
             if role == kAXGroupRole && values[4...5].contains(where: { $0 as? String == "消息" }) {
@@ -77,7 +116,11 @@ struct Scene {
         if inside && role == kAXButtonRole && values[4...5].contains(where: { $0 as? String == "发送" }) {
             send = true
         }
-        if inside && role == kAXStaticTextRole, let text = read(node, kAXValueAttribute) as? String {
+        if inside && role == kAXStaticTextRole {
+            let began = sidebar == nil ? 0 : now()
+            let value = read(node, kAXValueAttribute)
+            sidebar?.observed(began, ok: value != nil)
+            let text = value as? String ?? ""
             if bodyAt == nil && text.contains("【本机回放】") { bodyAt = now() }
             if text.contains("RS235DONE") { done = true }
             if mode == "long" && text.contains("第 48 轮。求前") { longQuestion = true }
@@ -85,11 +128,13 @@ struct Scene {
             if mode == "long" && text.contains("由等差数列求和公式") { longAnswer = true }
         }
         if inside && role == kAXTextFieldRole && values[4...5].contains(where: { $0 as? String == "搜索" }) {
+            if !topics { sidebar?.controls["search_ns"] = now() }
             topics = true
         }
         if inside && role == kAXCheckBoxRole && values[4...5].contains(where: {
             ($0 as? String)?.hasPrefix("默认助手 更多 ") == true
         }) {
+            if !assistants { sidebar?.controls["assistant_row_ns"] = now() }
             assistants = true
         }
         for child in values[1] as? [AXUIElement] ?? [] { inspect(child, inWeb: inside) }
@@ -426,6 +471,8 @@ let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] { print(usage); exit(0) }
 guard args.count >= 2, ["rs", "2.3.5"].contains(args[0]) else { fail(usage) }
 let rs = args[0] == "rs", mode = args[1]
+let traceSidebar = rs && (mode == "topics" || mode == "assistants")
+    && ProcessInfo.processInfo.environment["NEUTRON_RS_TRACE_SIDEBAR"] == "1"
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .appendingPathComponent("../../..").resolvingSymlinksInPath().path
 let bundlePath = root + (rs ? "/rs/target/release/bundle/macos/Neutron Studio RS.app" :
@@ -480,8 +527,11 @@ while !ownsProfile() {
 }
 metrics["pid"] = pid
 metrics["process_start_ns"] = created
+var sidebarScans: [[String: Any]] = []
 if interaction {
+    let began = now()
     let before = scan(pid)
+    if let sidebar = before.sidebar { sidebarScans.append(sidebar.record(before, start: began, end: now())) }
     guard before.input, before.send, !before.reached else { fail("交互前页面不符或目标内容已经存在。") }
     start = now()
     FileHandle.standardError.write(Data("观察已就绪，等待交互。\n".utf8))
@@ -524,6 +574,7 @@ while now() - start < 20_000_000_000 && processStart(pid) == created {
     let scanStart = now()
     let scene = scan(pid, checkWindow: mode == "cold" && metrics["first_window_ms"] == nil)
     let seen = now()
+    if let sidebar = scene.sidebar { sidebarScans.append(sidebar.record(scene, start: scanStart, end: seen)) }
     if let layer = scene.layer { metrics["window_layer"] = layer }
     for (key, stamp) in [("first_window", scene.windowAt), ("first_web", mode == "cold" ? scene.webAt : nil),
                          ("first_body", mode == "warm" ? scene.bodyAt : nil)] {
@@ -546,6 +597,7 @@ while now() - start < 20_000_000_000 && processStart(pid) == created {
         metrics["frontmost_at_ready"] = read(AXUIElementCreateApplication(pid), kAXFrontmostAttribute) as? Bool
         if mode == "topics" || mode == "assistants" {
             guard ownsProfile(), processStart(pid) == created else { fail("交互期间目标已变化。") }
+            if traceSidebar { metrics["scans"] = sidebarScans }
             report(metrics)
             exit(0)
         }

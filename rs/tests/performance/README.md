@@ -45,6 +45,24 @@ NEUTRON_RS_AX_ONLY=1 python3 -B rs/tests/performance/run-rs.py --both --run --ru
 
 短答与切换的 AX 首见读数以 `*_upper_bound_ms` 标明上界。`bounds.ready` 给出就绪的观察区间，`samples` 为排除预热后的总次数，`count` 只计起点后曾观测到目标尚未出现的次数。全树下界取前次未命中遍历的起点，切换时从按键时刻起算。若首次检查即命中，或前次遍历早于按键，下界为 0，计入 `upper_bound_only_count`。原有 `last_probe_interval_ms` 仍按相邻遍历结束时间计算。每组仅报告观察范围，不能将首次命中时刻视作完成绘制的时间，也不能从两个上界计算提速。
 
+## 侧栏切换的逐次诊断
+
+```zsh
+source .context/env.sh
+python3 -B rs/tests/performance/run-rs.py --both --diagnose-sidebar --check
+python3 -B rs/tests/performance/run-rs.py --both --diagnose-sidebar --run --runs 3
+```
+
+`--diagnose-sidebar` 启用双观察器流程，在同一进程、窗口和资料中测量三组「话题 → 助手」页签切换，每组默认 3 对。`early` 在最后一次短答和空闲采样后执行，`long` 在逐条核对 48 轮问答后执行，`settled` 在上一组结束并静置 6 秒后执行。每次切换均检查选中话题、回答和消息数未变。最后仍切换真实长短话题。前一组已访问过侧栏，后两组测量的是再次挂载。独立的 `--both` 保留首次打开话题栏在 48 轮之后的顺序。
+
+查看 `.context/rs-notes/performance/rs-sidebar-<UTC时间>/metrics.jsonl` 中各组的 `*_topics` 和 `*_assistants`。计时均从发送页签 AXPress 前一刻开始。
+
+- `press_call_ms` 只覆盖 AXPress 调用，系统可能先返回，也可能在观察器命中目标后才返回。
+- `tab_upper_bound_ms` 是目标页签的 AXValue 首次为 1 的观察上界。`content_upper_bound_ms` 是搜索框或默认助手行首见上界。`latency_upper_bound_ms` 沿用完整遍历的结束条件，还要求网页、输入框和「发送」按钮同时存在。
+- `scans` 从操作前的预检开始，保存每次遍历的起止时刻、控件命中情况、节点数、读取失败数与最长单次读取耗时。`controls` 中的时刻与 `pressed_ns` 同用 `CLOCK_UPTIME_RAW`，单位为纳秒。遍历可在点击之前开始。只用点击后成功读取、明确看到目标页签仍未选中的遍历起点约束下界。消息正文不进入诊断记录。
+
+诊断会额外读取两个页签的 AXValue。比较时应同时说明观察方式、扫描范围和最慢一轮。后台辅助功能树的更新时间无法代表前台合成帧的时间。
+
 ## 短答的定点 AX 观察
 
 ```zsh

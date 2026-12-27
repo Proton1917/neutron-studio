@@ -136,18 +136,45 @@ def warm(work, pid, ax, index, targeted=False):
     return row
 
 
-def interact(work, pid, ax, mode, *target):
+def sidebar_trace(row, returned):
+    """Split the AX action, selected tab, content and full-tree completion on the same uptime clock."""
+    pressed, scans, mode = row["pressed_ns"], row["scans"], row["mode"]
+    if returned < pressed or not scans or scans[-1]["end_ns"] != row["seen_ns"] or not scans[-1]["reached"]:
+        raise RuntimeError("侧栏操作或控件树时序不完整")
+    row.update(press_return_ns=returned, press_call_ms=(returned - pressed) / 1e6,
+               scan_count=len(scans), failed_reads=sum(s["failed_reads"] for s in scans),
+               max_scan_ms=max(s["end_ns"] - s["start_ns"] for s in scans) / 1e6,
+               max_read_ms=max(s["longest_read_ms"] for s in scans))
+    marker = "search_ns" if mode == "topics" else "assistant_row_ns"
+    for scan in scans:
+        controls = scan["controls"]
+        if controls.get(mode) == 1 and controls[mode + "_ns"] >= pressed:
+            row.setdefault("tab_upper_bound_ms", (controls[mode + "_ns"] - pressed) / 1e6)
+        if marker in controls and controls[marker] >= pressed:
+            row.setdefault("content_upper_bound_ms", (controls[marker] - pressed) / 1e6)
+        # A missing subtree or a failed read alone is not evidence of an unchanged tab.
+        if (scan["start_ns"] >= pressed and not scan["reached"] and scan["web"]
+                and controls.get(mode) == 0 and not scan["failed_reads"]):
+            row["confirmed_previous_scan_ns"] = scan["start_ns"]
+
+
+def interact(work, pid, ax, mode, *target, trace=False):
     profile = work / "profile"
     with child(work / "bench", "rs", mode, pid, profile, stdout=sp.PIPE, stderr=sp.PIPE,
-               env=dict(os.environ, NEUTRON_RS_BACKGROUND="1")) as probe:
+               env=dict(os.environ, NEUTRON_RS_BACKGROUND="1", NEUTRON_RS_TRACE_SIDEBAR=str(int(trace)))) as probe:
         if target:
             ready(probe.stderr, "观察已就绪")
-            pressed = int(ax("timed-press", *target))
+            if trace:
+                pressed, returned = map(int, ax("timed-press", *target, span=True).split())
+            else:
+                pressed = int(ax("timed-press", *target))
         row = result(probe)
     if target:
         if row["seen_ns"] < pressed:
             raise RuntimeError("交互前已有目标内容")
         row.update(pressed_ns=pressed, latency_ms=(row["seen_ns"] - pressed) / 1e6)
+        if trace:
+            sidebar_trace(row, returned)
     if mode in ("idle", "short", "long"):
         samples = [row[f"memory_after_{t}s"].get("rss_kib") for t in (3, 4, 5)]
         if None not in samples:
@@ -187,6 +214,8 @@ def label_observation(row):
                                         ("ready", "latency_ms", "previous_scan_ns")):
             if field not in row:
                 continue
+            if "scans" in row:
+                previous = "confirmed_previous_scan_ns"
             # AX can change during a traversal. Its end is too late to bound the previous negative read.
             low = max(0, row.get(previous, start) - start) / 1e6
             high = row[field]
@@ -266,7 +295,7 @@ def comparison(summary, reference):
     return result
 
 
-def measure(work, runs, output, targeted=False, both=False):
+def measure(work, runs, output, targeted=False, both=False, diagnose_sidebar=False):
     profile = work / "profile"
     env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(work), CFFIXED_USER_HOME=str(work),
                TMPDIR=str(work), NEUTRON_RS_DATA_DIR=str(profile), NEUTRON_RS_BACKGROUND="1")
@@ -303,12 +332,13 @@ def measure(work, runs, output, targeted=False, both=False):
 
             executable = EXE.stat()
 
-            def ax(*args, text=None):
+            def ax(*args, text=None, span=False):
                 current = EXE.stat()
                 if (launcher.poll() is not None or not os.path.samestat(current, executable)
                         or current.st_mtime_ns != executable.st_mtime_ns):
                     raise RuntimeError("后台启动器已退出或包已更新，停止操作")
-                return sp.check_output([work / "ax", pid, *args], text=True, input=text, env=env, timeout=12)
+                options = dict(env, NEUTRON_RS_AX_PRESS_SPAN="1") if span else env
+                return sp.check_output([work / "ax", pid, *args], text=True, input=text, env=options, timeout=12)
 
             def capture(row, name):
                 row["screenshot"] = False
@@ -349,7 +379,7 @@ def measure(work, runs, output, targeted=False, both=False):
                     capture(row, f"answer-{method}.png" if both else "answer.png")
                 record(row, index)
             if not targeted:
-                additional_runs(work, pid, ax, profile, runs, record, capture)
+                additional_runs(work, pid, ax, profile, runs, record, capture, diagnose_sidebar)
             check_settings(profile)
             launcher.terminate()
             code = launcher.wait(timeout=20)
@@ -361,17 +391,36 @@ def measure(work, runs, output, targeted=False, both=False):
     return summarize(rows)
 
 
-def additional_runs(work, pid, ax, profile, runs, record, capture):
-    record(interact(work, pid, ax, "idle"), 1)
-    long_id = build_long(profile, ax)
-    long_title = selected(profile)[1]
-    print("长对话已回读", LAST, "轮，开始交互计时", flush=True)
+def sidebar_runs(work, pid, ax, runs, record, phase=None):
     if not re.search(r'AXCheckBox "话题" "0"', ax("tree")):
         ax("press", "AXCheckBox=助手")
         time.sleep(.3)
+    if phase:
+        profile = work / "profile"
+        before = selected(profile)
+        if before[3] != (2 if phase == "early" else LAST * 2):
+            raise RuntimeError("侧栏测量时当前话题轮数不符")
     for index in range(1, runs + 1):
-        record(interact(work, pid, ax, "topics", "AXCheckBox=话题"), index)
-        record(interact(work, pid, ax, "assistants", "AXCheckBox=助手"), index)
+        for mode, button in (("topics", "话题"), ("assistants", "助手")):
+            row = interact(work, pid, ax, mode, "AXCheckBox=" + button, trace=bool(phase))
+            if phase:
+                if selected(profile) != before:
+                    raise RuntimeError("侧栏页签切换改变了当前话题或回答")
+                row.update(mode=f"{phase}_{mode}", phase=phase, topic=before[0], message_count=before[3])
+            record(row, index)
+
+
+def additional_runs(work, pid, ax, profile, runs, record, capture, diagnose_sidebar=False):
+    record(interact(work, pid, ax, "idle"), 1)
+    if diagnose_sidebar:
+        sidebar_runs(work, pid, ax, runs, record, "early")
+    long_id = build_long(profile, ax)
+    long_title = selected(profile)[1]
+    print("长对话已回读", LAST, "轮，开始交互计时", flush=True)
+    sidebar_runs(work, pid, ax, runs, record, "long" if diagnose_sidebar else None)
+    if diagnose_sidebar:
+        time.sleep(6)
+        sidebar_runs(work, pid, ax, runs, record, "settled")
     ax("press", "AXCheckBox=话题")
     time.sleep(.3)
     entries = topic_rows(ax("tree"))
@@ -401,7 +450,12 @@ def main():
     observer = parser.add_mutually_exclusive_group()
     observer.add_argument("--targeted", action="store_true", help="只测启动与短答，热调用使用定点 AX 观察器")
     observer.add_argument("--both", action="store_true", help="同进程先全树、再定点，各预热一次并取样，再测长短切换")
+    parser.add_argument("--diagnose-sidebar", action="store_true", help="在 --both 基础上记录短答、48 轮与空闲后每次侧栏 AX 遍历")
     args = parser.parse_args()
+    if args.diagnose_sidebar:
+        if args.targeted:
+            parser.error("--diagnose-sidebar 需要完整的长短话题流程")
+        args.both = True
     if args.runs < 1:
         parser.error("取样次数须为正整数")
     tmp = CONTEXT / "tmp"
@@ -417,7 +471,7 @@ def main():
             print("2.3.5 既有基准", json.dumps(reference, ensure_ascii=False), flush=True)
         if not args.run:
             return
-        prefix = "rs-both-" if args.both else "rs-targeted-" if args.targeted else "rs-"
+        prefix = "rs-sidebar-" if args.diagnose_sidebar else "rs-both-" if args.both else "rs-targeted-" if args.targeted else "rs-"
         output = base / time.strftime(prefix + "%Y%m%dT%H%M%SZ", time.gmtime())
         output.mkdir(parents=True)
         print(output, flush=True)
@@ -428,9 +482,11 @@ def main():
                     synthetic=True, background=True, database_prepared=True, target_viewport=[1160, 780])
         if args.both:
             size.update(warm_observers=["tree", "targeted"], warm_runs_total=2 * args.runs, warmups=2)
+        if args.diagnose_sidebar:
+            size.update(sidebar_phases=["early", "long", "settled"], sidebar_idle_seconds=6)
         (output / "bundle.json").write_text(json.dumps(size) + "\n")
         try:
-            summary = measure(work, args.runs, output, args.targeted, args.both)
+            summary = measure(work, args.runs, output, args.targeted, args.both, args.diagnose_sidebar)
             if size["executable_mtime_ns"] != EXE.stat().st_mtime_ns:
                 raise RuntimeError("测量期间签名应用发生变化，本批作废")
         except BaseException as error:

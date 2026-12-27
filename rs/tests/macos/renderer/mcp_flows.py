@@ -167,7 +167,7 @@ def bind(ui, name):
     stage = "mcp-bind-python" if name == PYTHON else "mcp-bind-stdio"
     if not (ui.out / (stage + ".json")).exists():
         _capture(ui, stage, server=name, serverId=key)
-    ui.ax("escape")
+    ui.press("AXButton=Close")
     ui.wait(ASSISTANT, "AXButton=发送", absent=("=MCP 模式",), condition=lambda: binding(ui, name) == key)
     return key
 

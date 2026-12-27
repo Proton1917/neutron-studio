@@ -129,6 +129,14 @@ class PythonWindow(base.PythonWindow):
         self.out = self.evidence_dir = out
         print("原版入口 Python 证据", self.out, flush=True)
 
+    def ax(self, action, *args, text=None):
+        try:
+            return super().ax(action, *args, text=text)
+        except RuntimeError as error:
+            if action == "tree" and "未找到唯一的 RS 标准窗口" in str(error):
+                return ""
+            raise
+
     def state(self):
         return evidence.snapshot(self.db, replay=True)
 

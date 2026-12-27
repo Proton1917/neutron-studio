@@ -374,9 +374,14 @@ case "rename-topic", "topic-menu":
     }
 case "show-menu": node.act(kAXShowMenuAction)
 case "timed-press":
+    let reportSpan = ProcessInfo.processInfo.environment["NEUTRON_RS_AX_PRESS_SPAN"] == "1"
     let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
     node.act(kAXPressAction)
-    print(start)
+    if reportSpan {
+        print(start, clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+    } else {
+        print(start)
+    }
 case "select": node.write(kAXSelectedAttribute, kCFBooleanTrue)
 case "scroll": node.act("AXScrollToVisible")
 case "focus": node.write(kAXFocusedAttribute, kCFBooleanTrue)
