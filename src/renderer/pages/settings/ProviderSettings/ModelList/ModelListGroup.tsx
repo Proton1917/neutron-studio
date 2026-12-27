@@ -49,22 +49,6 @@ const ModelListGroup: React.FC<ModelListGroupProps> = ({
   )
   const hasPendingModel = groupModels.some((model) => pendingModelIds.has(model.id))
 
-  const toggleOpen = useCallback(() => {
-    onToggleOpen?.()
-  }, [onToggleOpen])
-
-  const handleGroupHeaderKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (event.key !== 'Enter' && event.key !== ' ') {
-        return
-      }
-
-      event.preventDefault()
-      toggleOpen()
-    },
-    [toggleOpen]
-  )
-
   const handleDeleteGroupModels = useCallback(
     (event?: React.MouseEvent<HTMLButtonElement>) => {
       event?.stopPropagation()
@@ -82,30 +66,20 @@ const ModelListGroup: React.FC<ModelListGroupProps> = ({
     [deletableGroupModels, groupName, onDeleteModels, t]
   )
 
-  const handleDeleteGroupKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.stopPropagation()
-    }
-  }, [])
-
   return (
     <div className={cn(modelListClasses.groupCard, open && modelListClasses.groupCardOpen)}>
-      <div
-        className={cn(modelListClasses.groupHeader, open && modelListClasses.groupHeaderOpen, 'cursor-pointer')}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        onClick={toggleOpen}
-        onKeyDown={handleGroupHeaderKeyDown}>
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          <div className={modelListClasses.groupToggleButton}>
-            <ChevronRight
-              className={cn(modelListClasses.groupChevron, open && modelListClasses.groupChevronOpen)}
-              aria-hidden
-            />
-            <span className={modelListClasses.groupTitle}>{groupLabel}</span>
-          </div>
-        </div>
+      <div className={cn(modelListClasses.groupHeader, open && modelListClasses.groupHeaderOpen)}>
+        <button
+          type="button"
+          className={cn(modelListClasses.groupToggleButton, '-ml-4 flex-1 cursor-pointer self-stretch pl-4')}
+          aria-expanded={open}
+          onClick={onToggleOpen}>
+          <ChevronRight
+            className={cn(modelListClasses.groupChevron, open && modelListClasses.groupChevronOpen)}
+            aria-hidden
+          />
+          <span className={modelListClasses.groupTitle}>{groupLabel}</span>
+        </button>
         <div className={modelListClasses.groupHeaderActions}>
           <Tooltip
             content={
@@ -122,7 +96,6 @@ const ModelListGroup: React.FC<ModelListGroupProps> = ({
               aria-label={t('settings.models.manage.remove_whole_group')}
               disabled={disabled || bulkActionDisabled || hasPendingModel || deletableGroupModels.length === 0}
               className={`${modelListClasses.rowActionButton} ${modelListClasses.rowDangerActionButton} opacity-0 transition-opacity group-focus-within/modelGroup:opacity-100 group-hover/modelGroup:opacity-100 focus-visible:opacity-100`}
-              onKeyDown={handleDeleteGroupKeyDown}
               onClick={handleDeleteGroupModels}>
               <Minus className="size-3.5" />
             </Button>

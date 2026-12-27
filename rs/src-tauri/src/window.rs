@@ -1,3 +1,4 @@
+use block2::RcBlock;
 use objc2::{
     DeclaredClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
 };
@@ -5,10 +6,24 @@ use objc2_app_kit::{
     NSAlert, NSAlertSecondButtonReturn, NSControlStateValueOn, NSEvent, NSEventModifierFlags,
     NSFontManager, NSMenu, NSMenuItem, NSView,
 };
-use objc2_foundation::{NSObject, NSPoint, NSString};
+use objc2_foundation::{NSObject, NSPoint, NSRunLoop, NSString};
 use serde::Deserialize;
 use std::cell::Cell;
 use tauri::WebviewWindow;
+
+// Tao holds the callback mutex during dispatch. AppKit modal loops can reenter it on quit.
+fn after_dispatch(task: impl FnOnce() + Send + 'static) {
+    let pending = Cell::new(Some(task));
+    let block = RcBlock::new(move || {
+        if let Some(task) = pending.take() {
+            task();
+        }
+    });
+    let run_loop = NSRunLoop::currentRunLoop();
+    // SAFETY: The block owns a Send task and only this run loop invokes it.
+    unsafe { run_loop.performBlock(&block) };
+    run_loop.getCFRunLoop().wake_up();
+}
 
 pub async fn on_main<T: Send + 'static>(
     window: &WebviewWindow,
@@ -17,11 +32,13 @@ pub async fn on_main<T: Send + 'static>(
     let (tx, rx) = tokio::sync::oneshot::channel();
     window
         .run_on_main_thread(move || {
-            let _ = tx.send(
-                MainThreadMarker::new()
-                    .ok_or_else(|| "无法进入主线程。".to_string())
-                    .and_then(task),
-            );
+            after_dispatch(move || {
+                let _ = tx.send(
+                    MainThreadMarker::new()
+                        .ok_or_else(|| "无法进入主线程。".to_string())
+                        .and_then(task),
+                );
+            });
         })
         .map_err(|_| "主窗口已关闭。")?;
     rx.await.map_err(|_| "窗口操作已取消。")?
@@ -183,19 +200,43 @@ pub async fn popup(
         let menu = build_menu(mtm, items, &target);
         if let Some(Point { x, y }) = point {
             let raw = owner.ns_view().map_err(|_| "无法定位主窗口。")?;
-            // SAFETY: Tauri's window owns the view, accessed only on the main thread.
-            let view = unsafe { raw.cast::<NSView>().as_ref() }.ok_or("主窗口不可用。")?;
+            // SAFETY: Retain the window's view on the main thread across nested AppKit events.
+            let view = unsafe { Retained::retain(raw.cast::<NSView>()) }.ok_or("主窗口不可用。")?;
             let bounds = view.bounds();
             let y = if view.isFlipped() {
                 y
             } else {
                 bounds.size.height - y
             };
-            menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(x, y), Some(view));
+            menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(x, y), Some(&view));
         } else {
             menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
         }
         Ok(target.ivars().get())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::after_dispatch;
+    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
+    use std::sync::{Arc, Mutex, mpsc};
+
+    #[test]
+    fn modal_task_can_reenter_the_event_handler() {
+        let callback = Arc::new(Mutex::new(()));
+        let (tx, rx) = mpsc::channel();
+        {
+            let _guard = callback.lock().unwrap();
+            let handler = callback.clone();
+            after_dispatch(move || {
+                let _ = tx.send(handler.try_lock().is_ok());
+            });
+        }
+        // SAFETY: Foundation provides the default mode for the lifetime of this process.
+        NSRunLoop::currentRunLoop()
+            .runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &NSDate::distantPast());
+        assert!(rx.try_recv().unwrap());
+    }
 }

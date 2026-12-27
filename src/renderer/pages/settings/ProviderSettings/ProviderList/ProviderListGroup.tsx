@@ -2,7 +2,7 @@ import { ChevronRight, GripVertical, Plus } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ReorderableList } from '@cherrystudio/ui'
+import { ReorderableList, type SortableDragHandleProps } from '@cherrystudio/ui'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import { ProviderAvatar } from '@renderer/pages/settings/ProviderSettings/components/ProviderAvatar'
 import { providerListClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
@@ -13,6 +13,7 @@ import { restoreProviderStatusSlots } from './providerGrouping'
 import type { ProviderListContentItemState } from './ProviderListContent'
 
 export interface ProviderListGroupProps {
+  dragHandleProps?: SortableDragHandleProps
   presetProviderId: string
   members: Provider[]
   /**
@@ -42,6 +43,7 @@ export interface ProviderListGroupProps {
  * working unchanged.
  */
 export default function ProviderListGroup({
+  dragHandleProps,
   presetProviderId,
   members,
   items,
@@ -61,7 +63,11 @@ export default function ProviderListGroup({
   const hasEnabledMember = members.some((member) => member.isEnabled)
 
   return (
-    <div className="w-full">
+    <div
+      ref={dragHandleProps?.ref}
+      role="group"
+      aria-label={t('chat.input.toolbar.drag_handle', { name: label })}
+      className="w-full">
       <button
         type="button"
         aria-expanded={expanded}
@@ -115,6 +121,7 @@ export default function ProviderListGroup({
       {expanded && (
         <div id={bodyId} className={providerListClasses.groupBody} data-no-dnd>
           <ReorderableList
+            dragHandle
             items={[
               ...items.filter((provider) => provider.isEnabled),
               ...items.filter((provider) => !provider.isEnabled)

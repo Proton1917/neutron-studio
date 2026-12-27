@@ -36,17 +36,7 @@ pub(crate) async fn panel<T: Send + 'static>(
     show: impl FnOnce(MainThreadMarker) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     main_only(window)?;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    window
-        .run_on_main_thread(move || {
-            let _ = tx.send(
-                MainThreadMarker::new()
-                    .ok_or_else(|| "无法显示系统文件面板。".to_string())
-                    .and_then(show),
-            );
-        })
-        .map_err(|_| "无法打开文件面板。")?;
-    rx.await.map_err(|_| "文件操作已中断。")?
+    crate::desktop::on_main(window, show).await
 }
 
 fn stores(app: &AppHandle) -> (Arc<Store>, Arc<Store>) {

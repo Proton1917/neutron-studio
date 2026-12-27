@@ -203,6 +203,7 @@ describe('ModelListGroup', () => {
 
   it('toggles the group body from the title row while keeping the action separate', () => {
     const onToggleOpen = vi.fn()
+    const onDeleteModels = vi.fn().mockResolvedValue(undefined)
     render(
       <ModelListGroup
         groupName="chat"
@@ -210,15 +211,19 @@ describe('ModelListGroup', () => {
         defaultOpen
         disabled={false}
         pendingModelIds={new Set()}
-        onDeleteModels={vi.fn()}
+        onDeleteModels={onDeleteModels}
         onToggleOpen={onToggleOpen}
       />
     )
 
     const header = screen.getByRole('button', { name: 'chat' })
+    const remove = screen.getByRole('button', { name: 'settings.models.manage.remove_whole_group' })
+    expect(header.tagName).toBe('BUTTON')
+    expect(header).not.toContainElement(remove)
     fireEvent.click(header)
 
-    expect(onToggleOpen).toHaveBeenCalled()
+    expect(onToggleOpen).toHaveBeenCalledTimes(1)
+    expect(onDeleteModels).not.toHaveBeenCalled()
     expect(header).toHaveAttribute('aria-expanded', 'true')
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   })

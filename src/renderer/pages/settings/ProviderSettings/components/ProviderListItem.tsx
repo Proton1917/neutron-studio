@@ -1,7 +1,8 @@
 import { GripVertical, MoreVertical } from 'lucide-react'
-import type { ReactNode } from 'react'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 
+import type { SortableDragHandleProps } from '@cherrystudio/ui'
 import { ProviderAvatar } from '@renderer/pages/settings/ProviderSettings/components/ProviderAvatar'
 import { providerListClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
 import { cn } from '@renderer/utils/style'
@@ -11,6 +12,7 @@ interface ProviderListItemProps {
   provider: Provider
   selected: boolean
   dragging: boolean
+  dragHandleProps?: SortableDragHandleProps
   onClick: () => void
   onOpenMenu?: () => void
   renderMenuButton?: (button: ReactNode) => ReactNode
@@ -20,10 +22,12 @@ export default function ProviderListItem({
   provider,
   selected,
   dragging,
+  dragHandleProps,
   onClick,
   onOpenMenu,
   renderMenuButton
 }: ProviderListItemProps) {
+  const { t } = useTranslation()
   const handleOpenMenu = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
     onOpenMenu?.()
@@ -33,6 +37,8 @@ export default function ProviderListItem({
     <button
       type="button"
       data-testid={`provider-list-menu-${provider.id}`}
+      aria-label={`${t('common.more')} ${provider.name}`}
+      data-no-dnd
       onClick={handleOpenMenu}
       className={providerListClasses.itemMoreActions}>
       <MoreVertical size={14} />
@@ -41,31 +47,28 @@ export default function ProviderListItem({
 
   return (
     <div
-      data-testid={`provider-list-item-${provider.id}`}
+      ref={dragHandleProps?.ref}
+      role="group"
+      aria-label={t('chat.input.toolbar.drag_handle', { name: provider.name })}
       data-selected={selected ? 'true' : 'false'}
       data-dragging={dragging ? 'true' : 'false'}
-      role="button"
-      aria-current={selected || undefined}
-      tabIndex={0}
-      onClick={onClick}
-      onKeyDown={(event) => {
-        // Only intercept Enter / Space when the row itself is focused.
-        // Without this guard, keydown on the inner kebab button bubbles up,
-        // preventDefault here suppresses the button's native click action,
-        // and the menu cannot be opened via keyboard.
-        if (event.currentTarget !== event.target) return
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          onClick()
-        }
-      }}
       className={cn(
         'mac-resource-row group/row cursor-pointer',
         providerListClasses.item,
         selected ? providerListClasses.itemSelected : providerListClasses.itemIdle,
         dragging && 'opacity-65'
       )}>
-      <div className={providerListClasses.itemMain}>
+      <button
+        type="button"
+        data-testid={`provider-list-item-${provider.id}`}
+        data-selected={selected ? 'true' : 'false'}
+        aria-label={provider.name}
+        aria-current={selected || undefined}
+        onClick={onClick}
+        className={cn(
+          providerListClasses.itemMain,
+          'h-full cursor-pointer text-left outline-none before:absolute before:inset-0'
+        )}>
         <span
           aria-hidden
           data-testid={`provider-list-drag-handle-${provider.id}`}
@@ -73,7 +76,7 @@ export default function ProviderListItem({
           className={providerListClasses.itemDragHandle}>
           <GripVertical size={16} />
         </span>
-        <div className={providerListClasses.itemIdentity}>
+        <span className={providerListClasses.itemIdentity}>
           <ProviderAvatar
             provider={provider}
             size={26}
@@ -81,8 +84,8 @@ export default function ProviderListItem({
             displayContext="provider-list"
           />
           <span className={providerListClasses.itemLabel}>{provider.name}</span>
-        </div>
-      </div>
+        </span>
+      </button>
       {hasTrailingSlot && (
         <div
           className={cn(

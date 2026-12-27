@@ -14,6 +14,7 @@ use tauri::{
 mod geometry;
 #[path = "window.rs"]
 mod window;
+pub(crate) use window::on_main;
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let action =

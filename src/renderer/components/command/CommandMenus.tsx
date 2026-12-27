@@ -372,7 +372,8 @@ type CommandMenuPresentationProps = {
 
 function useResolvedMenuPresentationMode({ location, presentationMode, nativeOnMac }: CommandMenuPresentationProps) {
   const preferredMode = useCommandMenuPresentationMode()
-  const mode = presentationMode ?? (nativeOnMac && isMac ? 'native' : (preferredMode ?? 'cherry'))
+  const useMacDefault = nativeOnMac && isMac && document.documentElement.dataset.rsMenuMode !== 'cherry'
+  const mode = presentationMode ?? (useMacDefault ? 'native' : (preferredMode ?? 'cherry'))
   return resolveMenuPresentationMode(location, mode)
 }
 

@@ -686,6 +686,28 @@ describe('CommandContextMenu', () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledOnce())
   })
 
+  it('respects an explicitly saved built-in menu for macOS provider actions', async () => {
+    document.documentElement.dataset.rsMenuMode = 'cherry'
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    try {
+      render(
+        <MenuProviders>
+          <CommandContextMenu
+            nativeOnMac
+            location="webcontents.context"
+            extraItems={[{ type: 'item', id: 'notes', label: 'Model notes', onSelect: vi.fn() }]}>
+            <button type="button">OpenRouter</button>
+          </CommandContextMenu>
+        </MenuProviders>
+      )
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'OpenRouter' }))
+      expect(await screen.findByText('Model notes')).toBeInTheDocument()
+      expect(showNativePopupMenuMock).not.toHaveBeenCalled()
+    } finally {
+      delete document.documentElement.dataset.rsMenuMode
+    }
+  })
+
   it('runs selected cherry menu actions after closing even if the menu unmounts', () => {
     const onOpenChange = vi.fn()
     const onSelect = vi.fn()

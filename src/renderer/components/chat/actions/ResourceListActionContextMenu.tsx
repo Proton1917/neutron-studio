@@ -75,7 +75,7 @@ export function ResourceListActionContextMenu<T extends ResourceListItemBase, TA
   return (
     <CommandContextMenu
       location="webcontents.context"
-      nativeOnMac={document.documentElement.dataset.rsMenuMode !== 'cherry'}
+      nativeOnMac
       onOpenChange={onContextMenuOpenChange}
       extraItems={getActions ? EMPTY_EXTRA_ITEMS : extraItems}
       getExtraItems={getActions ? getExtraItems : undefined}>

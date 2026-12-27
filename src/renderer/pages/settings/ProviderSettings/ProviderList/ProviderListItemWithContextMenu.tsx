@@ -9,8 +9,7 @@ import { getFancyProviderName } from '@renderer/pages/settings/ProviderSettings/
 import type { Provider } from '@shared/data/types/provider'
 
 import ProviderListItem from '../components/ProviderListItem'
-
-type ListDragState = { dragging: boolean }
+import type { ProviderListContentItemState } from './ProviderListContent'
 
 interface ProviderListItemWithContextMenuProps {
   provider: Provider
@@ -22,7 +21,7 @@ interface ProviderListItemWithContextMenuProps {
   onDelete: () => void
   onDuplicate?: () => void
   showManagementActions: boolean
-  listState: ListDragState
+  listState: ProviderListContentItemState
   onSetListItemRef: (providerId: string, element: HTMLDivElement | null) => void
 }
 
@@ -91,6 +90,7 @@ export default function ProviderListItemWithContextMenu({
           provider={{ ...provider, name: getFancyProviderName(provider) }}
           selected={selected}
           dragging={listState.dragging}
+          dragHandleProps={listState.dragHandleProps}
           onClick={onSelect}
           onOpenMenu={() => onContextOpenChange(true)}
           renderMenuButton={(button) => (

@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ReorderableList, ScrollArea, Sortable } from '@cherrystudio/ui'
+import { ReorderableList, ScrollArea, Sortable, type SortableDragHandleProps } from '@cherrystudio/ui'
 import { providerListClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -10,6 +10,7 @@ import ProviderListGroup from './ProviderListGroup'
 
 export type ProviderListContentItemState = {
   dragging: boolean
+  dragHandleProps?: SortableDragHandleProps
 }
 
 interface ProviderListContentProps {
@@ -128,6 +129,7 @@ export default function ProviderListContent({
 
   const renderFlat = () => (
     <ReorderableList
+      dragHandle
       // Match the displayed status partition before translating visible indexes.
       // Crossing the boundary then leaves each status's relative order intact.
       items={[
@@ -199,6 +201,7 @@ export default function ProviderListContent({
 
     return (
       <Sortable
+        dragHandle
         items={sortableItems}
         itemKey={(item) => item.id}
         onDragStart={handleDragStart}
@@ -224,6 +227,7 @@ export default function ProviderListContent({
 
           return (
             <ProviderListGroup
+              dragHandleProps={state.dragHandleProps}
               presetProviderId={item.presetProviderId}
               members={item.members}
               items={providers}

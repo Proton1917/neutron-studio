@@ -229,7 +229,7 @@ const MessageActionMenuPopover = ({
   return (
     <CommandPopupMenu
       location="webcontents.context"
-      nativeOnMac={document.documentElement.dataset.rsMenuMode !== 'cherry'}
+      nativeOnMac
       getExtraItems={getExtraItems}
       align={align}
       side="top"
@@ -257,7 +257,7 @@ const TranslateMenuPopover = ({
   return (
     <CommandPopupMenu
       location="webcontents.context"
-      nativeOnMac={document.documentElement.dataset.rsMenuMode !== 'cherry'}
+      nativeOnMac
       getExtraItems={getExtraItems}
       align={align}
       side="top"
