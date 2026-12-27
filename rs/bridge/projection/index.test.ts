@@ -237,6 +237,19 @@ describe('Rust to 2.3.5 message projection', () => {
     expect(item({ ...collaborative, segments: [{ ...tool, status: 'uncertain' }] }).canResume).toBe(false)
   })
 
+  it('hides resume for a blocked tool replay but preserves retries after a successful tool and a transport error', () => {
+    const row = answer({
+      status: 'error',
+      segments: [{ ...tool, status: 'success', approved: true, result: '120' }],
+      error: '传输中断',
+      finishReason: null
+    })
+    const item = (message: RustMessage) => toMessageListItem(toUIMessage(message), { topicId: row.topicId })
+    expect(item(row).canResume).toBe(true)
+    const conflict = { ...row, toolResumeBlocked: true, finishReason: 'tool_calls', error: '重复调用的参数已改变' }
+    expect(item(conflict).canResume).toBe(false)
+  })
+
   it('keeps empty branch slots out of the transcript while retaining a real context boundary', () => {
     const question = answer({ id: questionId, parentId: null, role: 'user', model: null, awaitingInput: true })
     const slot = toUIMessage(question)

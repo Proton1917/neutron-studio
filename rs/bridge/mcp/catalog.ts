@@ -1,6 +1,7 @@
 import { UriTemplate } from '@modelcontextprotocol/client'
 import { invoke } from '@tauri-apps/api/core'
 import { isEqual } from 'es-toolkit/compat'
+import { mutate } from 'swr'
 
 import {
   CreateMcpServerSchema,
@@ -287,6 +288,15 @@ export class Catalog {
     }
     this.entries = next
     this.publish()
+    // Update existing views only. Seeding an unseen key defers its first fetch to an animation frame.
+    const items = next.map(({ row }) => row)
+    const existing = (id?: string) => (key: unknown) =>
+      Array.isArray(key) && key[0] === '/mcp-servers' && (id ? key[1]?.id === id : key.length === 1)
+    await Promise.all([
+      mutate(existing(), { items, total: items.length, page: 1 }, false),
+      ...updated.map(({ row }) => mutate(existing(row.id), { items: [row], total: 1, page: 1 }, false)),
+      ...deleted.map((id) => mutate(existing(id), { items: [], total: 0, page: 1 }, false))
+    ])
     this.bridge.changed([{ endpoint: '/mcp-servers', kind: 'membership' }, { endpoint: '/mcp-servers/:id' }])
   }
 
@@ -378,6 +388,15 @@ export class Catalog {
         )
       return { items, total: items.length, page: 1 }
     }
+    if (!id && req.method === 'POST') {
+      const dto = CreateMcpServerSchema.parse(req.body)
+      return this.serialize(() => this.put(dto)).then(async (row) => {
+        // The assistant's manual-add dialog enables the new server without opening settings.
+        if (!row.isActive || dto.installSource !== 'manual') return row
+        await this.refresh(row.id)
+        return this.get(row.id).row
+      })
+    }
     return this.serialize(async () => {
       if (id === 'install-preset' && req.method === 'POST') {
         const { name, activate } = InstallMcpServerPresetSchema.parse(req.body)
@@ -396,7 +415,6 @@ export class Catalog {
           true
         )
       }
-      if (!id && req.method === 'POST') return this.put(CreateMcpServerSchema.parse(req.body))
       if (req.method !== 'PATCH') throw new Error('不支持的 MCP 服务操作。')
       if (id) return this.put(UpdateMcpServerSchema.parse(req.body), this.get(id), false, req.headers?.['If-Match'])
       const { orderedIds } = ReorderMcpServersSchema.parse(req.body)

@@ -236,17 +236,7 @@ impl Engine {
         if answer.status == Status::Complete {
             return Err("回答已经完成".into());
         }
-        if answer.segments.iter().any(|s| {
-            matches!(
-                s,
-                Segment::Tool {
-                    status: ToolStatus::Running | ToolStatus::Uncertain,
-                    ..
-                }
-            )
-        }) {
-            return Err("上次工具执行结果未知，请先核实，避免重复执行。".into());
-        }
+        crate::recovery::check_tool_resume(&answer)?;
         answer.status = Status::Streaming;
         answer.attempt_id = id();
         answer.error = None;

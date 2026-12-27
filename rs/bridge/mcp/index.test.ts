@@ -12,6 +12,7 @@ import { Catalog } from './catalog'
 
 const fixture = vi.hoisted(() => ({
   records: {} as Record<string, unknown>,
+  library: {} as Record<string, unknown>,
   servers: [] as unknown[],
   launches: 0,
   purpose: '计算两个整数的最大公约数。',
@@ -28,6 +29,15 @@ vi.mock('@tauri-apps/api/core', () => ({
       case 'patch_records':
         Object.assign(fixture.records, structuredClone(input.updates))
         for (const id of input.deletions) delete fixture.records[id]
+        return
+      case 'library_index':
+        return {
+          assistants: ['active', 'trash', 'other'].map((id) => ({ id, name: id, prompt: '', createdAt: 1 })),
+          topics: [],
+          records: structuredClone(fixture.library)
+        }
+      case 'library_change':
+        Object.assign(fixture.library, structuredClone(input.change.patch.updates))
         return
       case 'mcp_servers':
         if (!Array.isArray(fixture.servers)) throw new Error('MCP 设置文件格式错误，原文件已保留。')
@@ -77,6 +87,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 beforeEach(() => {
   Object.assign(fixture, {
     records: {},
+    library: {},
     servers: [],
     launches: 0,
     purpose: '计算两个整数的最大公约数。',
@@ -244,8 +255,91 @@ it('serves the original renderer DataApi and MCP RPC envelopes without opening a
     ok: true,
     data: [{ uri: 'math://stats', mimeType: 'application/json', serverId, serverName: '数学工具' }]
   })
+  const { renderHook, waitFor } = await import('@testing-library/react')
+  const { default: useSWR } = await import('swr')
+  const deletedAt = '2026-12-26T10:00:00.000Z'
+  fixture.library = {
+    'assistant:active': { mcpServerIds: [serverId, 'second'], settings: { temperature: 0.25 } },
+    'assistant:trash': { mcpServerIds: [serverId], deletedAt },
+    'assistant:other': { mcpServerIds: ['second'] }
+  }
+  const changes = vi.fn()
+  window.api.dataApi.onDataChanged(changes)
+  const row = { id: 'active', modelName: '本地', mcpServerIds: [serverId, 'second'] }
+  const edit = () =>
+    renderHook(() => ({
+      detail: useSWR(['/assistants/active'], () => row, { revalidateIfStale: false }).data,
+      list: useSWR(['/assistants', { limit: 500 }], () => ({ items: [row], total: 1 }), { revalidateIfStale: false })
+        .data
+    }))
+  const before = edit()
+  await waitFor(() => expect(before.result.current).toEqual({ detail: row, list: { items: [row], total: 1 } }))
+  before.unmount()
   expect(await window.api.ipcApi.request('mcp.server.remove', { serverId })).toMatchObject({ ok: true })
   expect(fixture.servers).toHaveLength(0)
+  expect(fixture.library).toMatchObject({
+    'assistant:active': { mcpServerIds: ['second'], settings: { temperature: 0.25 } },
+    'assistant:trash': { mcpServerIds: [], deletedAt }
+  })
+  expect(fixture.library['assistant:other']).toEqual({ mcpServerIds: ['second'] })
+  expect(changes).toHaveBeenCalledWith(
+    expect.arrayContaining([{ endpoint: '/assistants/:id', entityIds: ['active', 'trash'] }])
+  )
+  const reopened = edit()
+  const unlinked = { ...row, mcpServerIds: ['second'] }
+  expect(reopened.result.current).toMatchObject({ detail: unlinked, list: { items: [unlinked], total: 1 } })
+  reopened.unmount()
+})
+
+it('shows current server availability when returning from settings with the list unmounted', async () => {
+  const { act, renderHook, waitFor } = await import('@testing-library/react')
+  const { default: useSWR } = await import('swr')
+  const { catalog, data } = await open()
+  const path = '/mcp-servers'
+  const { id } = await data('POST', { name: '数学工具', type: 'stdio', command: '/usr/bin/python3', isActive: false })
+  const read = () => catalog.data({ id: 'list', path, method: 'GET' }) as { items: McpServer[] }
+  const show = () => renderHook(() => useSWR([path], read, { revalidateIfStale: false }))
+  const initial = show()
+  await waitFor(() => expect(initial.result.current.data?.items[0]?.isActive).toBe(false))
+  initial.unmount()
+  // First access must finish without an animation frame, even after the settings list unmounted.
+  const detail = renderHook(() => {
+    const { data, isLoading } = useSWR([path, { id }], read)
+    return { data, isLoading }
+  })
+  await act(async () => {})
+  expect(detail.result.current.isLoading).toBe(false)
+  expect(detail.result.current.data?.items[0]?.id).toBe(id)
+  await act(async () => {
+    await data('PATCH', { isActive: true }, id)
+    await catalog.refresh(id)
+  })
+  detail.unmount()
+  const assistant = show()
+  expect(assistant.result.current.data?.items[0]).toMatchObject({
+    id,
+    isActive: true,
+    disabledAutoApproveTools: ['gcd']
+  })
+  assistant.unmount()
+  await data('PATCH', { isActive: false }, id)
+  const disabled = show()
+  expect(disabled.result.current.data?.items[0]).toMatchObject({ id, isActive: false })
+  disabled.unmount()
+})
+
+it('discovers the tools of a manually created active server before its first assistant request', async () => {
+  const { catalog, data } = await open()
+  const { id } = await data('POST', {
+    name: '数学工具',
+    type: 'stdio',
+    command: '/usr/bin/python3',
+    args: ['-B', 'math_service.py'],
+    isActive: true,
+    installSource: 'manual'
+  })
+  expect(catalog.selected({ settings: DEFAULT_ASSISTANT_SETTINGS, mcpServerIds: [id] })).toEqual(['mcp_math_1'])
+  expect(catalog.get(id).row.disabledAutoApproveTools).toEqual(['gcd'])
 })
 
 it('keeps a damaged configuration out of unrelated chats and refuses to overwrite it', async () => {
@@ -317,7 +411,10 @@ it('denies stale, cross-topic, mismatched and revoked approvals before dispatch 
   await submit({ anchorId: 'other' })
   await submit({ topicId: 'other' })
   await submit({ approvalId: approvalId('answer', 'stale') })
-  await submit({})
+  expect(await submit({})).toMatchObject({
+    ok: false,
+    error: { code: 'mcp.approval_revoked', message: expect.stringContaining('请拒绝本次调用') }
+  })
   expect(fixture.decisions).toEqual([])
   await submit({ approved: false, reason: '本轮不运行' })
   expect(fixture.decisions).toMatchObject([

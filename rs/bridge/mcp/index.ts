@@ -1,5 +1,10 @@
+import { mutate } from 'swr'
+
+import type { Assistant } from '@shared/data/types/assistant'
+
 import type { Bridge } from '../contract'
-import { getAssistant, getTopic } from '../library'
+import { changed } from '../library/relations'
+import { assistantMeta, getAssistant, getTopic, iso, readCatalog, save, serialized } from '../library/state'
 import { setSharedCache } from '../preferences'
 import { activeMessages } from '../streams'
 import { installCalls } from './calls'
@@ -8,6 +13,38 @@ import { Catalog } from './catalog'
 export { approvalId, getToolInfo, parseApprovalId } from './approval'
 
 let catalog: Catalog
+
+async function removeServer(bridge: Bridge, serverId: string) {
+  const { assistants } = await readCatalog()
+  const affected = assistants.filter((a) => a.mcpServerIds.includes(serverId))
+  await catalog.remove(serverId)
+  if (!affected.length) return
+  const updatedAt = iso()
+  const unlink = (a: Assistant) =>
+    a.mcpServerIds.includes(serverId)
+      ? { ...a, mcpServerIds: a.mcpServerIds.filter((id) => id !== serverId), updatedAt }
+      : a
+  await save({ updates: Object.fromEntries(affected.map((a) => ['assistant:' + a.id, assistantMeta(unlink(a))])) })
+  // An unmounted editor can otherwise reopen with the deleted ID and save it alongside the next binding.
+  const paths = new Set(affected.map((a) => '/assistants/' + a.id))
+  await Promise.all([
+    mutate<Assistant>(
+      (key) => Array.isArray(key) && paths.has(key[0]),
+      (a) => a && unlink(a),
+      false
+    ),
+    mutate<{ items: Assistant[] }>(
+      (key) => Array.isArray(key) && key[0] === '/assistants',
+      (page) => page && { ...page, items: page.items.map(unlink) },
+      false
+    )
+  ])
+  changed(
+    bridge,
+    [],
+    affected.map((a) => a.id)
+  )
+}
 
 export async function selectedTools(
   assistantId: string,
@@ -27,7 +64,7 @@ export function install(bridge: Bridge) {
     return !!assistantId && (await selectedTools(assistantId)).includes(name)
   })
 
-  bridge.rpc('mcp.server.remove', ({ serverId }) => catalog.remove(serverId))
+  bridge.rpc('mcp.server.remove', ({ serverId }) => serialized(() => removeServer(bridge, serverId)))
   bridge.rpc('mcp.server.refresh_tools', ({ serverId }) => catalog.refresh(serverId))
   bridge.rpc('mcp.server.restart', async ({ serverId }) => {
     await catalog.stop(serverId)

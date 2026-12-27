@@ -1,5 +1,8 @@
 use super::{DbResult, Invalid, Store, library::branch_leaf, messages::PATH_SQL};
-use crate::model::{Role, Status};
+use crate::{
+    model::{Message, Role, Status},
+    recovery,
+};
 use rusqlite::Connection;
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -81,7 +84,22 @@ impl<'de> Visitor<'de> for Preview {
 
 pub(super) fn project(row: &rusqlite::Row<'_>, selected: bool) -> DbResult<Value> {
     let payload = row.get_ref(0)?.as_bytes().map_err(rusqlite::Error::from)?;
-    Ok(serde_json::Deserializer::from_slice(payload).deserialize_map(Preview { selected })?)
+    let mut view =
+        serde_json::Deserializer::from_slice(payload).deserialize_map(Preview { selected })?;
+    // Only unfinished tool answers need private call history to determine whether they can resume.
+    if selected
+        && matches!(
+            view["status"].as_str(),
+            Some("stopped" | "interrupted" | "error" | "length")
+        )
+        && view["segments"]
+            .as_array()
+            .is_some_and(|parts| parts.iter().any(|p| p["kind"] == "tool"))
+        && recovery::check_tool_resume(&serde_json::from_slice::<Message>(payload)?).is_err()
+    {
+        view["toolResumeBlocked"] = Value::Bool(true);
+    }
+    Ok(view)
 }
 
 fn topic_view(db: &Connection, topic_id: &str) -> DbResult<Vec<Value>> {

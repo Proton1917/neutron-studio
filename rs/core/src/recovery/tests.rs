@@ -1,9 +1,11 @@
 use super::*;
 use crate::{
+    engine::Engine,
     model::{Attachment, Protocol, Request},
     store::Store,
 };
 use serde_json::json;
+use std::sync::Arc;
 
 fn assistant() -> Message {
     Message {
@@ -93,7 +95,7 @@ fn after_reopen_the_original_branch_uses_the_saved_result_and_keeps_the_remainin
     append_text(&mut a, "最小值 $");
     store.save(&mut a).unwrap();
     drop(store);
-    let store = Store::open(&file).unwrap();
+    let store = Arc::new(Store::open(&file).unwrap());
     let path = store.path("a").unwrap();
     let mut saved = path[1].clone();
     assert_eq!(saved.status, Status::Interrupted);
@@ -119,6 +121,28 @@ fn after_reopen_the_original_branch_uses_the_saved_result_and_keeps_the_remainin
             .is_none()
     );
     assert_eq!(store.path("a").unwrap(), path);
+    assert!(check_tool_resume(&saved).is_ok());
+    let mut changed = call("one");
+    changed.arguments["code"] = json!("print(8)");
+    saved.rounds.push(Turn {
+        role: Role::Assistant,
+        calls: vec![changed],
+        ..Default::default()
+    });
+    saved.status = Status::Error;
+    saved.finish_reason = Some("tool_calls".into());
+    saved.error = Some(check_tool_resume(&saved).unwrap_err());
+    store.save(&mut saved).unwrap();
+    let view = store.search_preview(&q.topic_id, &saved.id, true).unwrap();
+    assert_eq!(view[0]["toolResumeBlocked"], true);
+    assert_eq!(view[0]["finishReason"], "tool_calls");
+    assert!(view[0].get("rounds").is_none());
+    let engine = Engine::new(store.clone(), dir.clone(), Default::default(), |_| {
+        panic!("a blocked replay must not emit another attempt")
+    });
+    assert_eq!(engine.resume(&saved.id).err(), saved.error);
+    assert_eq!(store.message(&saved.id).unwrap(), saved);
+    drop(engine);
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -229,6 +253,26 @@ fn tool_identity_requires_exact_name_and_parameters_and_a_committed_success() {
         a.segments = vec![tool("c", status)];
         assert!(reusable(&a, &call("c")).is_err());
     }
+}
+
+#[test]
+fn resume_checks_only_the_next_unpaired_call_and_all_uncertain_outcomes() {
+    let mut a = assistant();
+    a.segments = vec![tool("c", ToolStatus::Success)];
+    a.rounds.push(Turn {
+        calls: vec![call("c")],
+        ..Default::default()
+    });
+    assert!(check_tool_resume(&a).is_ok());
+    a.rounds[0].calls[0].name.push('2');
+    assert!(check_tool_resume(&a).is_err());
+    a.rounds[0].calls[0] = call("c");
+    a.segments = vec![tool("c", ToolStatus::Rejected)];
+    assert!(check_tool_resume(&a).is_err());
+    a.rounds[0].results.push(result("c"));
+    assert!(check_tool_resume(&a).is_ok());
+    a.segments = vec![tool("c", ToolStatus::Uncertain)];
+    assert!(check_tool_resume(&a).is_err());
 }
 
 #[test]

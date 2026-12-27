@@ -35,6 +35,27 @@ pub fn retry_delay(model: &ModelConfig, retries: u32, cancelled: bool) -> Option
     Some(Duration::from_secs((1u64 << retries.min(6)).min(60)))
 }
 
+/// Validate the next unpaired call before starting a new attempt or offering it in the UI.
+pub fn check_tool_resume(answer: &Message) -> Result<(), String> {
+    if answer.segments.iter().any(|s| {
+        matches!(
+            s,
+            Segment::Tool {
+                status: ToolStatus::Running | ToolStatus::Uncertain,
+                ..
+            }
+        )
+    }) {
+        return Err("上次工具执行结果未知，请先核实，避免重复执行。".into());
+    }
+    if let Some(turn) = answer.rounds.last()
+        && let Some(call) = turn.calls.get(turn.results.len())
+    {
+        reusable(answer, call)?;
+    }
+    Ok(())
+}
+
 /// Search the committed answer only, never other branches or regenerated answers.
 pub fn reusable(answer: &Message, call: &ToolCall) -> Result<Option<ToolResult>, String> {
     let mut saved = None;

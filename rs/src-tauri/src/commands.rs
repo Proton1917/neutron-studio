@@ -26,6 +26,8 @@ pub struct Update<'a> {
     segments: &'a [Segment],
     attachments: [(); 0],
     status: Status,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tool_resume_blocked: bool,
     error: &'a Option<String>,
     finish_reason: &'a Option<String>,
     usage: Usage,
@@ -60,6 +62,9 @@ impl<'a> From<&'a Message> for Update<'a> {
             segments: &m.segments,
             attachments: [],
             status: m.status,
+            tool_resume_blocked: !m.status.is_active()
+                && m.status != Status::Complete
+                && recovery::check_tool_resume(m).is_err(),
             error: &m.error,
             finish_reason: &m.finish_reason,
             usage: m.usage,

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { toast } from '@renderer/services/toast'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import PermissionRequestComposer, { type PermissionRequestComposerRequest } from '../PermissionRequestComposer'
 
@@ -217,7 +218,7 @@ describe('PermissionRequestComposer', () => {
     expect(primaryAllow).toHaveTextContent('Enter')
     expect(secondaryAllow).not.toHaveTextContent('Enter')
     expect(primaryReject).toHaveTextContent('Esc')
-    expect(primaryAllow.className).toContain('bg-neutral-900')
+    expect(primaryAllow.className).toContain('bg-foreground')
     expect(secondaryAllow.className).toContain('bg-secondary')
     expect(primaryReject.className).toContain('border-border')
 
@@ -612,6 +613,16 @@ describe('PermissionRequestComposer', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to send your decision. Please try again.'))
     expect(screen.getByRole('button', { name: 'Allow' })).not.toBeDisabled()
     expect(screen.getByRole('button', { name: 'Deny' })).not.toBeDisabled()
+  })
+
+  it('explains revoked MCP access and keeps the pending call dismissible', async () => {
+    const warning = '此工具已停用，请拒绝本次调用。'
+    const onRespond = vi.fn().mockRejectedValueOnce(new IpcError('mcp.approval_revoked', warning))
+    render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(warning))
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    expect(onRespond).toHaveBeenLastCalledWith(expect.objectContaining({ approved: false }))
   })
 
   it('renders ACP text content previews outside MessageListProvider without crashing', async () => {

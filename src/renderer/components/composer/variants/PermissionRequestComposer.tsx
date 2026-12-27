@@ -29,6 +29,7 @@ import {
   type LocalPermissionOption,
   LocalPermissionOptionsSchema
 } from '@shared/ai/localAgent'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import type { ComposerOverride } from '../ComposerContext'
 import type { PermissionRequestComposerRequest } from './permissionRequestComposerRequest'
@@ -472,7 +473,11 @@ export default function PermissionRequestComposer({
           action,
           approvalId
         })
-        toast.error(t('agent.toolPermission.error.sendFailed'))
+        toast.error(
+          error instanceof IpcError && error.code === 'mcp.approval_revoked'
+            ? error.message
+            : t('agent.toolPermission.error.sendFailed')
+        )
         setSubmittingApprovalId((current) => (current === approvalId ? null : current))
       }
     },

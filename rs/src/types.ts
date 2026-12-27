@@ -108,6 +108,7 @@ export interface Message {
   translations?: unknown[]
   attachments: Attachment[]
   status: Status
+  toolResumeBlocked?: boolean
   error: string | null
   finishReason: string | null
   usage: Usage

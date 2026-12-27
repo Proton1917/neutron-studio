@@ -255,6 +255,7 @@ export function toMessage(message: RustMessage, options: ProjectionOptions = {})
     role === 'assistant' &&
     message.status !== 'complete' &&
     !isActive(message) &&
+    !message.toolResumeBlocked &&
     !message.segments.some((part) => part.kind === 'tool' && (part.status === 'running' || part.status === 'uncertain'))
   const measured =
     roundUsage.length || usage.input || usage.output || usage.reasoning || usage.cached || usage.cost != null

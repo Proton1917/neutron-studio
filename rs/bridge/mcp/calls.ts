@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 
 import type { AiToolApprovalRespondRequest, AiToolResultRequest, AiToolResultResponse } from '@shared/ai/transport'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import type { Message } from '../../src/types'
 import type { Bridge } from '../contract'
@@ -55,7 +56,9 @@ export function installCalls(
     if (!part || part.call.id !== callId || part.approved != null || part.status !== 'pending') {
       return { ok: false, reason: 'undelivered' }
     }
-    if (approved && !(await allowed(topicId, part.call.name))) return { ok: false, reason: 'rejected' }
+    if (approved && !(await allowed(topicId, part.call.name))) {
+      throw new IpcError('mcp.approval_revoked', '工具不可用，请拒绝本次调用或检查 MCP 设置。')
+    }
     await invoke('approve', { messageId, callId, allow: approved, reason, updatedInput })
     return approved ? { ok: true } : { ok: true, approved: false }
   })
