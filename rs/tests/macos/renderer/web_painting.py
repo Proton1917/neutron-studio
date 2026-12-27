@@ -161,6 +161,8 @@ def snap(view, server, name):
 
 def workspace(view, server):
     guard(view, server)
+    # The initial window size follows the display work area.
+    view.resize(1160, 780)
     view.wait("document.querySelector('button[aria-label=绘画]') !== null")
     if not view.js("!!document.querySelector('button[aria-label=新建图片]')"):
         require(view.click("绘画"), "未找到绘图入口")
