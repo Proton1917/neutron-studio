@@ -102,7 +102,14 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
       proModeModelId: mentioned && mentioned.length > 1 ? undefined : request.proModeModelId,
       reasoningEffort: request.reasoningEffort,
       serviceTier: request.serviceTier,
-      fastMode: request.fastMode
+      fastMode: request.fastMode,
+      webSearch: assistant?.settings.enableWebSearch
+        ? {
+            maxResults: getPreference('chat.web_search.max_results'),
+            excludeDomains: getPreference('chat.web_search.exclude_domains'),
+            modelToolsPreferred: getPreference('chat.web_search.model_tools_preferred')
+          }
+        : undefined
     },
     assistant
   )

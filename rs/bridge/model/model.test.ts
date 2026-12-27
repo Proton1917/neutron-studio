@@ -32,6 +32,21 @@ function pair(providerId: string, protocol: Protocol, name: string) {
 }
 
 describe('原版模型与用户选项', () => {
+  it('网络搜索只在当前用户选择的受支持路由启用', () => {
+    const { config, model, provider } = pair('openrouter', 'openRouter', 'deepseek/deepseek-v4.1-flash-1214')
+    const webSearch = { maxResults: 12, excludeDomains: ['https://Example.org/*'], modelToolsPreferred: true }
+    const active = configure(config, model, provider, { webSearch }).config
+    expect(active.options?.webSearch).toMatchObject({ maxResults: 12, excludedDomains: ['example.org'], fetch: true })
+    expect(configure(active, model, provider, {}).config.options?.webSearch).toBeUndefined()
+    expect(() =>
+      configure(config, model, provider, { webSearch: { ...webSearch, modelToolsPreferred: false } })
+    ).toThrow('内置工具')
+    const unsupported = pair('deepseek', 'deepSeek', 'deepseek-flash')
+    expect(() => configure(unsupported.config, unsupported.model, unsupported.provider, { webSearch })).toThrow(
+      '网络搜索'
+    )
+  })
+
   it('Astra 的本地工具上限为零时，助手默认轮数不能重新开启调用', () => {
     const { config, model, provider } = pair('openrouter', 'openRouter', 'openai/gpt-6.3-astra')
     const selection = { proModeModelId: model.id }

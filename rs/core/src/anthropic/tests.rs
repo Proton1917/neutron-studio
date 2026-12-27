@@ -496,3 +496,39 @@ fn attachments_and_per_model_output_limits() {
     req.model.vision = false;
     assert!(build(&req, "").is_err());
 }
+
+#[test]
+fn hosted_search_arguments_are_replayed_without_local_dispatch() {
+    let mut decoder = start();
+    let events = block(
+        &mut decoder,
+        0,
+        json!({"type":"server_tool_use","id":"srv1","name":"web_search","input":{}}),
+        vec![
+            json!({"type":"input_json_delta","partial_json":"{\"query\":"}),
+            json!({"type":"input_json_delta","partial_json":"\"matrix\"}"}),
+        ],
+    );
+    assert!(events.is_empty());
+    block(
+        &mut decoder,
+        1,
+        json!({"type":"web_search_tool_result","tool_use_id":"srv1","content":[]}),
+        vec![],
+    );
+    block(
+        &mut decoder,
+        2,
+        json!({"type":"text","text":"没有结果"}),
+        vec![],
+    );
+    let done = end(decoder, "end_turn").unwrap();
+    assert_eq!(done.text, "没有结果");
+    assert!(done.calls.is_empty());
+    let blocks = assistant_blocks(&Turn {
+        raw: done.raw,
+        ..Default::default()
+    });
+    assert_eq!(blocks[0]["input"]["query"], "matrix");
+    assert_eq!(blocks[1]["tool_use_id"], "srv1");
+}

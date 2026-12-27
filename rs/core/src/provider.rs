@@ -1,5 +1,6 @@
 //! A request has exactly one encoder, one decoder, and one cancellation scope.
 mod options;
+pub(crate) mod web;
 pub(crate) use options::route;
 
 use crate::{
@@ -55,6 +56,7 @@ impl Decoder {
             chat::apply_provider(&mut wire.body, &request.model)?;
         }
         options::apply(&request.model, route, &mut wire.body)?;
+        web::apply(&request.model, route, &mut wire)?;
         Ok((wire, decoder))
     }
 

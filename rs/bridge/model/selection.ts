@@ -3,17 +3,20 @@ import type { AssistantSettings } from '@shared/data/types/assistant'
 import type { Model, ServiceTierSelection } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import { mapRegexToPatterns } from '@shared/utils/blacklistMatchPattern'
 import {
   isClaudeFixedSamplingModel,
   isClaudeReasoningModel,
   isMaxTemperatureOneModel,
   isNonChatModel,
+  isOpenAIDeepResearchModel,
+  isOpenAIWebSearchChatCompletionOnlyModel,
   isSupportTemperatureModel,
   isSupportTopPModel,
   isTemperatureTopPMutuallyExclusiveModel
 } from '@shared/utils/model'
 import { getProModeEffort, resolveProMode } from '@shared/utils/proMode'
-import { isSupportFastMode } from '@shared/utils/provider'
+import { isSupportFastMode, resolveWebToolRoutes } from '@shared/utils/provider'
 
 import type { ModelConfig } from '../../src/types'
 
@@ -26,6 +29,7 @@ export interface Selection {
   reasoningEffort?: ReasoningEffortOption
   serviceTier?: ServiceTierSelection
   fastMode?: boolean
+  webSearch?: { maxResults: number; excludeDomains: string[]; modelToolsPreferred: boolean }
 }
 
 function effortFor(model: Model, requested: ReasoningEffortOption | undefined) {
@@ -40,6 +44,12 @@ function effortFor(model: Model, requested: ReasoningEffortOption | undefined) {
       efforts.filter((e) => e !== 'none' && e !== 'auto')
     ) ?? null
   )
+}
+
+function searchContextSize(model: Model, maxResults: number) {
+  if (isOpenAIDeepResearchModel(model)) return 'medium'
+  if (maxResults <= 33) return 'low'
+  return maxResults <= 66 ? 'medium' : 'high'
 }
 
 function parameters(settings?: AssistantSettings) {
@@ -78,6 +88,32 @@ export function configure(
   const effort =
     mode?.kind === 'request' || (mode?.kind === 'model' && !mode.enabled) ? 'pro' : effortFor(model, requested)
   const options = { ...config.options }
+  delete options.webSearch
+  if (input.webSearch && !pro) {
+    const { maxResults, excludeDomains, modelToolsPreferred } = input.webSearch
+    const preset = provider.presetProviderId ?? provider.id
+    const routes = resolveWebToolRoutes(model, provider, {
+      webSearchEnabled: true,
+      clientSearchAvailable: false,
+      clientFetchAvailable: false,
+      modelToolsPreferred,
+      reasoningEffort: effort ?? undefined
+    })
+    if (!modelToolsPreferred) throw new Error('请先在网络搜索设置中优先使用模型内置工具，或关闭网络搜索。')
+    if (
+      routes.webSearch !== 'server' ||
+      !['openrouter', 'openai', 'openai-chat', 'anthropic', 'deepseek', 'grok'].includes(preset) ||
+      (config.protocol === 'chat' && !isOpenAIWebSearchChatCompletionOnlyModel(model))
+    ) {
+      throw new Error(model.name + ' 的当前接口或推理档位不支持内置网络搜索，请切换模型或关闭网络搜索。')
+    }
+    options.webSearch = {
+      maxResults,
+      excludedDomains: mapRegexToPatterns(excludeDomains),
+      fetch: routes.webFetch === 'server',
+      contextSize: preset === 'deepseek' ? undefined : searchContextSize(model, maxResults)
+    }
+  }
   const tier = model.requestControls?.serviceTier
   const choice = input.serviceTier ?? settings?.service_tier
   if (tier) {
@@ -156,7 +192,7 @@ export function configure(
             ? limit
             : 100
           : config.maxToolRounds,
-      ...(Object.keys(options).length && { options })
+      options: Object.keys(options).length ? options : undefined
     }
   }
 }

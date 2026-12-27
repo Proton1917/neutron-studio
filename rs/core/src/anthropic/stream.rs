@@ -115,7 +115,7 @@ impl Decoder {
                     // Token estimates carry no replayable text or billable usage.
                     ("redacted_thinking", "thinking_delta")
                         if delta.get("estimated_tokens").is_some() => {}
-                    ("tool_use", "input_json_delta") => {
+                    ("tool_use" | "server_tool_use", "input_json_delta") => {
                         let fragment = delta["partial_json"]
                             .as_str()
                             .ok_or("Anthropic 工具参数增量无效")?;
@@ -124,12 +124,14 @@ impl Decoder {
                                 block["input"] = Value::Null;
                             }
                             append(block, "input", &delta["partial_json"])?;
-                            out.push(Delta::Tool {
-                                index: i,
-                                id: None,
-                                name: None,
-                                arguments: fragment.into(),
-                            });
+                            if block["type"] == "tool_use" {
+                                out.push(Delta::Tool {
+                                    index: i,
+                                    id: None,
+                                    name: None,
+                                    arguments: fragment.into(),
+                                });
+                            }
                         }
                     }
                     (
@@ -223,6 +225,12 @@ impl Decoder {
                 }
                 Some("redacted_thinking") if reason == "tool_use" => {
                     required(block, "data")?;
+                }
+                Some("server_tool_use") => {
+                    if let Some(s) = block["input"].as_str() {
+                        block["input"] = serde_json::from_str(s)
+                            .map_err(|_| "Anthropic 服务端工具参数不是完整的 JSON")?;
+                    }
                 }
                 Some("tool_use") => {
                     if reason != "tool_use" {

@@ -157,6 +157,70 @@ mod tests {
     }
 
     #[test]
+    fn hosted_search_keeps_local_tools_and_uses_the_selected_wire_protocol() {
+        let mut req = model(
+            "openai-chat-completions",
+            "deepseek/deepseek-v4.1-flash-1214",
+        );
+        req.model.tools = true;
+        req.tools.push(crate::model::Tool {
+            name: "math".into(),
+            ..Default::default()
+        });
+        let web = json!({"maxResults":7,"excludedDomains":["example.org"],"fetch":true,"contextSize":"low"});
+        req.model.options = Some(json!({"webSearch":web}));
+        let (router, _) = Decoder::open(&req, "").unwrap();
+        assert_eq!(router.body["tools"][0]["function"]["name"], "math");
+        assert_eq!(
+            router.body["tools"][1],
+            json!({"type":"openrouter:web_search","max_results":7,"excluded_domains":["example.org"]})
+        );
+        assert_eq!(router.body["tools"][2]["type"], "openrouter:web_fetch");
+        req.model.protocol = Protocol::Anthropic;
+        req.model.model = "claude-sonnet-5-5".into();
+        let (claude, _) = Decoder::open(&req, "").unwrap();
+        assert_eq!(
+            claude.body["tools"][1],
+            json!({"type":"web_search_20260209","name":"web_search","max_uses":7,"blocked_domains":["example.org"]})
+        );
+        assert_eq!(claude.body["tools"][2]["type"], "web_fetch_20260209");
+        assert!(claude.headers.iter().any(
+            |(k, v)| k == "anthropic-beta" && v.contains("code-execution-web-tools-2026-02-09")
+        ));
+        req.model.protocol = Protocol::Xai;
+        req.model.model = "grok-4".into();
+        let (xai, _) = Decoder::open(&req, "").unwrap();
+        assert_eq!(
+            xai.body["tools"][1],
+            json!({"type":"web_search","enable_image_understanding":true,"excluded_domains":["example.org"]})
+        );
+        assert_eq!(xai.body["tools"][2]["type"], "x_search");
+        req.model.protocol = Protocol::Responses;
+        req.model.model = "gpt-6.3-astra".into();
+        req.model.effort = Some("pro".into());
+        let (astra, _) = Decoder::open(&req, "").unwrap();
+        assert_eq!(
+            astra.body["tools"][1],
+            json!({"type":"web_search","search_context_size":"low"})
+        );
+        assert_eq!(astra.body["tools"][2]["type"], "clock");
+        assert!(
+            astra.body["include"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("web_search_call.action.sources"))
+        );
+        req.model.options = None;
+        assert_eq!(
+            Decoder::open(&req, "").unwrap().0.body["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
     fn custom_parameters_cannot_replace_transport_limits_or_tools() {
         let mut req = model(
             "openai-chat-completions",

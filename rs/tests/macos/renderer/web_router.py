@@ -94,6 +94,7 @@ class Router(Handler):
             return self.fail(422)
         event.update(
             model=body.get("model"),
+            tools=body.get("tools", []),
             stream=body.get("stream"),
             cap=body.get("max_tokens"),
             caps=[k for k in ("max_tokens", "max_output_tokens", "max_completion_tokens") if k in body],
@@ -351,6 +352,11 @@ class Flow:
         require(answer["usage"] == dict(USAGE, cost=None), "各项用量未保留")
         require(len(posts()) == n + 1, "请求次数不符")
         post = posts()[-1]
+        expected_tools = [
+            {"type": "openrouter:web_search", "max_results": 5},
+            {"type": "openrouter:web_fetch"},
+        ] if stage == "follow-up" else []
+        require(post["tools"] == expected_tools, f"网络搜索工具不符 {post['tools']}")
         current = config(v)
         require(
             post["model"] == MODEL
@@ -393,7 +399,12 @@ class Flow:
 
     def exercise(self, v):
         self.ask(v, INPUT, "limited", 32768, [])
+        search = node('button[aria-label="网络搜索"]')
+        ui.press(v, search)
+        v.wait(search + "?.getAttribute('aria-pressed')==='true'")
         self.ask(v, FOLLOW, "follow-up", 32768, [True])
+        ui.press(v, search)
+        v.wait(search + "?.getAttribute('aria-pressed')==='false'")
         open_router(v)
         ui.press(v, node(EDIT))
         v.wait(node(LIMIT) + "?.value==='32768'")

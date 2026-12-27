@@ -18,6 +18,12 @@ export interface ModelConfig {
     reasoningSummary?: string
     fastMode?: boolean
     customParameters?: Record<string, unknown>
+    webSearch?: {
+      maxResults: number
+      excludedDomains: string[]
+      fetch: boolean
+      contextSize?: 'low' | 'medium' | 'high'
+    }
   }
   vision: boolean
   pdf: boolean

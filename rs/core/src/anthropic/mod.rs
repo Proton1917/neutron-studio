@@ -97,7 +97,13 @@ fn assistant_blocks(turn: &Turn) -> Vec<Value> {
             .iter()
             .filter(|b| match b["type"].as_str() {
                 Some("thinking") => b["signature"].as_str().is_some_and(|s| !s.is_empty()),
-                Some("redacted_thinking" | "tool_use") => true,
+                Some(
+                    "redacted_thinking"
+                    | "tool_use"
+                    | "server_tool_use"
+                    | "web_search_tool_result"
+                    | "web_fetch_tool_result",
+                ) => true,
                 Some("text") => b["text"].as_str().is_some_and(|s| !s.is_empty()),
                 _ => false,
             })

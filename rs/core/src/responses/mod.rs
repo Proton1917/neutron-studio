@@ -296,6 +296,7 @@ fn request_tools(req: &Request, persistent: bool) -> Vec<Value> {
             })
         })
         .collect();
+    crate::provider::web::responses(&req.model, &mut tools);
     if persistent {
         tools.push(json!({"type":"clock"}));
     }
