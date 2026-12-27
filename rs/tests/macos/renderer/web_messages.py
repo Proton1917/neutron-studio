@@ -184,6 +184,9 @@ def session(view, out, width):
     open_topic(view, 'parallel', '偶素数')
     view.wait("document.querySelectorAll('.message-assistant').length===2")
     require(view.js(SCROLLER + ".innerText.includes('它只有两个正因数')"), '第二个回答缺失')
+    if width == 1160:
+        view.wait("(()=>{const b=document.querySelector('button[aria-label=删除分组回答]');if(!b)return false;"
+                  "const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})()")
     shot('parallel')
     view.js("[...document.querySelectorAll('.message-assistant')].at(-1).scrollIntoView({block:'nearest',inline:'start',behavior:'instant'})")
     view.wait("(()=>{const r=[...document.querySelectorAll('.message-assistant .markdown')].at(-1).getBoundingClientRect();" +

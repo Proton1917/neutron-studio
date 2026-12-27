@@ -200,7 +200,7 @@ const MessageGroupMenuBar: FC<Props> = ({
               size="sm"
               aria-label={t('message.group.retry_failed')}
               onClick={handleRetryAll}
-              className="size-7 min-w-7 p-0">
+              className="size-7 min-w-7 p-0 transition-colors">
               <RotateCcw size={14} />
             </Button>
           </Tooltip>
@@ -210,9 +210,10 @@ const MessageGroupMenuBar: FC<Props> = ({
             <Button
               variant="ghost"
               size="sm"
+              aria-label={t('message.group.delete.title')}
               disabled={isDeleteDisabled}
               onClick={handleDeleteGroup}
-              className="size-7 min-w-7 p-0">
+              className="size-7 min-w-7 p-0 transition-colors">
               <Trash2 size={14} className="text-error" />
             </Button>
           </Tooltip>

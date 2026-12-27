@@ -1118,7 +1118,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
       style={{ maxHeight: panelMaxHeight }}
       className={classNames(
         '-top-1 -translate-y-full absolute right-2 left-2 flex origin-bottom flex-col justify-end',
-        ctx.isVisible
+        ctx.isVisible && !document.hidden
           ? 'transition-[max-height] duration-200 ease-in-out motion-reduce:transition-none'
           : 'transition-none',
         ctx.isVisible ? 'overflow-visible' : 'overflow-hidden',
@@ -1133,7 +1133,8 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
         data-testid="quick-panel-body"
         style={constrainBody ? { height: panelMaxHeight } : undefined}
         className={classNames(
-          'relative isolate transform-gpu overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--card)_76%,transparent)] py-1.25 text-card-foreground backdrop-blur-2xl transition-[translate,opacity] will-change-[translate,opacity] [border:0.5px_solid_var(--border)] motion-reduce:translate-y-0 motion-reduce:transition-none dark:bg-[color:color-mix(in_srgb,color-mix(in_srgb,var(--card)_95%,var(--foreground)_5%)_90%,transparent)]',
+          'relative isolate transform-gpu overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--card)_76%,transparent)] py-1.25 text-card-foreground backdrop-blur-2xl will-change-[translate,opacity] [border:0.5px_solid_var(--border)] motion-reduce:translate-y-0 motion-reduce:transition-none dark:bg-[color:color-mix(in_srgb,color-mix(in_srgb,var(--card)_95%,var(--foreground)_5%)_90%,transparent)]',
+          document.hidden ? 'transition-none' : 'transition-[translate,opacity]',
           constrainBody && 'flex flex-col justify-end',
           ctx.isVisible
             ? 'translate-y-0 opacity-100 shadow-none duration-[140ms,200ms] ease-[cubic-bezier(0.16,1,0.3,1),ease-out]'
@@ -1154,7 +1155,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
             {t('settings.quickPanel.noResult', 'No results')}
           </div>
         ) : null}
-        {!collapsed ? (
+        {!collapsed && isPanelPresent ? (
           <div className="relative shrink-0" data-testid="quick-panel-list-region" style={{ height: listHeight }}>
             <DynamicVirtualList
               ref={listRef}

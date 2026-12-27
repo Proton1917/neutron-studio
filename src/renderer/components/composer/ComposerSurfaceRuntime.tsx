@@ -2123,9 +2123,8 @@ export default function ComposerSurfaceRuntime({
     },
     onCreate: ({ editor: createdEditor }) => {
       lastSerializedDraftRef.current = serializeComposerDocument(createdEditor)
-      window.requestAnimationFrame(() => {
-        startTransition(() => setEditorReady(true))
-      })
+      // A background WebView can accept input while animation frames are suspended.
+      startTransition(() => setEditorReady(true))
     }
   })
 

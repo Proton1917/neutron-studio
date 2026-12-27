@@ -192,10 +192,23 @@ def shoot(view, out, build, theme, name, **extra):
     view.resize(1160, 780)
 
 
+def check_tool_menu(view, draft):
+    button = "输入快捷面板"
+    view.wait("!!document.querySelector('button[aria-label=输入快捷面板]')", timeout=3)
+    require(view.click(button), "无法打开输入快捷面板")
+    view.wait("(()=>{const p=document.querySelector('[data-slot=quick-panel-content]');"
+              "return p && getComputedStyle(p).opacity==='1' && p.clientHeight>0 && "
+              "['上传附件','MCP'].every(label=>p.innerText.split('\\n').includes(label))})()")
+    require(view.click(button), "无法收起输入快捷面板")
+    view.wait("!document.body.innerText.includes('上传附件')")
+    require(view.js(EDITOR + ".innerText") == draft, "快捷面板改变了草稿")
+
+
 def run_theme(view, out, build, theme):
     first = PLAN[f"draft-{theme}-1160"]["input"]
     require(view.text(first), "单行录入失败")
     view.wait(EDITOR + ".innerText===" + json.dumps(first))
+    check_tool_menu(view, first)
     shoot(view,out,build,theme,"draft")
     last = PLAN[f"draft-multiline-{theme}-1160"]["input"].split("\n")[1]
     accepted = view.js("(()=>{const el="+EDITOR+";el.focus(); const opts={key:'Enter',code:'Enter',shiftKey:true,"

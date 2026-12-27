@@ -68,8 +68,10 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  // Tiptap defers editor destruction until the next tick and still needs the DOM.
+  await new Promise((resolve) => setTimeout(resolve, 1))
   vi.restoreAllMocks()
   for (const [target, key, descriptor] of [
     [window, 'requestIdleCallback', idleDescriptor],

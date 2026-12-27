@@ -29,6 +29,20 @@ describe('useCloseBeforeAction', () => {
     expect(action).toHaveBeenCalledOnce()
   })
 
+  it('completes a menu action after closing when WebKit has suspended painting', async () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const steps: string[] = []
+    const { result } = renderHook(() =>
+      useCloseBeforeAction(() => {
+        steps.push('closed')
+      })
+    )
+    act(() => result.current(() => steps.push('renamed')))
+    expect(steps).toEqual(['closed'])
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+    expect(steps).toEqual(['closed', 'renamed'])
+  })
+
   it('keeps independently selected actions scheduled', () => {
     const frameCallbacks: FrameRequestCallback[] = []
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {

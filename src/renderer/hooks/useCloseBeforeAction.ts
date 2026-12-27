@@ -9,6 +9,11 @@ export function useCloseBeforeAction(
     (action: () => void) => {
       const scheduleAction = (closed: boolean | void) => {
         if (closed === false) return
+        // WebKit suspends animation frames when the window is hidden.
+        if (document.hidden) {
+          window.setTimeout(action, 0)
+          return
+        }
         const pendingFrame: { completedSynchronously: boolean; id?: number } = { completedSynchronously: false }
         pendingFrame.id = window.requestAnimationFrame(() => {
           pendingFrame.completedSynchronously = true
