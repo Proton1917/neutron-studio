@@ -59,6 +59,22 @@ fn answer(question: &Message, id: &str) -> Message {
 }
 
 #[test]
+fn a_manual_placeholder_title_wins_even_when_saved_after_the_draft_was_prepared() {
+    let dir = Profile::new();
+    let store = dir.open();
+    let q = question("default", "q", None);
+    let manual = json!({"topic:default":{"isNameManuallyEdited":true}});
+    store
+        .patch_records("library", manual.as_object().unwrap(), &[])
+        .unwrap();
+    store
+        .begin_chat(Some(&q), &mut [answer(&q, "reply")], Some("首问标题"))
+        .unwrap();
+    drop(store);
+    assert_eq!(dir.open().topic("default").unwrap().title, "新话题");
+}
+
+#[test]
 fn edited_and_regenerated_branches_keep_their_history_after_archive_and_restart() {
     let dir = Profile::new();
     let store = dir.open();

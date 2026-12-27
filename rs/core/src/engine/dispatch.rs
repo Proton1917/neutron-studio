@@ -14,6 +14,7 @@ pub struct ChatSubmission {
     pub question_id: Option<String>,
     pub append_to_live_group_message_id: Option<String>,
     pub text: String,
+    pub initial_title: Option<String>,
     pub attachments: Vec<Attachment>,
     pub models: Vec<ModelConfig>,
     pub pro: bool,
@@ -217,8 +218,11 @@ impl Engine {
         if let Some(anchor) = append {
             self.store.append_parallel(anchor, &mut answers[0])?;
         } else {
-            self.store
-                .begin_chat((!reuse).then_some(&question), &mut answers)?;
+            self.store.begin_chat(
+                (!reuse).then_some(&question),
+                &mut answers,
+                input.initial_title.as_deref(),
+            )?;
         }
         let result = Reservation {
             question_id: question.id,

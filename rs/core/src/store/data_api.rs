@@ -468,6 +468,7 @@ impl Store {
         &self,
         question: Option<&Message>,
         answers: &mut [Message],
+        initial_title: Option<&str>,
     ) -> Result<(), String> {
         self.write(|db| {
             let selected = answers.len().checked_sub(1).ok_or(Invalid("请选择回答模型"))?;
@@ -489,7 +490,7 @@ impl Store {
                 )?;
                 for answer in answers.iter_mut() { answer.group_id = Some(group.clone()); }
             }
-            Self::insert_turn(db,question,answers,selected)
+            Self::insert_turn(db,question,answers,selected,initial_title)
         })
     }
 
@@ -719,7 +720,7 @@ mod tests {
         };
         db.begin(None, std::slice::from_ref(&answer)).unwrap();
         assert!(
-            db.begin_chat(None, std::slice::from_mut(&mut answer))
+            db.begin_chat(None, std::slice::from_mut(&mut answer), None)
                 .is_err()
         );
         assert!(db.message("first").unwrap().group_id.is_none());
@@ -728,7 +729,7 @@ mod tests {
             answer.id = id.into();
             answer.revision = 0;
             answer.group_id = None;
-            db.begin_chat(None, std::slice::from_mut(&mut answer))
+            db.begin_chat(None, std::slice::from_mut(&mut answer), None)
                 .unwrap();
             db.save(&mut answer).unwrap();
             let group = db.message("first").unwrap().group_id.unwrap();
@@ -749,7 +750,7 @@ mod tests {
             item.id = format!("parallel-{i}");
             item.group_id = Some("fresh".into());
         }
-        db.begin_chat(None, &mut pair).unwrap();
+        db.begin_chat(None, &mut pair, None).unwrap();
         assert_eq!(
             db.topic("default").unwrap().active_leaf_id.as_deref(),
             Some("parallel-1")

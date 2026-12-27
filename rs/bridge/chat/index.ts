@@ -5,6 +5,7 @@ import type { AiStreamOpenRequest, AiStreamOpenResponse } from '@shared/ai/trans
 import { isBlankUserTurn } from '@shared/data/types/uiParts'
 import type { InputFor } from '@shared/ipc/types'
 import { normalizeMaxMessages, resolveMaxMessages } from '@shared/utils/contextSettings'
+import { buildFirstUserMessageTitle } from '@shared/utils/conversationTitle'
 
 import type { Message as NativeMessage } from '../../src/types'
 import type { Bridge } from '../contract'
@@ -124,6 +125,10 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
       pro,
       ...(pro && { proSummaryModel }),
       text,
+      initialTitle:
+        submit && !anchor && !steer && !isTemporary(topicId) && !topic.isNameManuallyEdited
+          ? buildFirstUserMessageTitle(text)
+          : undefined,
       attachments,
       toolNames,
       maxMessages,

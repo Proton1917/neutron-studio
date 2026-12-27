@@ -135,7 +135,8 @@ pub(super) fn recover_interrupted(db: &Connection) -> DbResult<()> {
 impl Store {
     /// Reserve a question and all its answers together. Regeneration reuses an existing question.
     pub fn begin(&self, question: Option<&Message>, answers: &[Message]) -> Result<(), String> {
-        self.write(|db| Self::insert_turn(db, question, answers, 0))
+        let title = question.map(|q| q.text().trim().chars().take(32).collect::<String>());
+        self.write(|db| Self::insert_turn(db, question, answers, 0, title.as_deref()))
     }
 
     pub(super) fn insert_turn(
@@ -143,6 +144,7 @@ impl Store {
         question: Option<&Message>,
         answers: &[Message],
         selected: usize,
+        initial_title: Option<&str>,
     ) -> DbResult<()> {
         let first = answers.get(selected).ok_or(Invalid("请选择回答模型"))?;
         let question_id = first
@@ -179,15 +181,17 @@ impl Store {
             }
             insert(db, answer)?;
         }
-        let title = question
-            .map(|q| q.text().trim().chars().take(32).collect::<String>())
-            .unwrap_or_default();
+        let title = initial_title
+            .filter(|s| !s.trim().is_empty() && question.is_some_and(|q| q.parent_id.is_none()));
         let activated = db.execute(
-                "UPDATE topic SET active_leaf_id=?1,updated_at=?2,
-                   title=CASE WHEN active_leaf_id IS NULL AND title='新话题' AND ?3<>'' THEN ?3 ELSE title END
-                 WHERE id=?4 AND archived=0",
-                params![first.id, chrono::Utc::now().timestamp_millis(), title, topic_id],
-            )?;
+            "UPDATE topic SET active_leaf_id=?1,updated_at=?2,
+                title=CASE WHEN ?3 IS NOT NULL AND active_leaf_id IS NULL AND title IN ('','新话题')
+                    AND NOT EXISTS (SELECT 1 FROM records WHERE scope='library' AND key='topic:' || ?4
+                        AND value ->> '$.isNameManuallyEdited' = 1)
+                    THEN ?3 ELSE title END
+             WHERE id=?4 AND archived=0",
+            params![first.id, chrono::Utc::now().timestamp_millis(), title, topic_id],
+        )?;
         if activated == 0 {
             return Err(Invalid("请先恢复归档话题"));
         }

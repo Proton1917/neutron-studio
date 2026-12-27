@@ -416,6 +416,8 @@ def main():
                 report["topic"] = topic
                 first = ask(view, server, topic, "initial", QUESTION, ANSWER, 2)
                 capture(view, out, "first", wire=wire(server))
+                require(state(view)["title"] == QUESTION, "首问没有生成本地话题名")
+                view.wait(find(ACTIVE) + "?.innerText.trim()===" + q(QUESTION))
                 button(view, "编辑")
                 view.wait(find(CHAT) + ".innerText.trim()===" + q(QUESTION))
                 compose(view, "取消本次编辑")
@@ -444,6 +446,7 @@ def main():
                     "重生成未保留原回答",
                 )
                 receipt = wire(server)
+                require(state(view)["title"] == QUESTION, "编辑或重新生成覆盖了首问标题")
                 capture(view, out, "regenerate", wire=receipt)
                 switches(view, topic, items, out, issues)
                 report["tree"] = inspect_tree(view, out)

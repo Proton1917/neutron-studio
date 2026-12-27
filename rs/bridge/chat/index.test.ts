@@ -117,6 +117,12 @@ beforeEach(() => {
   install(createBridge().bridge)
 })
 
+it('首问标题按原文归一空白、清理 Markdown 并避免截断 emoji，发送正文不变', async () => {
+  const text = '  **首问**  \n"内容" ' + '甲'.repeat(37) + '😀结尾'
+  await ipcApi.request('ai.stream.open', { ...submit, userMessageParts: [{ type: 'text', text }] })
+  expect(fixture.invoke.mock.calls[0][1].input).toMatchObject({ text, initialTitle: '首问  内容  ' + '甲'.repeat(37) })
+})
+
 it('受理两路后，生成期间的单停只影响该回答，输入框停止则作用于整题', async () => {
   fixture.resolve.mockResolvedValue({ models: [{ id: 'native-1', tools: true }, { id: 'native-2' }], pro: false })
   fixture.invoke.mockImplementationOnce(async () => {
