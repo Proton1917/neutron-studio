@@ -280,11 +280,11 @@ class Live:
         with self.window(server, stack) as view:
             profile = view.profile
             pid = view.proc.pid
-            stage = profile / "branch-checks"
+            stage = self.out / f"branches-{self.theme}-{time.time_ns()}"
             stage.mkdir()
             final = chat.compare(view, server, stage, self.record)
         with self.window(server, stack, profile) as view:
-            view.wait("document.body.innerText.includes('最优排列')")
+            chat.await_visible_answer(view, final)
             require(
                 pid != view.proc.pid and chat.active(view) == final and chat.wire(server)["requests"] == 3,
                 "新进程未恢复当前分支或发出了额外请求",

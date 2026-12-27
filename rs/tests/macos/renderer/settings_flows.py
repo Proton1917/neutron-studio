@@ -9,8 +9,9 @@ from uuid import uuid4
 
 import flows
 from driver import EXE, Missing, verify_sample
+from electron import model_id
 from evidence import HOME, directory, profile, require
-from sample import MODELS
+from sample import FLASH, MODELS
 from stdio import config
 
 TARGET = next(row for row in MODELS if row["id"] == "claude")
@@ -24,6 +25,8 @@ EXPECTED = {
     "chat.message.font_size": 15,
     "chat.message.font": "serif",
     "feature.quick_assistant.enabled": True,
+    "feature.quick_assistant.model_id": model_id(TARGET),
+    "feature.translate.model_id": model_id(TARGET),
     "shortcut.quick_assistant.toggle": {"binding": ["CommandOrControl", "E"], "enabled": True},
 }
 
@@ -50,6 +53,18 @@ def _prefs(db):
     return values
 
 
+def _chats(db):
+    """公开消息逐条比对，并记录所有话题的模型和活动分支。"""
+    verify_sample()
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.execute("BEGIN")
+        return dict(
+            branches=dict(conn.execute("SELECT id,active_leaf_id FROM topic")),
+            models=dict(conn.execute("""SELECT key,json_extract(value,'$.modelId') FROM records
+                WHERE scope='library' AND (key LIKE 'topic:%' OR key LIKE 'assistant:%')""")),
+        )
+
+
 def _native(db):
     values = _read(db.parent / "settings.json")
     require(set(values) == {"models", "defaultModel", "proxy"} and values["models"] == MODELS,
@@ -60,7 +75,7 @@ def _native(db):
 def _saved(db, theme):
     values = _prefs(db)
     require(theme in THEMES and values.get("ui.theme_mode") == theme and
-            all(values.get(k) == v for k, v in EXPECTED.items()), "外观或快捷助手偏好未保存。")
+            all(values.get(k) == v for k, v in EXPECTED.items()), "外观、快捷助手或关联模型偏好未保存。")
     native = _native(db)
     require(native == dict(defaultModel=TARGET["id"], proxy=""), "默认模型或直连模式未保存。")
     return dict(preferences=values, native=native)
@@ -68,15 +83,16 @@ def _saved(db, theme):
 
 def checked_profile(before):
     """只允许同一构建中本次设置检查写出的已知公开样本。"""
-    verify_sample()
     db = Path(os.environ["NEUTRON_RS_DATA_DIR"]) / "neutron.sqlite3"
+    chats = _chats(db)
     build = EXE.stat().st_mtime_ns
     folder = Path(before)
     require(folder.parent == directory(build) and folder.name.startswith("settings-") and not config(),
             "设置验证仅接受本次静态样本和本次构建。")
     info = _read(folder / "saved.json")
     require(info["build"] == build and info["profile"] == db.parent.name and info["pid"] > 0 and
-            _saved(db, info["theme"]) == info["saved"], "重开资料、程序或已保存设置发生变化。")
+            chats == info["chats"] and _saved(db, info["theme"]) == info["saved"],
+            "重开资料、程序或已保存设置发生变化。")
     return db
 
 
@@ -106,8 +122,8 @@ def _checked(ui, name):
 def _capture(ui, folder, name):
     ui.wait()
     meta = json.loads(ui.ax("capture", folder / (name + ".png")))
-    require(meta["pid"] == int(ui.pid) and meta["window"] == (ui.window or meta["window"]),
-            "设置采集窗口发生变化。")
+    require(meta["pid"] == int(ui.pid) and meta["window"] and meta["window"] == (ui.window or meta["window"])
+            and meta["viewport"] == [1160, 780], "设置采集窗口或尺寸发生变化。")
     ui.window = meta["window"]
     (folder / (name + ".ax")).write_text(ui.tree)
     _write(folder, name, dict(capture=meta, actions=list(ui.actions)))
@@ -119,15 +135,17 @@ def _appearance(ui, folder, theme, edit):
     ui.press("外观")
     ui.wait(SERIF, THEMES[theme], "AXStaticText=消息字体大小", "AXSlider")
     if edit:
+        require('"0"' in next(ui.lines(SERIF)) and '"0"' in next(ui.lines(THEMES[theme])),
+                "初始字体或主题与展示样本不符。")
         ui.press(THEMES[theme])
-        if '"0"' in next(ui.lines(SERIF)):
-            ui.press(SERIF)
+        ui.press(SERIF)
     ui.wait(SERIF, THEMES[theme], condition=lambda: all(
         '"1"' in next(ui.lines(t)) for t in (SERIF, THEMES[theme])) and _prefs(ui.db).get("ui.theme_mode") == theme)
     _capture(ui, folder, "theme")
     role, index, line = _row(ui, "消息字体大小", ("AXSlider",))
     ui.action("scroll", role, index)
-    if edit and '"14"' in line:
+    if edit:
+        require('"14"' in line, "消息字号初始值应为 14。")
         ui.action("increment", role, index)
     ui.wait("AXSlider", condition=lambda: '"15"' in _row(ui, "消息字体大小", ("AXSlider",))[2] and
             _prefs(ui.db).get("chat.message.font_size") == 15 and _prefs(ui.db).get("chat.message.font") == "serif")
@@ -141,7 +159,8 @@ def _quick(ui, folder, edit):
         ui.wait("AXStaticText=" + label, absent=("AXStaticText=" + QUICK,) if tab == "快捷键" else ())
         role, index, enabled = _checked(ui, label)
         ui.action("scroll", role, index)
-        if edit and not enabled:
+        if edit:
+            require(not enabled, f"{label} 初始开关已经打开。")
             ui.action("press", role, index)
         ui.wait("AXStaticText=" + label, condition=lambda: _checked(ui, label)[2] and
                 _prefs(ui.db).get(key) == EXPECTED[key])
@@ -158,21 +177,32 @@ def _proxy(ui, folder, edit):
         ui.wait(SYSTEM)
         ui.press(SYSTEM)
         flows.click(ui, "不使用代理")
-    ui.wait(DIRECT, condition=lambda: (ui.db.parent / "settings.json").is_file() and _native(ui.db)["proxy"] == "")
+    expected = dict(defaultModel=(FLASH if edit else TARGET)["id"], proxy="")
+    ui.wait(DIRECT, condition=lambda: (ui.db.parent / "settings.json").is_file() and _native(ui.db) == expected)
     _capture(ui, folder, "proxy")
 
 
 def _model(ui, folder, edit):
     ui.press("默认模型")
-    ui.wait("AXStaticText=默认助手模型")
     roles = ("AXPopUpButton", "AXButton", "AXComboBox")
+    labels = ("默认助手模型", "快速模型", "翻译模型")
+
+    def shows(model):
+        return all(model["name"] in _row(ui, label, roles)[2] for label in labels)
+
+    ui.wait(*("AXStaticText=" + label for label in labels), condition=lambda: shows(FLASH if edit else TARGET))
     if edit:
         role, index, _ = _row(ui, "默认助手模型", roles)
         ui.action("press", role, index)
         ui.wait(flows.MODEL, "AXList", "=~" + TARGET["name"])
         ui.press(*flows.model_target(ui.tree, TARGET["name"]))
-    ui.wait("AXStaticText=默认助手模型", "=~" + TARGET["name"], absent=(flows.MODEL,),
-            condition=lambda: _native(ui.db)["defaultModel"] == TARGET["id"])
+
+    def saved():
+        values = _prefs(ui.db)
+        return (shows(TARGET) and _native(ui.db)["defaultModel"] == TARGET["id"]
+                and all(values.get(key) == value for key, value in EXPECTED.items()))
+
+    ui.wait("AXStaticText=默认助手模型", absent=(flows.MODEL,), condition=saved)
     _capture(ui, folder, "model")
 
 
@@ -196,16 +226,21 @@ def _visit(ui, folder, theme, edit):
 def run(ui):
     require(not ui.replay and profile() == ui.db and not config(), "请在静态对照和 MCP 清理结束后检查设置。")
     original = ui.state()
-    theme = "light" if original["preferences"]["ui.theme_mode"] == "dark" else "dark"
+    initial = original["preferences"]["ui.theme_mode"]
+    require(initial in THEMES and _prefs(ui.db) == {"ui.theme_mode": initial},
+            "设置已变化，请在新的静态样本中执行完整设置检查。")
+    chats = _chats(ui.db)
+    theme = "light" if initial == "dark" else "dark"
     folder = ui.folder / ("settings-" + uuid4().hex)
     folder.mkdir(parents=True)
     print("设置证据", folder, flush=True)
     _visit(ui, folder, theme, True)
     saved = _saved(ui.db, theme)
     state = ui.state()
-    require(all(state[k] == original[k] for k in ("topic", "leaf", "modelId")), "更改默认模型影响了当前话题。")
+    require(_chats(ui.db) == chats and all(state[k] == original[k] for k in ("topic", "leaf", "modelId")),
+            "更改默认模型影响了已有对话。")
     _write(folder, "saved", dict(pid=int(ui.pid), build=ui.build, profile=ui.db.parent.name, theme=theme,
-                                 original=original, selection=state, saved=saved))
+                                 original=original, selection=state, chats=chats, saved=saved))
     return folder
 
 
@@ -218,6 +253,7 @@ def verify_reopen(ui, before):
     folder.mkdir()
     _visit(ui, folder, info["theme"], False)
     values = _saved(ui.db, info["theme"])
-    require(values == info["saved"] and ui.state() == info["selection"], "重开检查改变了设置或选择。")
+    require(values == info["saved"] and ui.state() == info["selection"] and _chats(ui.db) == info["chats"],
+            "重开检查改变了设置或已有对话。")
     _write(folder, "verified", dict(pid=int(ui.pid), sourcePid=info["pid"], build=ui.build, saved=values))
     print("重开后已核对默认模型、代理、字号、字体、主题和快捷助手快捷键。", flush=True)

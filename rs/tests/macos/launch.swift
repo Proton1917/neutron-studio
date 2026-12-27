@@ -83,24 +83,64 @@ let environment = [
     "NEUTRON_RS_DATA_DIR": profile, "NEUTRON_RS_BACKGROUND": "1"
 ]
 
-func holdsLock(_ pid: pid_t) -> Bool {
+func openLock() -> Int32? {
     let fd = open(lock, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-    guard fd >= 0 else { return false }
-    defer { close(fd) }
+    guard fd >= 0 else { return nil }
     var info = stat()
-    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
-          flock(fd, LOCK_SH | LOCK_NB) == -1, errno == EWOULDBLOCK else { return false }
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
+        close(fd)
+        return nil
+    }
+    return fd
+}
+
+func lockReleased() -> Bool {
+    guard let fd = openLock() else { return false }
+    defer { close(fd) }
+    // Launch Services 的退出通知可能比内核释放文件锁稍早。
+    let limit = ProcessInfo.processInfo.systemUptime + 1
+    while flock(fd, LOCK_SH | LOCK_NB) != 0 {
+        guard errno == EWOULDBLOCK, ProcessInfo.processInfo.systemUptime < limit else { return false }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
+    }
+    return true
+}
+
+func holdsLock(_ pid: pid_t) -> Bool {
+    guard let fd = openLock() else { return false }
+    defer { close(fd) }
+    guard flock(fd, LOCK_SH | LOCK_NB) == -1, errno == EWOULDBLOCK else { return false }
     let probe = Process()
     probe.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
     probe.arguments = ["-nP", "-a", "-t", "-p", String(pid), "--", lock]
     probe.standardOutput = FileHandle.nullDevice
     guard (try? probe.run()) != nil else { return false }
-    probe.waitUntilExit()
+    let limit = ProcessInfo.processInfo.systemUptime + 2
+    while probe.isRunning && ProcessInfo.processInfo.systemUptime < limit {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
+    }
+    if probe.isRunning { probe.terminate(); return false }
     return probe.terminationStatus == 0
 }
 
+// 内核核对进程代次，避免等待退出期间 PID 被其他程序复用。
+func processIdentity(_ pid: pid_t) -> audit_token_t? {
+    var name = mach_port_name_t()
+    guard task_name_for_pid(mach_task_self_, pid, &name) == KERN_SUCCESS else { return nil }
+    defer { mach_port_deallocate(mach_task_self_, name) }
+    var token = audit_token_t()
+    let capacity = MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size
+    var count = mach_msg_type_number_t(capacity)
+    let result = withUnsafeMutablePointer(to: &token) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+            task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count)
+        }
+    }
+    return result == KERN_SUCCESS && count == capacity ? token : nil
+}
+
 func matchesBundle(_ app: NSRunningApplication) -> Bool {
-    app.processIdentifier > 0 && app.bundleIdentifier == id &&
+    app.processIdentifier > 1 && app.bundleIdentifier == id &&
     app.bundleURL?.resolvingSymlinksInPath().path == path &&
     app.executableURL?.resolvingSymlinksInPath().path == executable
 }
@@ -117,12 +157,6 @@ func running() -> Bool {
 
 func requestExit() {
     stopping = true
-    guard running() else { return }
-    if instance?.terminate() != true { child?.terminate() }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-        if let child, child.isRunning { child.terminate() }
-        else if let instance, !instance.isTerminated { _ = instance.terminate() }
-    }
 }
 
 func observe(_ app: NSRunningApplication) {
@@ -173,6 +207,7 @@ if let child {
 }
 
 guard let pid = child?.processIdentifier ?? instance?.processIdentifier else { fail("无法获取应用 PID。") }
+var identity: audit_token_t?
 var ready = false
 var hideRequested = false
 while running() && !stopping && !activated && ProcessInfo.processInfo.systemUptime < deadline {
@@ -185,10 +220,12 @@ while running() && !stopping && !activated && ProcessInfo.processInfo.systemUpti
         if !hideRequested { hideRequested = app.hide() }
         continue
     }
+    let token = processIdentity(pid)
     guard holdsLock(pid), running(), !activated, !stopping else { continue }
+    identity = token
     signal(SIGPIPE, SIG_IGN)
     do {
-        log("rs-launch pid=\(pid) profile_lock=true accessory=true hidden=\(app.isHidden)")
+        log("rs-launch pid=\(pid) profile_lock=true accessory=true hidden=\(app.isHidden) signal_identity=\(identity != nil)")
         try FileHandle.standardOutput.write(contentsOf: Data("\(pid)\n".utf8))
         ready = true
     } catch { log("无法向验收进程返回 PID。") }
@@ -198,11 +235,55 @@ if !ready {
     log("未确认指定资料库锁和未激活的后台实例，停止验收。")
     requestExit()
 }
-if let child {
-    child.waitUntilExit()
-} else {
-    while running() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1)) }
+
+func originalInstance(_ app: NSRunningApplication) -> Bool {
+    app.processIdentifier == pid && matchesBundle(app) && !app.isTerminated &&
+    app == NSRunningApplication(processIdentifier: pid)
+}
+
+func signalIsolatedInstance() {
+    guard ready, var token = identity, let app = instance, holdsLock(pid),
+          originalInstance(app), running(), !activated, !app.isActive, app.activationPolicy == .accessory else {
+        log("rs-launch pid=\(pid) SIGTERM=refused 未确认原后台实例及隔离资料锁。")
+        return
+    }
+    let sent = proc_signal_with_audittoken(&token, SIGTERM) == 0
+    log("rs-launch pid=\(pid) SIGTERM=\(sent ? "sent" : "failed errno=\(errno)")")
+}
+
+var quitStarted: TimeInterval?
+var timedOut = false
+while running() {
+    let now = ProcessInfo.processInfo.systemUptime
+    if let start = quitStarted {
+        if now - start >= 12 {
+            log("rs-launch pid=\(pid) terminated=unconfirmed observed_active=\(activated)")
+            exit(activated ? 2 : 1)
+        }
+        if now - start >= 6 && !timedOut {
+            timedOut = true
+            log("rs-launch pid=\(pid) quit=timeout 保留隔离资料。")
+            signalIsolatedInstance()
+        }
+    } else if stopping {
+        quitStarted = now
+        log("rs-launch pid=\(pid) quit=requested")
+        if let app = instance, originalInstance(app) {
+            // AppKit 发送请求时可能等待，主循环须继续处理激活通知与退出期限。
+            DispatchQueue.global().async {
+                let sent = app.terminate()
+                log("rs-launch pid=\(pid) quit_sent=\(sent)")
+            }
+        } else if !ready, let child {
+            child.terminate()
+        }
+    }
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+}
+if ready && !lockReleased() {
+    log("rs-launch pid=\(pid) terminated=unconfirmed 未确认隔离资料锁已释放。")
+    exit(activated ? 2 : 1)
 }
 let status = child?.terminationStatus
 log("rs-launch pid=\(pid) terminated=true observed_active=\(activated) status=\(status.map(String.init) ?? "unavailable")")
-exit(activated ? 2 : ready && (status == nil || status == 0) ? 0 : 1)
+exit(activated ? 2 : ready && !timedOut && (status == nil || status == 0) ? 0 : 1)

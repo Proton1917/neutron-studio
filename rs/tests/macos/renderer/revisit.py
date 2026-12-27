@@ -50,11 +50,35 @@ def target(tree, topics, topic_id, active):
             starts.append(offset)
     if len(starts) > 1 and re.search(r'AXStaticText "今天" \[[^\n]+\n\s*AXStaticText ".* 归档"', tree):
         starts = [n for n in starts if n == 0]
-    require(len(starts) == 1, "不能唯一对齐话题列表与已保存顺序")
+    if len(starts) != 1 or not starts[0] <= index < starts[0] + len(rows):
+        return None
     pos = index - starts[0]
-    require(0 <= pos < len(rows), "目标不在当前虚拟列表内")
     label = rows[pos][0]
     return "AXStaticText=" + label, sum(row[0] == label for row in rows[:pos + 1])
+
+
+def press_topic(ui, topics, topic_id, active):
+    import flows
+    from library_flows import TOPIC_SEARCH
+
+    visible = target(ui.tree, topics, topic_id, active)
+    if visible:
+        ui.press(*visible)
+        return
+
+    # 侧栏只挂载视口附近的话题。筛选后需核对完整结果，避免把另一条同名话题当成目标。
+    query = (dict(topics)[topic_id] or "").strip()
+    require(query, "目标话题没有可供筛选的标题")
+    matches = [(tid, title) for tid, title in topics if query.lower() in (title or "").lower()]
+    try:
+        flows.enter_text(ui, TOPIC_SEARCH, query)
+        ui.wait(TOPIC_SEARCH, condition=lambda: len(topic_rows(ui.tree)) == len(matches))
+        choice = target(ui.tree, matches, topic_id, active)
+        require(choice and ui.state()["topic"] == active, "不能唯一对齐筛选结果与已保存话题")
+        ui.press(*choice)
+        ui.wait(condition=lambda: ui.state()["topic"] == topic_id)
+    finally:
+        ui.action("set", TOPIC_SEARCH, value="")
 
 
 def math_home(ui):
@@ -113,7 +137,7 @@ def select_topic(ui, topic_id):
         ui.wait(condition=lambda: bool(topic_rows(ui.tree)))
         active = ui.state()["topic"]
         if active != topic_id:
-            ui.press(*target(ui.tree, topics, topic_id, active))
+            press_topic(ui, topics, topic_id, active)
     message = json.loads(payload)
     text = "".join(p["text"] for p in message["segments"] if p["kind"] == "text")
     marker = next((s for s in ("一组最优排列", "最大公约数为 36", "分支 2", "分支 1") if s in text), "")

@@ -54,7 +54,7 @@ def load_suite(server, selected, previous=None):
     needed = {"python", "mcp", *selected}
     if "pro" in needed:
         needed.add("routes")
-    names = ["flows", "observe"] + [module for group, module in MODULES.items() if group in needed]
+    names = ["flows", "observe", "revisit"] + [module for group, module in MODULES.items() if group in needed]
     paths = {name: HERE / (name + ".py") for name in names}
     saved = {name: sys.modules.get(name) for name in paths}
     search = sys.path[:]

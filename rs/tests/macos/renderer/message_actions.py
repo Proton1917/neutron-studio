@@ -8,6 +8,7 @@ KEYS = ("edit-user", "edit-assistant", "delete-message", "code-collapsed", "code
 CANCEL_EDIT = "AXButton=取消编辑"
 CONFIRM = "=~确定要删除此消息"
 CANCEL = "AXButton=取消"
+MORE = "=更多操作"  # WebKit 将带菜单的按钮表示为 AXPopUpButton。
 FOLD = "chat.code.collapsible"
 EXECUTE = "chat.code.execution.enabled"
 FOLD_SWITCH = "AXCheckBox=代码块可折叠"
@@ -42,11 +43,11 @@ def _edit(ui, item, assistant):
     from evidence import require
 
     _check(ui, "math")
-    ui.wait("AXButton=编辑", "AXButton=更多操作", absent=(CANCEL_EDIT, CONFIRM))
+    ui.wait("AXButton=编辑", MORE, absent=(CANCEL_EDIT, CONFIRM))
     try:
         if assistant:
             require(_preference(ui, "menu.presentation_mode") == "cherry", "编辑回答需要使用内置菜单。")
-            ui.press("更多操作")
+            ui.action("press", "更多操作")
             ui.wait(condition=lambda: ui.has("AXMenuItem=编辑") or
                     (ui.has("=~复制为新对话") and
                      (ui.has("AXStaticText=编辑") or len(list(ui.lines("AXButton=编辑"))) == 2)))
@@ -66,7 +67,7 @@ def _edit(ui, item, assistant):
         ui.wait()
         if ui.has(CANCEL_EDIT):
             ui.press(CANCEL_EDIT)
-            ui.wait("AXButton=编辑", "AXButton=更多操作", absent=(CANCEL_EDIT,))
+            ui.wait("AXButton=编辑", MORE, absent=(CANCEL_EDIT,))
         elif assistant and (ui.has("AXMenuItem=编辑") or ui.has("=~复制为新对话")):
             ui.ax("escape")
         _check(ui, "math")
@@ -77,11 +78,11 @@ def _delete_dialog(ui, item):
 
     _check(ui, "math")
     require(_preference(ui, "chat.message.confirm_delete") is True, "需要启用删除消息前确认。")
-    ui.wait("AXButton=删除", "AXButton=更多操作", absent=(CANCEL_EDIT, CANCEL, CONFIRM))
-    buttons = list(ui.lines("AXButton"))
+    ui.wait("AXButton=删除", MORE, absent=(CANCEL_EDIT, CANCEL, CONFIRM))
+    buttons = [line.lstrip() for line in ui.tree.splitlines() if line.lstrip().startswith(("AXButton ", "AXPopUpButton "))]
     indexes = [i for i, line in enumerate(buttons) if line.startswith('AXButton "删除"')]
     require(len(indexes) == 2 and indexes[1] + 1 < len(buttons)
-            and buttons[indexes[1] + 1].startswith('AXButton "更多操作"'), "无法唯一定位回答工具栏的删除入口。")
+            and buttons[indexes[1] + 1] in ui.lines(MORE), "无法唯一定位回答工具栏的删除入口。")
     ui.press("删除", 2)
     try:
         ui.wait(CONFIRM, CANCEL)
@@ -91,7 +92,7 @@ def _delete_dialog(ui, item):
         ui.wait()
         if ui.has(CONFIRM) and ui.has(CANCEL):
             ui.press(CANCEL)
-            ui.wait("AXButton=更多操作", absent=(CONFIRM, CANCEL))
+            ui.wait(MORE, absent=(CONFIRM, CANCEL))
         _check(ui, "math")
 
 

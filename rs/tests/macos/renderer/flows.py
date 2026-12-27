@@ -139,7 +139,7 @@ def hover_message(ui, role, shot):
 
         ui.action("hover", "AXStaticText=" + (QUESTION if role == "user" else FLASH["name"]))
         try:
-            shot("hover-" + role, THOUGHT, "AXButton=更多操作", verify_image=check,
+            shot("hover-" + role, THOUGHT, message_actions.MORE, verify_image=check,
                  note="已比较悬停前后的消息时间区域。")
         finally:
             ui.ax("hover-title")
@@ -360,8 +360,14 @@ def collect(ui, group, items):
                     ui.wait("AXButton=发送", condition=lambda: "[不可用]" not in next(ui.lines("AXButton=发送")))
                     shot(name, field, "AXButton=发送")
         finally:
-            enter_text(ui, field, "")
-            ui.wait("AXButton=发送", condition=lambda: "[不可用]" in next(ui.lines("AXButton=发送")))
+            try:
+                enter_text(ui, field, "")
+            except Missing as error:
+                # An empty contenteditable may expose the placeholder instead of an empty AXValue.
+                if "回读输入框内容与目标值不一致" not in str(error):
+                    raise
+            ui.wait(field, "AXStaticText=输入消息，输入 / 选择工具或操作，输入 @ 引用话题", "AXButton=发送",
+                    condition=lambda: len(list(ui.lines(field))) == 1 and "[不可用]" in next(ui.lines("AXButton=发送")))
     elif key == "search":
         ui.press("打开全局搜索")
         field = SEARCH
@@ -426,13 +432,19 @@ def collect(ui, group, items):
             click(ui, "模型服务")
             shot("settings", "=~API 地址", "=~OpenRouter")
             if "settings-provider" in items:
+                ui.wait("AXButton=OpenRouter")
                 ui.press("AXButton=OpenRouter")
-                ui.wait("=~API 地址", condition=lambda: any(
-                    ui.has(marker) for marker in ("=~DeepSeek Flash 1214", "AXButton=~deepseek", "AXStaticText=deepseek")
-                ))
-                if not ui.has("=~DeepSeek Flash 1214"):
-                    ui.press("AXButton=~deepseek" if ui.has("AXButton=~deepseek") else "AXStaticText=deepseek")
-                shot("settings-provider", "=~API 地址", "=~DeepSeek Flash 1214")
+                page = ("AXHeading=~OpenRouter", "=~API 地址", "AXButton=deepseek", "AXButton=openai")
+                flash, astra = "AXStaticText=~DeepSeek Flash 1214", "AXStaticText=~GPT-6.3 Astra"
+                ui.wait(*page, flash, astra)
+                for group, model, other in (("deepseek", flash, astra), ("openai", astra, flash)):
+                    ui.press("AXButton=" + group)
+                    ui.wait(*page, other, absent=(model,))
+                    ui.press("AXButton=" + group)
+                    ui.wait(*page, flash, astra)
+                from evidence import profile
+                profile()
+                shot("settings-provider", *page, flash, astra, note="逐组折叠和展开后，两项模型均保留。")
             if "settings-proxy" in items:
                 click(ui, "通用")
                 shot("settings-proxy", "=~系统代理")

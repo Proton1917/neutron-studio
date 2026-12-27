@@ -282,6 +282,15 @@ def session(server, out, stack, folder=None, *, theme="light"):
             raise
 
 
+def await_visible_answer(view, message):
+    # The selected node can mount before the outgoing branch has left the viewport.
+    prefix = json.dumps(message["id"] + "-part-")
+    view.wait(
+        "((s) => s.answerCount===1 && s.blocks.some(b=>b.visible && b.id?.startsWith(" + prefix +
+        ")) && s.rendered.includes('最优排列') && s.math.length===3 && s.math.every(m=>m[1]))(" + DETAIL + ")"
+    )
+
+
 def select_branch(view, message, direction):
     if view.js("!!document.querySelector('.message-assistant button[aria-label=设置为上下文]')"):
         part = json.dumps(f'[data-message-part-id^="{message["id"]}-part-"]')
@@ -293,7 +302,7 @@ def select_branch(view, message, direction):
     else:
         press(view, direction)
     mcp.wait_for(lambda: active(view)["id"] == message["id"])
-    view.wait("!!document.querySelector(" + json.dumps(f'[data-message-part-id^="{message["id"]}-part-"]') + ")")
+    await_visible_answer(view, message)
 
 
 def compare(view, server, out, record=capture):
@@ -327,9 +336,7 @@ def compare(view, server, out, record=capture):
     fresh = await_row(view, "complete", PREFIX + TAIL, 33)
     require(fresh["id"] != completed["id"] and fresh["parentId"] == completed["parentId"], "新回答未保留同一问题")
     view.wait("document.body.innerText.includes('76 Tokens')")
-    # 用量先于正文完成刷新，须等当前分支的最后一行和三条公式绘出。
-    view.wait("((s) => s.blocks.some(b => b.id?.startsWith(" + json.dumps(fresh["id"] + "-part-") +
-              ")) && s.rendered.includes('最优排列') && s.math.length===3 && s.math.every(m=>m[1]))(" + DETAIL + ")")
+    await_visible_answer(view, fresh)
     record(view, server, out, "live-regenerate")
     select_branch(view, completed, "上一页")
     record(view, server, out, "first-branch")

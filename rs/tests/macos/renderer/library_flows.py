@@ -356,32 +356,56 @@ def jump(ui, answer, label):
     take(ui, label + "-opened", query=query, target=answer["id"])
 
 
-def selected_menu(ui, topic, token, label):
-    from revisit import topic_rows
+def topic_menu_anchor(ui, name, token):
+    from revisit import ROW, topic_rows
 
-    show_topics(ui)
-    name = topic_snapshot(ui, topic)["title"] + " 归档"
-    flows.enter_text(ui, TOPIC_SEARCH, token)
-
-    def ready():
-        rows = topic_rows(ui.tree)
-        return len(rows) == 2 and rows[0] == (name, True) and token in rows[1][0] and not rows[1][1]
-
-    ui.wait(condition=ready)
-    require(ui.state()["topic"] == topic, "侧栏选中项与目标话题不符")
-    # WebKit 将分组标题高度计入首行的 AX 高度。两条同日记录的列表中心位于首行。
-    first, second = [line for line in ui.lines("AXStaticText=~ 归档") if token in line]
-    x, y, w, _ = flows.frame(first)
-    step = flows.frame(second)[1] - y
+    rows = topic_rows(ui.tree)
+    if len(rows) != 2 or rows[0] != (name, True) or token not in rows[1][0] or rows[1][1]:
+        return None
+    # WebKit 把分组偏移计入行高，用相邻两行的起点排除行间空隙。
+    first, second = [line for line in ui.lines("AXStaticText") if ROW.match(line)]
     groups = [
         line
         for line in ui.tree.split("AXWebArea", 1)[1].split(first, 1)[0].splitlines()
         if line.lstrip().startswith("AXGroup ")
     ]
-    left, top, width, height = flows.frame(groups[-1])
-    require(x < left + width / 2 < x + w and y < top + height / 2 < y + step - 4, "列表中心未命中选中话题")
-    ui.action("show-menu", "AXGroup", len(groups))
-    ui.wait("=编辑对话名", "=归档")
+    if not groups:
+        return None
+    group, selected, sibling = map(flows.frame, (groups[-1], first, second))
+    left, top, width, height = group
+    x, y, w, _ = selected
+    if not (x < left + width / 2 < x + w and y < top + height / 2 < sibling[1] - 4):
+        return None
+    return len(groups), group, selected, sibling
+
+
+def selected_menu(ui, topic, token, label):
+    show_topics(ui)
+    name = topic_snapshot(ui, topic)["title"] + " 归档"
+    flows.enter_text(ui, TOPIC_SEARCH, token)
+    anchor, since = None, 0
+
+    def ready():
+        nonlocal anchor, since
+        current = topic_menu_anchor(ui, name, token)
+        if current != anchor:
+            anchor, since = current, time.monotonic()
+        # 滚动结束后，虚拟列表的行会短暂禁用指针事件，AX 位置此时已经稳定。
+        return anchor is not None and time.monotonic() - since >= 0.3
+
+    ui.wait(TOPIC_SEARCH, absent=("AXMenu",), condition=ready)
+    require(ui.state()["topic"] == topic, "侧栏选中项与目标话题不符")
+    stage = "rename" if label == "编辑对话名" else "archive"
+    (ui.out / f"{stage}-target.ax").write_text(ui.tree)
+    ui.action("show-menu", "AXGroup", anchor[0])
+    reload_item = "AXMenuItem=Reload"
+    ui.wait(condition=lambda: ui.has(reload_item) or (ui.has("=编辑对话名") and ui.has("=归档")))
+    (ui.out / f"{stage}-menu.ax").write_text(ui.tree)
+    if ui.has(reload_item):
+        ui.ax("escape")
+        ui.wait(absent=(reload_item,))
+        raise Missing("已关闭 WebKit 的 Reload 菜单，未执行话题操作")
+    require(ui.state()["topic"] == topic, "打开菜单时选中话题发生变化")
     ui.press(flows.control(ui, label, ("AXMenuItem", "AXButton", "AXStaticText")))
 
 
@@ -425,6 +449,23 @@ def open_restored(ui, saved):
     ui.action("set", TOPIC_SEARCH, value="")
 
 
+def restore_index(tree, title):
+    # WebKit flattens archive rows into a single group. Match the title to the
+    # only restore button whose vertical bounds contain its centre.
+    lines = [row.lstrip() for row in tree.splitlines()]
+    names = [row for row in lines if row.startswith('AXStaticText "' + title + '" ')]
+    require(len(names) == 1, "归档中没有唯一匹配的话题标题")
+    x, y, w, h = flows.frame(names[0])
+    buttons = [row for row in lines if row.startswith('AXButton "恢复" ')]
+    found = []
+    for index, row in enumerate(buttons, 1):
+        left, top, width, height = flows.frame(row)
+        if left > x + w and top < y + h / 2 < top + height and width > 0 and "[不可用]" not in row:
+            found.append(index)
+    require(len(found) == 1, "不能唯一定位目标话题行的恢复按钮")
+    return found[0]
+
+
 def archive(ui, topic, token):
     require(ui.state()["topic"] == topic, "选中话题与预期不符")
     title = "组合数学记录" + token
@@ -449,7 +490,7 @@ def archive(ui, topic, token):
         ui.press("归档")
         ui.wait("AXStaticText=" + title, "AXButton=恢复")
         take(ui, "archived", topic=topic)
-        ui.press("恢复", action_after(ui.tree, title, "恢复", exact=True))
+        ui.press("恢复", restore_index(ui.tree, title))
         ui.wait(absent=("AXStaticText=" + title,), condition=lambda: not topic_snapshot(ui, topic)["archived"])
     open_restored(ui, before)
     take(ui, "restored", topic=before)
@@ -564,12 +605,11 @@ def parallel(ui, token):
     return topic
 
 
-def action_after(tree, text, label, exact=False):
+def action_after(tree, text, label):
     lines = tree.splitlines()
     prefix = 'AXButton "' + label + '"'
     buttons = [i for i, line in enumerate(lines) if line.lstrip().startswith(prefix)]
-    marker = 'AXStaticText "' + text + '"' if exact else text
-    marks = [i for i, line in enumerate(lines) if "AXStaticText " in line and marker in line]
+    marks = [i for i, line in enumerate(lines) if "AXStaticText " in line and text in line]
     require(len(marks) == 1, "目标回答不可见或不唯一")
     pos = marks[0]
     depth = len(lines[pos]) - len(lines[pos].lstrip())
@@ -583,10 +623,7 @@ def action_after(tree, text, label, exact=False):
         )
         found = [i for i in buttons if pos < i < end]
         if found:
-            require(
-                len(found) == 1 and (not exact or not any(start < i < pos for i in buttons)),
-                "无法将操作按钮唯一关联到目标内容",
-            )
+            require(len(found) == 1, "无法将操作按钮唯一关联到目标内容")
             return buttons.index(found[0]) + 1
     raise Missing("目标回答没有可操作按钮")
 

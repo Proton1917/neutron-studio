@@ -14,7 +14,7 @@ rs-ax PID set|replace 目标 文本 [序号]   （文本为 - 时读取标准输
 rs-ax PID resize 宽 高
 rs-ax PID fit 宽 高
 rs-ax PID capture 工作树内.context下的PNG绝对路径
-rs-ax PID menu 设置…|新建话题|搜索消息…|快捷助手…|文件库|旧版资料（只读）…|显示或隐藏侧栏|退出 Neutron Studio RS
+rs-ax PID menu 设置…|新建话题|搜索消息…|快捷助手…|文件库|旧版资料（只读）…|重新加载|显示或隐藏侧栏|退出 Neutron Studio RS
 目标按名称、角色（如 AXTextArea）或 角色=名称 精确匹配。重名时序号从 1 开始。
 """
 
@@ -135,7 +135,11 @@ func capture(_ path: String, _ window: AXUIElement, _ app: NSRunningApplication)
 extension AXUIElement {
     func read(_ key: String) -> CFTypeRef? {
         var result: CFTypeRef?
-        let code = AXUIElementCopyAttributeValue(self, key as CFString, &result)
+        var code = AXUIElementCopyAttributeValue(self, key as CFString, &result)
+        if code == .cannotComplete {
+            usleep(60000)
+            code = AXUIElementCopyAttributeValue(self, key as CFString, &result)
+        }
         if code == .attributeUnsupported || code == .noValue { return nil }
         check(code, key)
         return result
@@ -176,10 +180,14 @@ default: fail(usage)
 }
 let input = writing && args[3] == "-" ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : nil
 let app = target(pid)
-guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-      session[kCGSessionOnConsoleKey as String] as? Bool == true,
-      session["CGSSessionScreenIsLocked"] as? Bool != true else { fail("当前会话已锁定或不可用。") }
+func requireSession() {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+          session[kCGSessionOnConsoleKey as String] as? Bool == true,
+          session["CGSSessionScreenIsLocked"] as? Bool != true else { fail("当前会话已锁定或不可用。") }
+}
+requireSession()
 let ax = AXUIElementCreateApplication(pid)
+check(AXUIElementSetMessagingTimeout(ax, 4), "设置测试进程的辅助功能读取超时")
 // AppKit reports windows which cannot become key as AXDialog. Match only the
 // isolated worktree's single mouse-transparent WK window below the normal layer.
 func backgroundStudio(_ element: AXUIElement) -> Bool {
@@ -199,16 +207,26 @@ func backgroundStudio(_ element: AXUIElement) -> Bool {
           row[kCGWindowIsOnscreen as String] as? Bool == true else { return false }
     return true
 }
-// Accessory 应用未进入前台时可能没有 AXMainWindow。
-let window: AXUIElement
-if let main = ax.read(kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() {
-    window = main as! AXUIElement
-} else if let windows = ax.read(kAXWindowsAttribute) as? [AXUIElement], windows.count == 1,
-          (windows[0].read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole || backgroundStudio(windows[0])) {
-    window = windows[0]
-} else {
+// AppKit removes an accessory window from AXWindows while its Space is off screen.
+func resolveWindow() -> AXUIElement {
+    let deadline = ProcessInfo.processInfo.systemUptime + 18
+    repeat {
+        requireSession()
+        if let main = ax.read(kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() {
+            return main as! AXUIElement
+        }
+        let windows = ax.read(kAXWindowsAttribute) as? [AXUIElement] ?? []
+        if windows.count == 1, windows[0].read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole ||
+            backgroundStudio(windows[0]) {
+            return windows[0]
+        }
+        guard windows.count <= 1, !app.isTerminated, !app.isActive, app.activationPolicy == .accessory,
+              ProcessInfo.processInfo.environment["NEUTRON_RS_BACKGROUND"] == "1" else { break }
+        usleep(200000)
+    } while ProcessInfo.processInfo.systemUptime < deadline
     fail("未找到唯一的 RS 标准窗口。")
 }
+let window = resolveWindow()
 var owner: pid_t = 0
 check(AXUIElementGetPid(window, &owner), "主窗口 PID")
 guard owner == pid else { fail("主窗口归属不符。") }
@@ -255,7 +273,7 @@ if command == "resize" || command == "fit" {
 if command == "menu" {
     let menus = ["设置…": "Neutron Studio RS", "退出 Neutron Studio RS": "Neutron Studio RS",
                  "文件库": "文件", "旧版资料（只读）…": "文件", "新建话题": "对话", "搜索消息…": "对话",
-                 "快捷助手…": "对话", "显示或隐藏侧栏": "窗口"]
+                 "快捷助手…": "对话", "重新加载": "显示", "显示或隐藏侧栏": "窗口"]
     guard args.count == 3, let parent = menus[args[2]] else { fail(usage) }
     let items = ax.child(kAXMenuBarAttribute).read(kAXChildrenAttribute) as? [AXUIElement] ?? []
     guard let item = items.first(where: { $0.read(kAXTitleAttribute) as? String == parent }),
@@ -304,7 +322,12 @@ if command == "hover-title" { hover(window); exit(0) }
 // WebKit 可在单独的进程中投射内容。只沿已核对主窗口的 AXChildren 遍历。
 func walk(_ node: AXUIElement, depth: Int = 0, inWeb: Bool = false) {
     var data: CFArray?
-    check(AXUIElementCopyMultipleAttributeValues(node, fields as CFArray, [], &data), "读取控件")
+    var code = AXUIElementCopyMultipleAttributeValues(node, fields as CFArray, [], &data)
+    if code == .cannotComplete {
+        usleep(60000)
+        code = AXUIElementCopyMultipleAttributeValues(node, fields as CFArray, [], &data)
+    }
+    check(code, "读取控件")
     guard let values = data as? [AnyObject], values.count == fields.count,
           let role = values[0] as? String else { return }
     if role == kAXSheetRole || values[1] as? String == kAXSecureTextFieldSubrole { return }
