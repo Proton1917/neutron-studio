@@ -10,6 +10,7 @@ fn config(endpoint: Endpoint) -> Config {
         name: "math".into(),
         endpoint,
         timeout_secs: 5,
+        fields: None,
     }
 }
 
@@ -556,4 +557,35 @@ async fn explicit_consent_is_scoped_to_the_exact_server_and_tool_definition() {
     assert!(!load(&dir).unwrap()[0].tools[0].allows_automatic());
     process.kill().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn configured_values_reach_only_the_selected_http_or_stdio_session() {
+    let (mut child, url) = loopback_service(&[SERVICE, "--http", "--check-headers"]).await;
+    let remote = config(Endpoint::Http { url });
+    let session = Session::connect(
+        &remote,
+        credentials::Values::from([("X-Example".into(), "public example".into())]),
+    )
+    .await
+    .unwrap();
+    assert!(!visible_tools(&session.client).await.unwrap().is_empty());
+    session.close().await;
+    assert!(
+        Session::open(&remote, &CancellationToken::new())
+            .await
+            .is_err()
+    );
+    child.kill().await.unwrap();
+
+    let local=config(Endpoint::Stdio{command:"/usr/bin/python3".into(),args:vec!["-B".into(),"-c".into(),
+        "import os,runpy,sys;assert os.environ.get('EXAMPLE')=='数学';runpy.run_path(sys.argv[1],run_name='__main__')".into(),SERVICE.into()]});
+    let session = Session::connect(
+        &local,
+        credentials::Values::from([("EXAMPLE".into(), "数学".into())]),
+    )
+    .await
+    .unwrap();
+    assert!(!visible_tools(&session.client).await.unwrap().is_empty());
+    session.close().await;
 }

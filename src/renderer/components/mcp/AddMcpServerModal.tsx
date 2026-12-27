@@ -148,13 +148,13 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
     const trimmedInput = inputValue.trim()
     const parsedJson = parseJSON(trimmedInput)
     if (parsedJson === null) {
-      logger.error('Failed to parse json.', { input: trimmedInput })
+      logger.error('Failed to parse MCP configuration.')
       return { serversToAdd: null, error: t('settings.mcp.addServer.importFrom.invalid') }
     }
 
     const { data: validConfig, error } = safeValidateMcpConfig(parsedJson)
     if (error) {
-      logger.error('Failed to validate json.', { parsedJson, error })
+      logger.error('Invalid MCP configuration.')
       return { serversToAdd: null, error: formatZodError(error, t('settings.mcp.addServer.importFrom.invalid')) }
     }
 

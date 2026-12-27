@@ -121,17 +121,20 @@ export class DataApiService implements ApiClient {
     let errorMetadata: DataResponse['metadata'] | undefined
     let didTimeout = false
     // A native Keychain authorization may outlive the HTTP-style timeout. Never replay its mutation.
+    const nativeMcpEdit =
+      '__TAURI_INTERNALS__' in window && request.method !== 'GET' && /^\/mcp-servers(?:\/[^/]+)?$/.test(request.path)
     const nativeCredentialEdit =
-      '__TAURI_INTERNALS__' in window &&
-      request.method !== 'GET' &&
-      (/^\/providers\/[^/]+\/api-keys(?:\/[^/]+)?$/.test(request.path) ||
-        (request.method === 'POST' && request.path === '/providers' && request.body?.apiKeys?.length > 0))
+      nativeMcpEdit ||
+      ('__TAURI_INTERNALS__' in window &&
+        request.method !== 'GET' &&
+        (/^\/providers\/[^/]+\/api-keys(?:\/[^/]+)?$/.test(request.path) ||
+          (request.method === 'POST' && request.path === '/providers' && request.body?.apiKeys?.length > 0)))
     DataApiDevtools.recordStart({
       requestId: request.id,
       method: request.method,
       path: request.path,
       query: request.params,
-      body: request.body,
+      body: nativeCredentialEdit ? undefined : request.body,
       retryAttempt: retryCount
     })
 

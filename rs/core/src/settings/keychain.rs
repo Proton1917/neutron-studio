@@ -118,7 +118,7 @@ fn decode(item: SearchResult) -> Result<String, String> {
     }
 }
 
-pub(super) fn read(account: &str) -> Result<Option<String>, String> {
+pub(crate) fn read(account: &str) -> Result<Option<String>, String> {
     non_interactive(|context| {
         if !has_entry(account, context)? {
             return Ok(None);
@@ -152,7 +152,7 @@ pub(super) fn modify(
     })
 }
 
-pub(super) fn update(account: &str, key: &str) -> Result<(), String> {
+pub(crate) fn update(account: &str, key: &str) -> Result<(), String> {
     edit(|| write(account, key))
 }
 

@@ -1,4 +1,4 @@
-mod keychain;
+pub(crate) mod keychain;
 
 use crate::model::{ModelConfig, Protocol};
 use base64::{Engine, engine::general_purpose::STANDARD};

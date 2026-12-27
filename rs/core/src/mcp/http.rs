@@ -24,14 +24,16 @@ pub(super) struct Http {
     client: Arc<OnceLock<Client>>,
     interrupt: CancellationToken,
     limit: Duration,
+    custom: HeaderMap,
 }
 
 impl Http {
-    pub fn new(interrupt: CancellationToken, limit: Duration) -> Self {
+    pub fn new(interrupt: CancellationToken, limit: Duration, custom: HeaderMap) -> Self {
         Self {
             client: Arc::default(),
             interrupt,
             limit,
+            custom,
         }
     }
 
@@ -39,14 +41,25 @@ impl Http {
         self.client.get().ok_or(Error::TransportChannelClosed)
     }
 
-    fn build(&self, uri: &str, headers: HeaderMap) -> Result<Client, Error> {
+    fn build(&self, uri: &str, mut headers: HeaderMap) -> Result<Client, Error> {
         use crate::transport::pool::Pool;
         static CLIENTS: Pool<(bool, Duration, Option<reqwest::header::HeaderValue>)> = Pool::new();
         let direct = reqwest::Url::parse(uri)
             .ok()
             .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
         let version = headers.get("mcp-protocol-version").cloned();
-        CLIENTS.get((direct, self.limit, version), || {
+        let build = || {
+            headers.insert(
+                "http-referer",
+                reqwest::header::HeaderValue::from_static(
+                    "https://github.com/Proton1917/neutron-studio",
+                ),
+            );
+            headers.insert(
+                "x-title",
+                reqwest::header::HeaderValue::from_static("Neutron Studio"),
+            );
+            headers.extend(self.custom.clone());
             let mut builder = Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .retry(reqwest::retry::never())
@@ -56,7 +69,13 @@ impl Http {
                 builder = builder.no_proxy();
             }
             Ok(builder.build()?)
-        })
+        };
+        // Credentials stay in this session and must never enter the shared client pool.
+        if self.custom.is_empty() {
+            CLIENTS.get((direct, self.limit, version), build)
+        } else {
+            build()
+        }
     }
 }
 

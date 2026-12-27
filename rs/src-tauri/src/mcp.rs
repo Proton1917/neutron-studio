@@ -21,8 +21,16 @@ pub fn mcp_servers(app: AppHandle) -> Result<Vec<Server>, String> {
 }
 
 #[tauri::command]
-pub fn mcp_save(app: AppHandle, list: Vec<Server>, grant: Option<String>) -> Result<(), String> {
-    mcp::save_permissions(&crate::data_dir(&app)?, &list, grant.as_deref())
+pub async fn mcp_save(
+    app: AppHandle,
+    list: Vec<Server>,
+    grant: Option<String>,
+    edit: Option<mcp::Edit>,
+) -> Result<Option<String>, String> {
+    let dir = crate::data_dir(&app)?;
+    tokio::task::spawn_blocking(move || mcp::save_edit(&dir, &list, grant.as_deref(), edit))
+        .await
+        .map_err(|_| "MCP 配置保存中断。")?
 }
 
 // Multiple resource previews and catalog refreshes can coexist in the original renderer.
@@ -58,7 +66,24 @@ pub fn mcp_stop(id: String) {
 }
 
 #[tauri::command]
-pub async fn mcp_discover(id: String, config: Config) -> Result<Server, String> {
+pub async fn mcp_discover(
+    app: AppHandle,
+    id: String,
+    mut config: Config,
+    server_id: Option<String>,
+) -> Result<Server, String> {
+    if config.fields.is_some() {
+        let saved = servers(&app)?
+            .into_iter()
+            .find(|s| {
+                s.enabled
+                    && s.id.is_some()
+                    && s.id == server_id
+                    && s.config.endpoint == config.endpoint
+            })
+            .ok_or("MCP 服务已变更或停用。")?;
+        config = saved.config;
+    }
     let op = Operation::begin(id)?;
     mcp::discover(config, op.token.clone()).await
 }

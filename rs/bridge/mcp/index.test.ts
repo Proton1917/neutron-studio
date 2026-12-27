@@ -5,6 +5,7 @@ import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { McpServerSchema, type McpServer } from '@shared/data/types/mcpServer'
 
 import type { Message } from '../../src/types'
+import { copyForIpc } from '../preferences/cache'
 import { createBridge } from '../runtime'
 import { type ToolSegment, approvalId, emitToolProgress, getToolInfo, toolOutput } from './approval'
 import { installCalls, toolResult } from './calls'
@@ -25,31 +26,31 @@ vi.mock('@tauri-apps/api/core', () => ({
   async invoke(cmd: string, input: any) {
     switch (cmd) {
       case 'read_records':
-        return structuredClone(fixture.records)
+        return copyForIpc(fixture.records)
       case 'patch_records':
-        Object.assign(fixture.records, structuredClone(input.updates))
+        Object.assign(fixture.records, copyForIpc(input.updates))
         for (const id of input.deletions) delete fixture.records[id]
         return
       case 'library_index':
         return {
           assistants: ['active', 'trash', 'other'].map((id) => ({ id, name: id, prompt: '', createdAt: 1 })),
           topics: [],
-          records: structuredClone(fixture.library)
+          records: copyForIpc(fixture.library)
         }
       case 'library_change':
-        Object.assign(fixture.library, structuredClone(input.change.patch.updates))
+        Object.assign(fixture.library, copyForIpc(input.change.patch.updates))
         return
       case 'mcp_servers':
         if (!Array.isArray(fixture.servers)) throw new Error('MCP 设置文件格式错误，原文件已保留。')
-        return structuredClone(fixture.servers)
+        return copyForIpc(fixture.servers)
       case 'mcp_save':
-        fixture.servers = structuredClone(input.list)
+        fixture.servers = copyForIpc(input.list)
         return
       case 'mcp_discover':
         fixture.launches++
         return {
           id: crypto.randomUUID(),
-          config: structuredClone(input.config),
+          config: copyForIpc(input.config),
           enabled: true,
           version: '1.0.0',
           resources: [{ uri: 'math://stats', name: '运算次数', mimeType: 'application/json' }],
@@ -468,4 +469,36 @@ it('preserves UTF-8 across deferred result ranges without leaking another call o
     cursor = response.nextCursor
   }
   expect(JSON.parse(text)).toEqual(toolOutput(result))
+})
+
+it('keeps MCP values out of the renderer catalog and invalidates discovery when credentials change', async () => {
+  const { catalog, data } = await open()
+  const server = await data('POST', {
+    name: 'remote',
+    type: 'streamableHttp',
+    baseUrl: 'https://example.invalid',
+    headers: { Authorization: 'Bearer public-example' },
+    isActive: false
+  })
+  expect(server.headers?.Authorization).toBe('••••••••')
+  await data('PATCH', { isActive: true }, server.id)
+  await catalog.refresh(server.id)
+  const first = catalog.get(server.id).tools[0]
+  expect(first.enabled).toBe(true)
+  await data('PATCH', { timeout: 5 }, server.id)
+  expect(catalog.get(server.id).tools[0].alias).toBe(first.alias)
+  expect(JSON.stringify([fixture.records, fixture.servers])).not.toContain('public-example')
+  const reopened = await open()
+  await expect(reopened.data('PATCH', { baseUrl: 'https://another.invalid' }, server.id)).rejects.toThrow('连接已变化')
+  await reopened.data('PATCH', { headers: { Authorization: 'Bearer second' } }, server.id)
+  expect(reopened.catalog.get(server.id).tools).toEqual([])
+  const local = await data('POST', {
+    name: 'local',
+    type: 'stdio',
+    command: 'python3',
+    env: { EXAMPLE: 'private-value' }
+  })
+  expect(local.env?.EXAMPLE).toBe('••••••••')
+  await expect(data('PATCH', { args: ['changed'] }, local.id)).rejects.toThrow('连接已变化')
+  expect(JSON.stringify([fixture.records, fixture.servers])).not.toContain('private-value')
 })

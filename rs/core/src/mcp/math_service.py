@@ -108,6 +108,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if "--check-headers" in sys.argv:
+            if (self.headers.get("HTTP-Referer") != "https://github.com/Proton1917/neutron-studio"
+                    or self.headers.get("X-Title") != "Neutron Studio"
+                    or self.headers.get("X-Example") != "public example"):
+                return self.send_error(400)
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path.endswith("/session"):
             if request["method"] == "initialize":

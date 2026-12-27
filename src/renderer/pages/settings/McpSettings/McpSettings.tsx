@@ -278,10 +278,18 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       }
 
       const mcpServerDto = toUpdateMcpServerDto(mcpServer)
+      const save = async (isActive: boolean) => {
+        const updated = await updateMcpServer({ body: { ...mcpServerDto, isActive } })
+        if ('__TAURI_INTERNALS__' in window && updated) {
+          const masked = toMcpFormDefaultValues(updated)
+          form.setValue('headers', masked.headers)
+          form.setValue('env', masked.env)
+        }
+      }
 
       if (server.isActive) {
         try {
-          await updateMcpServer({ body: { ...mcpServerDto, isActive: true } })
+          await save(true)
           await ipcApi.request('mcp.server.restart', { serverId: server.id })
           toast.success(t('settings.mcp.updateSuccess'))
           setIsFormChanged(false)
@@ -289,7 +297,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           toast.errorFromException(error, { category: 'mcp', mcpServer: server })
         }
       } else {
-        await updateMcpServer({ body: { ...mcpServerDto, isActive: false } })
+        await save(false)
         toast.success(t('settings.mcp.updateSuccess'))
         setIsFormChanged(false)
       }
@@ -297,6 +305,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     } catch (error: any) {
       setLoading(false)
       logger.error('Failed to save MCP server settings:', error)
+      if ('__TAURI_INTERNALS__' in window) toast.errorFromException(error, { category: 'mcp', mcpServer: server })
     }
   }
 

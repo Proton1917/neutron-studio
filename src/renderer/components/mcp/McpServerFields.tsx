@@ -470,9 +470,8 @@ export function McpTransportFields({
   const { t } = useTranslation()
   const { registry, selectedRegistryType, customRegistryUrl, onSelectRegistry, onCustomRegistryChange } = registryState
 
-  if ('__TAURI_INTERNALS__' in window) {
-    return serverType === 'stdio' && includeArgs ? <McpArgsField form={form} /> : null
-  }
+  const native = '__TAURI_INTERNALS__' in window
+  if (native && serverType === 'inMemory') return null
 
   return (
     <McpFieldGroup singleColumn={singleColumn}>
@@ -498,7 +497,7 @@ export function McpTransportFields({
           )}
         />
       )}
-      {serverType === 'stdio' && registry && (
+      {!native && serverType === 'stdio' && registry && (
         <FormField
           control={form.control}
           name="registryUrl"

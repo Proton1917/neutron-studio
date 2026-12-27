@@ -1,6 +1,9 @@
 //! Only explicitly discovered servers can advertise tools. Each operation owns its
 //! transport so stopping one answer cannot kill a concurrent answer's session.
 mod config;
+mod credentials;
+pub use config::save_edit;
+pub use credentials::Edit;
 mod http;
 use crate::model::{Tool, ToolCall};
 pub use config::{load, save, save_permissions};
@@ -39,6 +42,8 @@ pub struct Config {
     pub name: String,
     pub endpoint: Endpoint,
     pub timeout_secs: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<credentials::Fields>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -273,56 +278,65 @@ impl Session {
     async fn open(config: &Config, cancel: &CancellationToken) -> Result<Self, String> {
         config.validate()?;
         timed(config, cancel, "连接", async {
-            let (tx, progress) = watch::channel(None);
-            let handler = Handler(tx);
-            let mut child = None;
-            let interrupt = CancellationToken::new();
-            let guard = interrupt.clone().drop_guard();
-            let client = match &config.endpoint {
-                Endpoint::Stdio { command, args } => {
-                    // A desktop app may inherit credentials unrelated to this server.
-                    let mut cmd = Command::new(command);
-                    cmd.env_clear().env(
-                        "PATH",
-                        "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-                    );
-                    for key in ["HOME", "USER", "LANG", "TMPDIR"] {
-                        if let Some(value) = std::env::var_os(key) {
-                            cmd.env(key, value);
-                        }
-                    }
-                    let mut process = cmd
-                        .args(args)
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::null())
-                        .kill_on_drop(true)
-                        .spawn()
-                        .map_err(|e| format!("启动 MCP 服务失败，请检查文件路径与执行权限。{e}"))?;
-                    let io = (
-                        process.stdout.take().unwrap(),
-                        process.stdin.take().unwrap(),
-                    );
-                    child = Some(process);
-                    handler.serve(io).await
-                }
-                Endpoint::Http { url } => {
-                    let transport = StreamableHttpClientTransport::with_client(
-                        http::Http::new(interrupt, config.limit()),
-                        StreamableHttpClientTransportConfig::with_uri(url.clone()),
-                    );
-                    handler.serve(transport).await
-                }
-            }
-            .map_err(|_| "MCP 初始化失败，请检查服务地址、参数和协议。")?;
-            Ok(Self {
-                client,
-                child,
-                interrupt: guard.disarm(),
-                progress,
-            })
+            let values = match &config.fields {
+                Some(fields) => credentials::read(fields, &config.endpoint).await?,
+                None => Default::default(),
+            };
+            Self::connect(config, values).await
         })
         .await
+    }
+
+    async fn connect(config: &Config, values: credentials::Values) -> Result<Self, String> {
+        let (tx, progress) = watch::channel(None);
+        let handler = Handler(tx);
+        let mut child = None;
+        let interrupt = CancellationToken::new();
+        let guard = interrupt.clone().drop_guard();
+        let client = match &config.endpoint {
+            Endpoint::Stdio { command, args } => {
+                // A desktop app may inherit credentials unrelated to this server.
+                let mut cmd = Command::new(command);
+                cmd.env_clear().env(
+                    "PATH",
+                    "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+                );
+                for key in ["HOME", "USER", "LANG", "TMPDIR"] {
+                    if let Some(value) = std::env::var_os(key) {
+                        cmd.env(key, value);
+                    }
+                }
+                let mut process = cmd
+                    .envs(&values)
+                    .args(args)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .kill_on_drop(true)
+                    .spawn()
+                    .map_err(|e| format!("启动 MCP 服务失败，请检查文件路径与执行权限。{e}"))?;
+                let io = (
+                    process.stdout.take().unwrap(),
+                    process.stdin.take().unwrap(),
+                );
+                child = Some(process);
+                handler.serve(io).await
+            }
+            Endpoint::Http { url } => {
+                let transport = StreamableHttpClientTransport::with_client(
+                    http::Http::new(interrupt, config.limit(), credentials::headers(&values)?),
+                    StreamableHttpClientTransportConfig::with_uri(url.clone()),
+                );
+                handler.serve(transport).await
+            }
+        }
+        .map_err(|_| "MCP 初始化失败，请检查服务地址、参数和协议。")?;
+        Ok(Self {
+            client,
+            child,
+            interrupt: guard.disarm(),
+            progress,
+        })
     }
 
     async fn cancel(&self, handle: RequestHandle<RoleClient>, reason: &str) {

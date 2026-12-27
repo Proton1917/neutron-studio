@@ -22,7 +22,9 @@ import { list, patch } from '../records'
 import { replaceToolInfo, type ToolInfo } from './approval'
 
 type Endpoint = { type: 'stdio'; command: string; args: string[] } | { type: 'http'; url: string }
-type Config = { name: string; endpoint: Endpoint; timeoutSecs: number }
+type Config = { name: string; endpoint: Endpoint; timeoutSecs: number; fields?: { revision: string; names: string[] } }
+type Edit = { id: string; values: Record<string, string> }
+const MASK = '••••••••'
 type Tool = {
   name: string
   alias: string
@@ -88,6 +90,7 @@ const python: Tool = {
 function entry(id: string, metadata: Metadata, server?: Server): Entry {
   const { python: builtin, missingDisabled = [], ...fields } = metadata
   const endpoint = server?.config.endpoint
+  const values = server?.config.fields && Object.fromEntries(server.config.fields.names.map((name) => [name, MASK]))
   const tools = server?.tools ?? [{ ...python, enabled: builtin!.toolEnabled }]
   const row: McpServer = {
     ...fields,
@@ -101,9 +104,9 @@ function entry(id: string, metadata: Metadata, server?: Server): Entry {
     disabledAutoApproveTools: tools.filter((t) => !t.autoApprove).map((t) => t.name),
     ...(server && { timeout: server.config.timeoutSecs }),
     ...(endpoint?.type === 'http'
-      ? { type: 'streamableHttp', baseUrl: endpoint.url }
+      ? { type: 'streamableHttp', baseUrl: endpoint.url, ...(values && { headers: values }) }
       : endpoint
-        ? { ...endpoint }
+        ? { ...endpoint, ...(values && { env: values }) }
         : { type: 'inMemory' })
   }
   return { row, server, tools }
@@ -281,8 +284,25 @@ export class Catalog {
     return task
   }
 
-  private async commit(next: Entry[], updated: Entry[], deleted: string[] = [], native = true, grant?: string) {
-    if (native) await invoke('mcp_save', { list: next.flatMap((s) => (s.server ? [s.server] : [])), grant })
+  private async commit(
+    next: Entry[],
+    updated: Entry[],
+    deleted: string[] = [],
+    native = true,
+    grant?: string,
+    edit?: Edit
+  ) {
+    if (native) {
+      const warning = await invoke<string | null>('mcp_save', {
+        list: next.flatMap((s) => (s.server ? [s.server] : [])),
+        grant,
+        ...(edit && { edit })
+      })
+      if (warning) {
+        const { toast } = await import('@renderer/services/toast')
+        toast.warning(warning)
+      }
+    }
     if (updated.length || deleted.length) {
       await patch(SCOPE, Object.fromEntries(updated.map(({ row, tools }) => [row.id, metadata(row, tools)])), deleted)
     }
@@ -316,9 +336,16 @@ export class Catalog {
     row.name = row.name.trim()
     if (!row.name || this.entries.some((s) => s.row.id !== row.id && s.row.name === row.name))
       throw new Error('服务名称为空或重复。')
-    if (Object.keys(row.headers ?? {}).length || Object.keys(row.env ?? {}).length) {
-      throw new Error('当前版本不支持自定义 MCP 请求头或环境变量，请移除后重试。')
+    const remote = row.type === 'streamableHttp'
+    const values = (remote ? row.headers : row.env) ?? {}
+    const names = Object.keys(values).sort()
+    if (
+      (names.length && (row.type === 'inMemory' || row.installSource !== 'manual')) ||
+      Object.keys((remote ? row.env : row.headers) ?? {}).length
+    ) {
+      throw new Error('请在手动配置的 HTTP 服务中填写请求头，或在标准输入输出服务中填写环境变量。')
     }
+    let edit: Edit | undefined
     if (row.longRunning || row.registryUrl) throw new Error('当前版本仅支持按需连接，不支持常驻进程或自定义包源。')
     let target: string | undefined
     if (expectedAlias && current && body.disabledTools && Object.keys(body).length === 1) {
@@ -345,7 +372,19 @@ export class Catalog {
     } else {
       if (row.name === PYTHON || row.installSource === 'builtin') throw new Error('请通过内置工具添加 Python。')
       const cfg = config(row)
-      const keep = previous && sameEndpoint(cfg.endpoint, previous.config.endpoint)
+      const same = previous && sameEndpoint(cfg.endpoint, previous.config.endpoint)
+      const saved = previous?.config.fields
+      if (names.length) {
+        if (names.some((name) => values[name] === MASK && (!same || !saved?.names.includes(name)))) {
+          throw new Error('连接已变化，请清除或重新填写请求头或环境变量。')
+        }
+        if (saved && isEqual(names, saved.names) && names.every((name) => values[name] === MASK)) cfg.fields = saved
+        else {
+          cfg.fields = { revision: crypto.randomUUID(), names }
+          edit = { id: row.id, values }
+        }
+      }
+      const keep = previous && same && cfg.fields?.revision === saved?.revision
       server = {
         ...(keep ? previous : { tools: [], resources: [] }),
         id: row.id,
@@ -356,13 +395,14 @@ export class Catalog {
     }
     const item = entry(row.id, metadata(row), server)
     const next = current ? this.entries.map((s) => (s === current ? item : s)) : [...this.entries, item]
-    await this.commit(next, [item], [], !!server, target)
+    await this.commit(next, [item], [], !!server, target, edit)
     if (
       !row.isActive ||
       (server &&
         previous &&
         (server.config.name !== previous.config.name ||
           server.config.timeoutSecs !== previous.config.timeoutSecs ||
+          server.config.fields?.revision !== previous.config.fields?.revision ||
           !sameEndpoint(server.config.endpoint, previous.config.endpoint)))
     ) {
       await this.stop(row.id)
@@ -452,7 +492,7 @@ export class Catalog {
     if (existing) return existing.task
     const id = crypto.randomUUID()
     this.status(serverId, 'connecting')
-    const task = invoke<Server>('mcp_discover', { id, config: current.server.config })
+    const task = invoke<Server>('mcp_discover', { id, serverId, config: current.server.config })
       .then((found) =>
         this.serialize(async () => {
           if (this.refreshes.get(serverId)?.id !== id) return
