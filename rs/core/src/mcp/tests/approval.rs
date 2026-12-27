@@ -31,9 +31,7 @@ async fn chat_approval_controls_execution_and_durable_results() {
     assert!(endpoint.starts_with("http://127.0.0.1:"));
     let base = endpoint.strip_suffix("/v1").unwrap();
     let direct = crate::transport::client(Some("")).unwrap();
-    let (mut mcp, mut server) = http_server().await;
-    server.config.timeout_secs = 1;
-    save(dir, std::slice::from_ref(&server)).unwrap();
+    let (mut mcp, server) = http_server().await;
     let model = ModelConfig {
         id: "fixture".into(),
         name: "回环测试".into(),
@@ -85,6 +83,12 @@ async fn chat_approval_controls_execution_and_durable_results() {
             3,
         ),
     ] {
+        // Only the intentional timeout uses a one-second deadline. Keep the independent counter reads on the normal server.
+        let mut configured = server.clone();
+        if expected == Status::Error {
+            configured.config.timeout_secs = 1;
+        }
+        save(dir, &[configured]).unwrap();
         direct
             .post(format!("{base}/control"))
             .json(&json!({"scenario":scenario}))
@@ -143,12 +147,32 @@ async fn chat_approval_controls_execution_and_durable_results() {
         })
         .await
         .unwrap();
-        assert_eq!(answer.status, expected, "{:?}", answer.error);
+        let status: Value = direct
+            .get(format!("{base}/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            answer.status,
+            expected,
+            "scenario={scenario} decision={decision:?} error={:?} checks={} results={:?}",
+            answer.error,
+            status["failures"],
+            answer.rounds.first().map(|turn| &turn.results)
+        );
         let original = &answer.rounds[0].calls[0];
         assert!(engine.decide(&answer.id, &original.id, true).is_err());
-        assert!(answer.segments.iter().any(|s| matches!(s, Segment::Tool {
+        assert!(
+            answer.segments.iter().any(|s| matches!(s, Segment::Tool {
             status, approved, call, ..
-        } if *status == tool_status && *approved == decision && call == original)));
+        } if *status == tool_status && *approved == decision && call == original)),
+            "scenario={scenario} expected={tool_status:?} actual={:?} decision={decision:?} error={:?}",
+            answer.segments,
+            answer.error
+        );
         if expected == Status::Complete {
             let result = &answer.rounds[0].results[0];
             assert_eq!(result.id, original.id);
@@ -163,14 +187,6 @@ async fn chat_approval_controls_execution_and_durable_results() {
             assert_eq!(counters(&server).await["cancelled"], count - 1);
         }
         assert_eq!(counters(&server).await["calls"], count);
-        let status: Value = direct
-            .get(format!("{base}/status"))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
         assert_eq!(status["failures"], json!([]));
         assert_eq!(
             status["requests"],

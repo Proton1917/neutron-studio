@@ -1,5 +1,8 @@
 //! Runs belong to answers. The window can change topics without moving their cancellation or approval handles.
+mod dispatch;
+pub use dispatch::{ChatSubmission, Reservation};
 mod stream;
+pub(crate) mod timing;
 mod tools;
 
 use crate::{model::*, python::PythonScheduler, settings, store::Store};
@@ -31,18 +34,27 @@ pub struct Submission {
     pub edit_id: Option<String>,
 }
 
+struct Decision {
+    allow: bool,
+    reason: Option<String>,
+    updated_input: Option<serde_json::Value>,
+}
+
 struct Approval {
     call_id: String,
-    decision: oneshot::Sender<bool>,
+    decision: oneshot::Sender<Decision>,
 }
 
 #[derive(Default)]
 struct Control {
+    topic_id: String,
     cancel: CancellationToken,
     pending: Mutex<Option<Approval>>,
 }
 
 pub struct Engine {
+    waiting: Mutex<HashMap<String, dispatch::Waiting>>,
+    preferences: Arc<Store>,
     store: Arc<Store>,
     dir: PathBuf,
     python: PythonScheduler,
@@ -89,7 +101,19 @@ impl Engine {
         python: PythonScheduler,
         emit: impl Fn(&Message) + Send + Sync + 'static,
     ) -> Arc<Self> {
+        Self::with_preferences(store.clone(), store, dir, python, emit)
+    }
+
+    pub fn with_preferences(
+        store: Arc<Store>,
+        preferences: Arc<Store>,
+        dir: PathBuf,
+        python: PythonScheduler,
+        emit: impl Fn(&Message) + Send + Sync + 'static,
+    ) -> Arc<Self> {
         Arc::new(Self {
+            waiting: Mutex::default(),
+            preferences,
             store,
             dir,
             python,
@@ -175,7 +199,7 @@ impl Engine {
         }
         self.store.begin(Some(&question), &answers)?;
         for answer in answers {
-            self.launch(answer, false)?;
+            self.launch(answer, false, None)?;
         }
         Ok(())
     }
@@ -193,7 +217,7 @@ impl Engine {
             None,
         );
         self.store.begin(None, std::slice::from_ref(&answer))?;
-        self.launch(answer, false)
+        self.launch(answer, false, None)
     }
 
     fn finished_answer(&self, message_id: &str) -> Result<Message, String> {
@@ -226,12 +250,21 @@ impl Engine {
         answer.status = Status::Streaming;
         answer.attempt_id = id();
         answer.error = None;
+        timing::begin(&mut answer, true);
         self.store.save(&mut answer)?;
-        self.launch(answer, true)
+        self.launch(answer, true, None)
     }
 
-    fn launch(self: &Arc<Self>, mut answer: Message, continuation: bool) -> Result<(), String> {
-        let control = Arc::new(Control::default());
+    fn launch(
+        self: &Arc<Self>,
+        mut answer: Message,
+        continuation: bool,
+        history: Option<stream::PreparedHistory>,
+    ) -> Result<(), String> {
+        let control = Arc::new(Control {
+            topic_id: answer.topic_id.clone(),
+            ..Default::default()
+        });
         let engine = self.clone();
         {
             let mut jobs = self.active.lock().unwrap();
@@ -240,9 +273,15 @@ impl Engine {
             }
             jobs.insert(answer.id.clone(), control.clone());
         }
+        if !continuation {
+            timing::begin(&mut answer, false);
+        }
         (self.emit)(&answer);
         tokio::spawn(async move {
-            let result = engine.run(&mut answer, &control, continuation).await;
+            let result = engine
+                .run(&mut answer, &control, continuation, history)
+                .await;
+            timing::complete(&mut answer);
             if control.cancel.is_cancelled() {
                 answer.status = Status::Stopped;
                 answer.error = None;
@@ -255,16 +294,30 @@ impl Engine {
                 answer.status = Status::Complete;
                 answer.error = None;
             }
-            let mut jobs = engine.active.lock().unwrap();
-            jobs.remove(&answer.id);
             answer.sequence += 1;
             if let Err(error) = engine.store.save(&mut answer) {
                 answer.status = Status::Error;
                 answer.error = Some(format!("进度未能保存。{error}"));
             }
-            drop(jobs);
-            (engine.emit)(&answer);
+            engine.settled(&answer);
         });
+        Ok(())
+    }
+
+    /// Dispose of the temporary topic in the same critical section as new admissions.
+    pub fn discard_temporary(&self, topic_id: &str) -> Result<(), String> {
+        let mut waiting = self.waiting.lock().unwrap();
+        self.store.discard_temporary_topic(topic_id)?;
+        waiting.remove(topic_id);
+        for job in self
+            .active
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|job| job.topic_id == topic_id)
+        {
+            job.cancel.cancel();
+        }
         Ok(())
     }
 
@@ -275,6 +328,23 @@ impl Engine {
     }
 
     pub fn decide(&self, message_id: &str, call_id: &str, allow: bool) -> Result<(), String> {
+        self.respond(message_id, call_id, allow, None, None)
+    }
+
+    pub fn respond(
+        &self,
+        message_id: &str,
+        call_id: &str,
+        allow: bool,
+        reason: Option<String>,
+        updated_input: Option<serde_json::Value>,
+    ) -> Result<(), String> {
+        if updated_input
+            .as_ref()
+            .is_some_and(|v| !allow || !v.is_object())
+        {
+            return Err("审批参数必须是有效的对象".into());
+        }
         let job = self
             .active
             .lock()
@@ -290,7 +360,11 @@ impl Engine {
             .ok_or("这次审批已失效")?;
         approval
             .decision
-            .send(allow)
+            .send(Decision {
+                allow,
+                reason,
+                updated_input,
+            })
             .map_err(|_| "工具请求已取消".to_owned())
     }
 

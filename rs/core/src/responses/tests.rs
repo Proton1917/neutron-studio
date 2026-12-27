@@ -130,7 +130,7 @@ async fn capture_reply(
         io.get_mut()
             .write_all(
                 format!(
-                    "HTTP/1.1 {status} Reply\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",
+                    "HTTP/1.1 {status} Reply\r\nConnection: close\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",
                     body.len()
                 )
                 .as_bytes(),

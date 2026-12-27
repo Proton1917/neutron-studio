@@ -17,6 +17,7 @@ struct Cursor {
     parts: usize,
     bytes: usize,
     thinking: bool,
+    thought_started_at: Option<i64>,
     usage: Usage,
 }
 
@@ -44,10 +45,15 @@ impl Feed {
             Segment::Thinking { text } => (text, true),
             _ => return None,
         };
+        let thought_started_at = m
+            .timings
+            .as_ref()
+            .and_then(|t| t.thinking.last()?.started_at);
         let can_append = last.as_ref().is_some_and(|prev| {
             prev.attempt == m.attempt_id
                 && prev.parts == m.segments.len()
                 && prev.thinking == thinking
+                && prev.thought_started_at == thought_started_at
                 && prev.usage == m.usage
                 && prev.bytes < text.len()
                 && prev.sequence < m.sequence
@@ -60,6 +66,7 @@ impl Feed {
                 parts: m.segments.len(),
                 bytes: text.len(),
                 thinking,
+                thought_started_at,
                 usage: m.usage,
             },
         );
@@ -97,6 +104,39 @@ pub fn resync_answer(feed: State<'_, Arc<Feed>>, message_id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resumed_thinking_sends_the_new_start_even_when_text_is_appended() {
+        let wire = Feed::default();
+        let mut m = Message {
+            id: "a".into(),
+            status: Status::Streaming,
+            segments: vec![Segment::Thinking {
+                text: "第一段".into(),
+            }],
+            timings: Some(Default::default()),
+            ..Default::default()
+        };
+        assert!(wire.append(&m).is_none());
+        m.timings
+            .as_mut()
+            .unwrap()
+            .thinking
+            .push(neutron_core::model::ThoughtTiming {
+                started_at: Some(1700000000100),
+                duration_ms: Some(1250),
+            });
+        m.sequence += 1;
+        m.segments[0] = Segment::Thinking {
+            text: "第一段，继续".into(),
+        };
+        assert!(wire.append(&m).is_none());
+        let frame = serde_json::to_value(Update::from(&m)).unwrap();
+        assert_eq!(
+            frame["timings"]["thinking"][0]["startedAt"],
+            1700000000100i64
+        );
+    }
+
     #[test]
     fn text_is_incremental_and_never_crosses_tools_attempts_or_terminal_states() {
         let wire = Feed::default();

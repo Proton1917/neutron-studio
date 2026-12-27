@@ -94,6 +94,17 @@ fn turn_tokens(turn: &Turn, protocol: Protocol, count: impl Fn(&str) -> u64 + Co
     tokens
 }
 
+pub fn estimate_turns(turns: &[Turn], protocol: Protocol) -> u64 {
+    turns
+        .iter()
+        .map(|turn| {
+            turn_tokens(turn, protocol, |text| {
+                estimate(text, protocol == Protocol::Anthropic, u64::MAX)
+            })
+        })
+        .sum()
+}
+
 fn excerpt(text: &str, bytes: usize) -> String {
     if text.len() <= bytes {
         return text.into();

@@ -1,5 +1,7 @@
 //! One provider request per attempt. The caller owns retry policy and protocol completion.
+mod bypass;
 mod diagnostic;
+pub(crate) mod pool;
 mod sse;
 #[cfg(test)]
 mod tests;
@@ -81,7 +83,7 @@ impl TransportError {
     }
 
     // reqwest errors can contain the full URL, including query credentials.
-    fn network(error: reqwest::Error) -> Self {
+    pub fn network(error: reqwest::Error) -> Self {
         if error.is_builder() {
             Self::Request
         } else if error.is_timeout() {
@@ -102,7 +104,7 @@ impl TransportError {
     }
 }
 
-pub(crate) fn proxy(address: &str) -> Result<Proxy, TransportError> {
+pub(crate) fn proxy(address: &str) -> Result<Url, TransportError> {
     let (_, authority) = address.split_once("://").ok_or(TransportError::Proxy)?;
     // URL parsing normally strips controls and collapses "/path/.." to "/".
     if address.contains(|c: char| c.is_control() || c.is_whitespace())
@@ -126,22 +128,55 @@ pub(crate) fn proxy(address: &str) -> Result<Proxy, TransportError> {
     {
         return Err(TransportError::Proxy);
     }
-    Proxy::all(url).map_err(|_| TransportError::Proxy)
+    Ok(url)
 }
 
 /// None uses the system proxy, an empty string selects direct mode.
 pub fn client(address: Option<&str>) -> Result<Client, TransportError> {
-    let builder = Client::builder()
-        .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(120 * 60))
-        .redirect(redirect::Policy::none())
-        .retry(retry::never());
-    let builder = match address {
-        None => builder,
-        Some("") => builder.no_proxy(),
-        Some(address) => builder.proxy(proxy(address)?),
+    configured_client(address, "")
+}
+
+/// Report the route for this target. A system proxy can choose its route at connection time.
+pub fn client_for(
+    address: Option<&str>,
+    bypass_rules: &str,
+    target: &str,
+) -> Result<(Client, &'static str), TransportError> {
+    let target = Url::parse(target).map_err(|_| TransportError::Request)?;
+    if !matches!(target.scheme(), "http" | "https") || !target.has_host() {
+        return Err(TransportError::Request);
+    }
+    let route = match address {
+        None => "fallback",
+        Some("") => "direct",
+        Some(_) if bypass::matches(bypass_rules, &target) => "bypassed",
+        Some(_) => "proxy",
     };
-    builder.build().map_err(|_| TransportError::Client)
+    Ok((configured_client(address, bypass_rules)?, route))
+}
+
+fn configured_client(address: Option<&str>, bypass_rules: &str) -> Result<Client, TransportError> {
+    static CLIENTS: pool::Pool<(Option<String>, String)> = pool::Pool::new();
+    let key = (address.map(str::to_owned), bypass_rules.to_owned());
+    CLIENTS.get(key, || {
+        let builder = Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .read_timeout(Duration::from_secs(120 * 60))
+            .redirect(redirect::Policy::none())
+            .retry(retry::never());
+        let builder = match address {
+            None => builder,
+            Some("") => builder.no_proxy(),
+            Some(address) => {
+                let endpoint = proxy(address)?;
+                let rules = bypass_rules.to_owned();
+                builder.proxy(Proxy::custom(move |target| {
+                    (!bypass::matches(&rules, target)).then(|| endpoint.clone())
+                }))
+            }
+        };
+        builder.build().map_err(|_| TransportError::Client)
+    })
 }
 
 /// Delivers complete frames, including terminal and provider error frames, in wire order.

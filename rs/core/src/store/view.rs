@@ -45,8 +45,11 @@ impl<'de> Visitor<'de> for Preview {
             let value = match key {
                 "id" | "topicId" | "parentId" | "role" | "createdAt" | "revision" | "attemptId"
                 | "sequence" | "groupId" | "model" | "status" | "usage" | "remainingRounds"
-                | "awaitingInput" => input.next_value()?,
-                "segments" | "roundUsage" | "finishReason" | "error" if self.selected => {
+                | "contextBoundary" | "awaitingInput" => input.next_value()?,
+                "segments" | "roundUsage" | "finishReason" | "error" | "translations"
+                | "timings"
+                    if self.selected =>
+                {
                     input.next_value()?
                 }
                 "attachments" if self.selected => {
@@ -76,7 +79,7 @@ impl<'de> Visitor<'de> for Preview {
     }
 }
 
-fn project(row: &rusqlite::Row<'_>, selected: bool) -> DbResult<Value> {
+pub(super) fn project(row: &rusqlite::Row<'_>, selected: bool) -> DbResult<Value> {
     let payload = row.get_ref(0)?.as_bytes().map_err(rusqlite::Error::from)?;
     Ok(serde_json::Deserializer::from_slice(payload).deserialize_map(Preview { selected })?)
 }
@@ -129,6 +132,9 @@ fn topic_view(db: &Connection, topic_id: &str) -> DbResult<Vec<Value>> {
 pub struct BranchNode {
     pub id: String,
     pub parent_id: Option<String>,
+    pub group_id: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub context_boundary: bool,
     pub role: Role,
     pub status: Status,
     pub created_at: i64,
@@ -143,6 +149,9 @@ pub struct BranchNode {
 struct OutlineRow<'a> {
     id: String,
     parent_id: Option<String>,
+    group_id: Option<String>,
+    #[serde(default)]
+    context_boundary: bool,
     role: Role,
     status: Status,
     created_at: i64,
@@ -166,12 +175,12 @@ struct Part<'a> {
     text: Cow<'a, str>,
 }
 
-fn branch_node(payload: &[u8]) -> DbResult<BranchNode> {
+pub(super) fn branch_node(payload: &[u8]) -> DbResult<BranchNode> {
     let row: OutlineRow = serde_json::from_slice(payload)?;
     let text = row
         .segments
         .iter()
-        .filter(|part| part.kind == "text")
+        .filter(|part| matches!(part.kind, "text" | "notice"))
         .map(|part| part.text.trim())
         .find(|part| !part.is_empty())
         .or_else(|| row.error.as_deref().map(str::trim))
@@ -190,6 +199,8 @@ fn branch_node(payload: &[u8]) -> DbResult<BranchNode> {
     Ok(BranchNode {
         id: row.id,
         parent_id: row.parent_id,
+        group_id: row.group_id,
+        context_boundary: row.context_boundary,
         role: row.role,
         status: row.status,
         created_at: row.created_at,
@@ -245,6 +256,44 @@ impl Store {
             }
             tx.commit()?;
             Ok(result)
+        })
+    }
+
+    pub fn reservation_view(
+        &self,
+        question_id: &str,
+        answer_ids: &[String],
+    ) -> Result<Vec<Value>, String> {
+        self.read(|db| {
+            let snapshot = db.unchecked_transaction()?;
+            let mut result = Vec::with_capacity(answer_ids.len() + 1);
+            {
+                let mut stmt =
+                    snapshot.prepare_cached("SELECT payload FROM message WHERE id=?1")?;
+                for id in std::iter::once(question_id).chain(answer_ids.iter().map(String::as_str))
+                {
+                    let mut rows = stmt.query([id])?;
+                    let row = rows.next()?.ok_or(Invalid("找不到刚保存的消息"))?;
+                    result.push(project(row, true)?);
+                }
+            }
+            snapshot.commit()?;
+            Ok(result)
+        })
+    }
+
+    /// The original renderer fetches historical rows by page. Only live jobs need reattachment.
+    pub fn live_answers(&self, topic_id: &str) -> Result<Vec<Value>, String> {
+        self.read(|db|{
+            let mut query=db.prepare_cached(
+                "SELECT payload FROM message WHERE topic_id=?1 AND status IN ('streaming','approval','running') ORDER BY rowid"
+            )?;
+            let mut rows=query.query([topic_id])?;
+            let mut active=Vec::new();
+            while let Some(row)=rows.next()? {
+                active.push(project(row,true)?);
+            }
+            Ok(active)
         })
     }
 

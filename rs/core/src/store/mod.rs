@@ -7,8 +7,13 @@ use std::{
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 mod branches;
+mod data_api;
+mod files;
 mod library;
+pub mod library_bridge;
 mod messages;
+mod queue;
+mod records;
 mod search;
 mod view;
 use messages::recover_interrupted;
@@ -19,7 +24,12 @@ pub use view::BranchNode;
 mod tests;
 
 const APP_ID: i64 = 0x4e535253; // NSRS
-const MIGRATIONS: &[&str] = &[include_str!("001.sql"), include_str!("002.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("001.sql"),
+    include_str!("002.sql"),
+    include_str!("003.sql"),
+    include_str!("004.sql"),
+];
 
 pub struct Store {
     // File-backed WAL readers see a committed snapshot without delaying checkpoints.
@@ -79,6 +89,7 @@ impl Store {
         )?;
         migrate(&mut connection)?;
         connection.execute_batch("PRAGMA journal_mode=WAL;")?;
+        library_bridge::track_library(&connection)?;
         transact(&mut connection, recover_interrupted)?;
         let reader = if lease.is_some() {
             let db = Connection::open_with_flags(

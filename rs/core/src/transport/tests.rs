@@ -187,10 +187,112 @@ async fn real_http_chunks_preserve_chinese_math_arguments_and_finish() {
 }
 
 #[tokio::test]
+async fn custom_proxy_uses_the_last_matching_rule_for_each_request() {
+    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = format!("http://{}", gateway.local_addr().unwrap());
+    let target = format!("http://{}", origin.local_addr().unwrap());
+    let url = format!("{target}/chat");
+    let exceptions = format!("<-loopback>; {target}");
+    let wrong_scheme = exceptions.replace("http:", "https:");
+    for (rules, expected) in [
+        ("", "bypassed"),
+        ("127.0.0.1,<-loopback>", "proxy"),
+        (&exceptions, "bypassed"),
+        (&wrong_scheme, "proxy"),
+    ] {
+        let (client, route) = client_for(Some(&proxy), rules, &url).unwrap();
+        assert_eq!(route, expected);
+        let accept = async {
+            let (socket, proxied) = tokio::select! {
+                result = origin.accept() => (result.unwrap().0, false),
+                result = gateway.accept() => (result.unwrap().0, true),
+            };
+            assert_eq!(proxied, expected == "proxy", "{rules}");
+            let (mut socket, head) = read_request(socket).await;
+            let path = if proxied { &url } else { "/chat" };
+            assert!(head.starts_with(&format!("POST {path} HTTP/1.1\r\n")));
+            socket.write_all(HEAD).await.unwrap();
+            socket
+                .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+                .await
+                .unwrap();
+        };
+        let mut terminal = false;
+        let send = stream(
+            &client,
+            request(url.clone()),
+            CancellationToken::new(),
+            |frame| {
+                terminal = frame.is_terminal();
+                Ok(())
+            },
+        );
+        let (_, result) = timeout(Duration::from_secs(5), async { tokio::join!(accept, send) })
+            .await
+            .unwrap();
+        result.unwrap();
+        assert!(terminal);
+    }
+}
+
+#[test]
+fn custom_proxy_matches_the_renderer_host_port_and_address_rules() {
+    for (rules, target, expected) in [
+        ("api.example", "http://other.api.example/", false),
+        ("*.example", "https://example/", true),
+        (".example", "https://notexample/", false),
+        ("HTTPS://*.example:443", "https://dev.api.example./", true),
+        ("https://*.example:443", "https://api.example:8443/", false),
+        ("https://x.*.y.test:99", "https://x.api.y.test:99/", true),
+        ("x.*.y.test", "https://x.api.y.test.more/", false),
+        ("", "http://app.localhost./", true),
+        ("", "http://localhost6.localdomain6/", true),
+        ("<-loopback>", "http://localhost6/", false),
+        ("localhost6,<-loopback>", "http://localhost6/", true),
+        ("*,<-LOOPBACK>", "http://[::ffff:7f00:2]/", false),
+        ("<-loopback>,<local>", "http://[::1]/", true),
+        ("<-loopback>,<local>", "http://app.localhost/", false),
+        ("", "http://169.254.3.4/", true),
+        ("", "http://[fe80::1]/", true),
+        ("", "http://[::ffff:127.0.0.2]/", true),
+        ("", "http://[::ffff:8.8.8.8]/", false),
+        ("10.*", "http://10.2.3.4/", true),
+        ("10.*", "http://110.2.3.4/", false),
+        ("10.*", "http://10.other/", false),
+        ("10.1.2.3*", "http://10.1.2.3/", false),
+        ("10.1.2.3*", "http://10.1.2.34/", true),
+        ("10.1", "http://10.0.0.1/", true),
+        ("10.0/8", "http://10.2.3.4/", true),
+        ("192.168.0.0/16", "http://192.168.1.55/", true),
+        ("192.168.0.0/16", "http://192.167.1.55/", false),
+        ("10.1.2.3/33", "http://10.1.2.3/", false),
+        ("[2001:db8::]/32", "http://[2001:db8:1::2]/", true),
+        ("2001:db8::/32", "http://[2001:db9::1]/", false),
+        ("0:0:0:0:0:0:0:2", "http://[::2]:8080/", true),
+        ("[::2]:8080", "http://[::2]/", false),
+        ("[::2]:8080", "http://[::2]:8080/", true),
+        ("::2:8080", "http://[::2]:8080/", false),
+    ] {
+        assert_eq!(
+            bypass::matches(rules, &Url::parse(target).unwrap()),
+            expected,
+            "{rules} {target}"
+        );
+    }
+    let target = "http://localhost/";
+    assert_eq!(client_for(Some(""), "*", target).unwrap().1, "direct");
+    assert_eq!(
+        client_for(Some("bad-address"), "*", target).unwrap_err(),
+        TransportError::Proxy
+    );
+}
+
+#[tokio::test]
 async fn explicit_proxy_is_used_and_redirects_do_not_replay_credentials() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = format!("http://{}", listener.local_addr().unwrap());
-    let client = client(Some(&proxy)).unwrap();
+    let client = configured_client(Some(&proxy), "<-loopback>").unwrap();
     let server = async {
         let (mut socket, head) = read_request(listener.accept().await.unwrap().0).await;
         assert!(head.starts_with("POST http://127.0.0.1:1/chat HTTP/1.1\r\n"));
@@ -329,7 +431,7 @@ async fn chat_decoder_distinguishes_length_errors_and_missing_finish_over_http()
 async fn socks5h_delegates_resolution_and_does_not_wait_for_eof_after_done() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = format!("socks5h://{}", listener.local_addr().unwrap());
-    let client = client(Some(&proxy)).unwrap();
+    let client = configured_client(Some(&proxy), "<-loopback>").unwrap();
     let server = async {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut greeting = [0; 3];
@@ -374,7 +476,8 @@ async fn socks5h_delegates_resolution_and_does_not_wait_for_eof_after_done() {
 #[tokio::test]
 async fn https_proxy_auth_failure_is_actionable_and_never_sends_provider_auth() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client = client(Some(&format!("http://{}", listener.local_addr().unwrap()))).unwrap();
+    let proxy = format!("http://{}", listener.local_addr().unwrap());
+    let client = configured_client(Some(&proxy), "<-loopback>").unwrap();
     let server = async {
         let mut socket = BufReader::new(listener.accept().await.unwrap().0);
         let mut head = String::new();

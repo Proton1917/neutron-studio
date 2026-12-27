@@ -6,10 +6,10 @@ use serde_json::json;
 use std::{fs, path::PathBuf, thread};
 use uuid::Uuid;
 
-struct Profile(PathBuf);
+pub(super) struct Profile(PathBuf);
 
 impl Profile {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.context/tmp")
             .join(format!("store-{}", Uuid::new_v4()));
@@ -21,7 +21,7 @@ impl Profile {
         self.0.join("test.sqlite")
     }
 
-    fn open(&self) -> Store {
+    pub(super) fn open(&self) -> Store {
         Store::open(&self.path()).unwrap()
     }
 }
@@ -139,7 +139,11 @@ fn invalid_turn_rolls_back_question_all_answers_and_selection() {
     );
     assert!(store.messages("default").unwrap().is_empty());
     assert_eq!(store.selected_topic().unwrap().as_ref(), Some(&topic.id));
+    assert!(!store.message_in_topic("q", "default").unwrap());
     store.begin(Some(&q), &[answer(&q, "a")]).unwrap();
+    assert!(store.message_in_topic("q", "default").unwrap());
+    assert!(store.message_in_topic("a", "default").unwrap());
+    assert!(!store.message_in_topic("a", &topic.id).unwrap());
     let cross = question(&topic.id, "cross", Some("a"));
     assert!(store.begin(Some(&cross), &[answer(&cross, "b")]).is_err());
     assert!(store.select_branch(&topic.id, "a").is_err());
@@ -1045,4 +1049,66 @@ fn streamed_history_keeps_attachments_tools_and_the_selected_branch_without_priv
     assert_eq!(other[1].results[0].content, "120");
     assert!(db.history("missing", &model).is_err());
     assert!(db.history("pro", &model).is_err());
+}
+
+#[test]
+fn composer_limit_keeps_prompts_and_context_resets_do_not_delete_prior_turns() {
+    let store = Store::open(Path::new(":memory:")).unwrap();
+    let model = ModelConfig::default();
+    let first = question("default", "one", None);
+    let mut response = answer(&first, "reply");
+    response.segments.push(Segment::Text { text: "7".into() });
+    store.begin(Some(&first), &[response]).unwrap();
+    let second = question("default", "two", Some("reply"));
+    store
+        .begin(Some(&second), &[answer(&second, "two-answer")])
+        .unwrap();
+    assert_eq!(
+        store
+            .history_window("two", &model, Some(1), true)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .history_window("two", &model, Some(2), true)
+            .unwrap()
+            .len(),
+        3
+    );
+    let mut reset = question("default", "reset", Some("two-answer"));
+    reset.context_boundary = true;
+    reset.segments.clear();
+    store
+        .begin(Some(&reset), &[answer(&reset, "reset-a")])
+        .unwrap();
+    let third = question("default", "three", Some("reset"));
+    store
+        .begin(Some(&third), &[answer(&third, "three-answer")])
+        .unwrap();
+    assert_eq!(store.history("three", &model).unwrap().len(), 1);
+    assert_eq!(store.path("three").unwrap().len(), 6);
+    assert_eq!(store.message("reply").unwrap().text(), "7");
+}
+
+#[test]
+fn reattaching_a_topic_transfers_only_live_answers_even_on_a_hidden_branch() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    let q = question("default", "q", None);
+    let mut a = answer(&q, "live");
+    a.status = Status::Approval;
+    a.system = "private prompt".into();
+    a.segments.push(Segment::Thinking {
+        text: "running".into(),
+    });
+    db.begin(Some(&q), std::slice::from_ref(&a)).unwrap();
+    db.begin(None, &[answer(&q, "other")]).unwrap();
+    let visible = db.live_answers("default").unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0]["segments"][0]["text"], "running");
+    assert!(visible[0].get("system").is_none());
+    a.status = Status::Stopped;
+    db.save(&mut a).unwrap();
+    assert!(db.live_answers("default").unwrap().is_empty());
 }

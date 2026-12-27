@@ -71,18 +71,25 @@ async fn stdio_pagination_visibility_parameters_and_progress() {
     assert_eq!(server.tools[0].name, "gcd");
     assert_eq!(catalog[0].parameters["required"], json!(["a", "b"]));
     assert_eq!(server.resources[0].name, "运算次数");
+    assert!(Uuid::parse_str(server.id.as_deref().unwrap()).is_ok());
+    assert_eq!(server.version.as_deref(), Some("1.0.0"));
     let mut previous = serde_json::to_value(&server).unwrap();
+    previous.as_object_mut().unwrap().remove("id");
+    previous.as_object_mut().unwrap().remove("version");
     assert_eq!(previous["resources"][0]["mimeType"], "application/json");
     previous["resources"][0]
         .as_object_mut()
         .unwrap()
         .remove("mimeType");
     let prior: Server = serde_json::from_value(previous).unwrap();
+    assert_eq!(prior.id, None);
+    assert_eq!(prior.version, None);
     assert_eq!(prior.resources[0].mime_type, None);
     let preview = read_preview(&prior, "math://stats".into(), CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(preview.mime_type.as_deref(), Some("application/json"));
+    assert!(!preview.is_binary);
     assert_eq!(
         serde_json::from_str::<Value>(&preview.text).unwrap()["calls"],
         0
@@ -145,7 +152,7 @@ async fn streamable_http_reject_before_dispatch_then_approve_once() {
 
 #[tokio::test]
 async fn streamable_http_sends_cancel_on_stop_and_explicit_timeout_then_recovers() {
-    let (mut process, mut server) = http_server().await;
+    let (mut process, server) = http_server().await;
     let stop = CancellationToken::new();
     let slow = gcd(&server, 5.0);
     let stopped = call(
@@ -159,10 +166,11 @@ async fn streamable_http_sends_cancel_on_stop_and_explicit_timeout_then_recovers
     .unwrap_err();
     assert!(stopped.contains("取消"));
     assert_eq!(counters(&server).await["cancelled"], 1);
-    server.config.timeout_secs = 1;
+    let mut deadline = server.clone();
+    deadline.config.timeout_secs = 1;
     let start = std::time::Instant::now();
     let expired = call_outcome(
-        std::slice::from_ref(&server),
+        std::slice::from_ref(&deadline),
         &slow,
         true,
         CancellationToken::new(),
@@ -417,4 +425,135 @@ for line in sys.stdin:
         .await
         .unwrap();
     assert!(status.stdout.is_empty());
+}
+
+#[tokio::test]
+async fn prompt_arguments_and_resource_templates_use_actual_stdio_catalog() {
+    let service = r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request: continue
+    method = request["method"]
+    if method == "initialize":
+        result = {"protocolVersion": "2025-03-26", "serverInfo": {"name":"math","version":"2"},
+                  "instructions":"使用整数", "capabilities":{"prompts":{}, "resources":{}}}
+    elif method == "resources/list":
+        result = {"resources":[]}
+    elif method == "resources/templates/list":
+        result = {"resourceTemplates":[{"name":"整数","uriTemplate":"math://number/{n}","mimeType":"text/plain"}]}
+    elif method == "prompts/list":
+        result = {"prompts":[{"name":"square","arguments":[{"name":"n","required":True}]}]}
+    elif method == "prompts/get":
+        assert request["params"]["name"] == "square"
+        value = int(request["params"]["arguments"]["n"])
+        result = {"messages":[{"role":"user","content":{"type":"text","text":f"求 {value} 的平方。"}}]}
+    else: raise SystemExit(1)
+    print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
+"#;
+    let mut server = discover(
+        config(Endpoint::Stdio {
+            command: "/usr/bin/python3".into(),
+            args: vec!["-B".into(), "-c".into(), service.into()],
+        }),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.instructions.as_deref(), Some("使用整数"));
+    let prompts = catalog_query(&server, CatalogQuery::Prompts, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(prompts[0]["arguments"][0]["required"], true);
+    let templates = catalog_query(&server, CatalogQuery::Templates, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(templates[0]["uriTemplate"], "math://number/{n}");
+    let request =
+        serde_json::from_value(json!({"kind":"prompt","name":"square","args":{"n":"12"}})).unwrap();
+    let prompt = catalog_query(&server, request, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(prompt["messages"][0]["content"]["text"], "求 12 的平方。");
+    server.enabled = false;
+    assert!(
+        catalog_query(&server, CatalogQuery::Prompts, CancellationToken::new())
+            .await
+            .unwrap_err()
+            .contains("停用")
+    );
+}
+
+#[tokio::test]
+async fn explicit_consent_is_scoped_to_the_exact_server_and_tool_definition() {
+    let (mut process, mut server) = http_server().await;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.context")
+        .join(format!("mcp-permissions-{}", Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let alias = server.tools[0].alias.clone();
+    save(&dir, &[server.clone()]).unwrap();
+    assert!(!load(&dir).unwrap()[0].tools[0].allows_automatic());
+    server.tools[0].auto_approve = true;
+    assert!(save(&dir, &[server.clone()]).is_err());
+    assert!(save_permissions(&dir, &[server.clone()], Some("stale")).is_err());
+    save_permissions(&dir, &[server.clone()], Some(&alias)).unwrap();
+    server.config.name = "公开算术".into();
+    save(&dir, &[server.clone()]).unwrap();
+    assert!(load(&dir).unwrap()[0].tools[0].allows_automatic());
+    for field in ["url", "description", "schema", "rules", "id", "enabled"] {
+        let mut changed = server.clone();
+        match field {
+            "url" => {
+                if let Endpoint::Http { url } = &mut changed.config.endpoint {
+                    url.push_str("/other")
+                }
+            }
+            "description" => changed.tools[0].description.push_str("（有变更）"),
+            "schema" => changed.tools[0].parameters["required"] = json!(["a", "b", "delay"]),
+            "rules" => changed.tools[0].policy = None,
+            "id" => changed.id = Some(Uuid::new_v4().to_string()),
+            _ => changed.enabled = false,
+        }
+        assert!(save(&dir, &[changed]).is_err(), "{field}");
+    }
+    let mut unexpected = server.clone();
+    unexpected.tools[0].policy = Some(json!({"annotations":{"readOnlyHint":true}}));
+    let result = call(
+        &[unexpected],
+        &gcd(&server, 0.),
+        true,
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await;
+    assert!(result.unwrap_err().contains("工具已变更"));
+    let blocked = call_checked(
+        std::slice::from_ref(&server),
+        &gcd(&server, 0.),
+        CancellationToken::new(),
+        |_, _| Err("已撤销".into()),
+        |_| {},
+    )
+    .await;
+    assert!(matches!(blocked, Err(CallError::Failed(reason)) if reason=="已撤销"));
+    assert_eq!(counters(&server).await["calls"], 0);
+    assert_eq!(
+        call(
+            &load(&dir).unwrap(),
+            &gcd(&server, 0.),
+            true,
+            CancellationToken::new(),
+            |_| {}
+        )
+        .await
+        .unwrap(),
+        "36"
+    );
+    assert_eq!(counters(&server).await["calls"], 1);
+    server.tools[0].auto_approve = false;
+    save(&dir, &[server]).unwrap();
+    assert!(!load(&dir).unwrap()[0].tools[0].allows_automatic());
+    process.kill().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -3,16 +3,55 @@ mod attachments;
 mod branches;
 mod commands;
 mod desktop;
+mod export;
+mod files;
 mod legacy;
 mod library;
 mod mcp;
+mod model_bridge;
+mod notifications;
+mod painting;
 mod python;
+mod records;
 mod settings;
+mod sharing;
 mod updates;
+mod utility;
 
 use neutron_core::{engine::Engine, python::PythonScheduler, store::Store};
 use std::{path::PathBuf, sync::Arc};
 use tauri::{AppHandle, Manager};
+
+pub(crate) struct Temporary {
+    pub store: Arc<Store>,
+    pub engine: Arc<Engine>,
+}
+
+impl Temporary {
+    fn owns(&self, topic_id: &str) -> bool {
+        topic_id != "default" && self.store.topic(topic_id).is_ok()
+    }
+}
+
+pub(crate) fn store_for<'a>(
+    db: &'a Arc<Store>,
+    temp: &'a Temporary,
+    topic_id: &str,
+) -> &'a Arc<Store> {
+    if temp.owns(topic_id) { &temp.store } else { db }
+}
+
+pub(crate) fn store_for_message<'a>(
+    db: &'a Arc<Store>,
+    temp: &'a Temporary,
+    message_id: &str,
+) -> &'a Arc<Store> {
+    if temp.store.contains_message(message_id) {
+        &temp.store
+    } else {
+        db
+    }
+}
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(raw) = std::env::var_os("NEUTRON_RS_DATA_DIR") {
@@ -28,6 +67,10 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 pub fn run() {
+    application(true).run(|_, _| {});
+}
+
+pub fn application(visible: bool) -> tauri::App {
     let mut context = tauri::generate_context!();
     let isolated = std::env::var_os("NEUTRON_RS_DATA_DIR").is_some();
     let background =
@@ -39,13 +82,18 @@ pub fn run() {
         ]);
         window.incognito = isolated;
         if background {
+            window.visible = visible;
             window.focus = false;
             window.always_on_bottom = true;
         }
     }
     let builder =
         desktop::configure(tauri::Builder::default().activate_ignoring_other_apps(!background));
+    let builder = files::configure(builder);
     let built = builder
+        .manage(export::ExportAccess::default())
+        .manage(painting::PaintingRequests::default())
+        .manage(utility::UtilityRequests::default())
         .setup(|app| {
             let dir = data_dir(app.handle())?;
             std::fs::create_dir_all(&dir)?;
@@ -54,8 +102,14 @@ pub fn run() {
             let handle = app.handle().clone();
             let feed = Arc::new(updates::Feed::default());
             app.manage(feed.clone());
-            let engine = Engine::new(db.clone(), dir, python.clone(), move |message| {
-                feed.publish(&handle, message);
+            let session = Arc::new(Store::open(std::path::Path::new(":memory:"))?);
+            let emit = move |message: &neutron_core::model::Message| feed.publish(&handle, message);
+            let engine = Engine::new(db.clone(), dir.clone(), python.clone(), emit.clone());
+            let ephemeral =
+                Engine::with_preferences(session.clone(), db.clone(), dir, python.clone(), emit);
+            app.manage(Temporary {
+                store: session,
+                engine: ephemeral,
             });
             app.manage(db);
             app.manage(python);
@@ -63,31 +117,52 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            sharing::sharing_write,
+            export::export_action,
+            notifications::show_notification,
+            painting::painting_generate,
+            painting::painting_abort,
+            utility::utility_text,
+            utility::utility_abort,
+            model_bridge::list_provider_models,
+            model_bridge::check_provider_model,
+            model_bridge::test_proxy_connection,
+            desktop::desktop_info,
+            desktop::desktop_window,
+            desktop::desktop_open,
+            desktop::desktop_popup,
+            files::file_attachment,
+            files::file_index,
+            files::file_item,
+            files::file_save,
+            files::file_open,
+            mcp::mcp_tool_result,
+            mcp::mcp_prompt,
+            library::temporary_topic,
+            library::library_stats,
+            records::read_records,
+            records::patch_records,
+            appearance::apply_window_appearance,
+            branches::message_data,
+            branches::usage_records,
+            settings::provider_keys,
+            settings::update_provider_keys,
             branches::branch_action,
-            branches::branch_outline,
-            branches::search_preview,
             commands::messages,
             updates::resync_answer,
-            commands::send,
+            commands::chat_send,
+            commands::estimate_context,
             commands::resume,
-            commands::regenerate,
             commands::stop,
             commands::approve,
-            commands::delete_message,
-            commands::token_count,
-            commands::image,
-            appearance::get_appearance,
-            appearance::set_appearance,
             attachments::pdf_read,
             library::library_index,
             library::library_change,
             library::library_search,
             library::select_topic,
-            library::select_branch,
             settings::get_settings,
             settings::reset_invalid_settings,
             settings::save_settings,
-            settings::set_api_key,
             settings::has_api_key,
             python::python_attach,
             python::python_finish,
@@ -111,7 +186,11 @@ pub fn run() {
         }
     };
     if background {
-        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        app.set_activation_policy(if visible {
+            tauri::ActivationPolicy::Accessory
+        } else {
+            tauri::ActivationPolicy::Prohibited
+        });
     }
-    app.run(|_, _| {});
+    app
 }

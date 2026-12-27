@@ -3,7 +3,7 @@ use crate::model::{Assistant, Topic};
 use rusqlite::{Connection, Row, params};
 use uuid::Uuid;
 
-fn assistant(row: &Row<'_>) -> rusqlite::Result<Assistant> {
+pub(super) fn assistant(row: &Row<'_>) -> rusqlite::Result<Assistant> {
     Ok(Assistant {
         id: row.get("id")?,
         name: row.get("name")?,
@@ -35,6 +35,16 @@ fn changed(rows: usize) -> DbResult<()> {
         return Err(Invalid("记录已不存在，请刷新后重试"));
     }
     Ok(())
+}
+
+pub(super) fn selected_topic(db: &Connection) -> DbResult<Option<String>> {
+    Ok(db.query_row(
+        "SELECT COALESCE(topic_id,(
+            SELECT id FROM topic ORDER BY archived,updated_at DESC,rowid DESC LIMIT 1
+         )) FROM selection",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 pub(super) fn select(db: &Connection, topic_id: &str) -> DbResult<()> {
@@ -132,15 +142,7 @@ impl Store {
     }
 
     pub fn selected_topic(&self) -> Result<Option<String>, String> {
-        self.read(|db| {
-            Ok(db.query_row(
-                "SELECT COALESCE(topic_id,(
-                    SELECT id FROM topic ORDER BY archived,updated_at DESC,rowid DESC LIMIT 1
-                 )) FROM selection",
-                [],
-                |row| row.get(0),
-            )?)
-        })
+        self.read(selected_topic)
     }
 
     pub fn select_topic(&self, topic_id: &str) -> Result<(), String> {

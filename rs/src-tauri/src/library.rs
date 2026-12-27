@@ -1,27 +1,34 @@
 use std::sync::Arc;
 
 use neutron_core::{
-    model::{Assistant, Topic},
-    store::{SearchHit, Store},
+    model::Topic,
+    store::{
+        SearchHit, Store,
+        library_bridge::{LibraryIndex, LibraryPatch},
+    },
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri::State;
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LibraryIndex {
-    assistants: Vec<Assistant>,
-    topics: Vec<Topic>,
-    topic_id: Option<String>,
-}
-
 #[tauri::command]
-pub async fn library_index(store: State<'_, Arc<Store>>) -> Result<LibraryIndex, String> {
-    Ok(LibraryIndex {
-        assistants: store.assistants()?,
-        topics: store.topics()?,
-        topic_id: store.selected_topic()?,
+pub async fn library_index(
+    store: State<'_, Arc<Store>>,
+    topic_id: Option<String>,
+    assistant_id: Option<String>,
+    revision: Option<u64>,
+    selection_only: Option<bool>,
+) -> Result<LibraryIndex, String> {
+    let store = Arc::clone(store.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        store.library_index(
+            topic_id.as_deref(),
+            assistant_id.as_deref(),
+            revision,
+            selection_only == Some(true),
+        )
     })
+    .await
+    .map_err(|_| "读取资料中断".to_owned())?
 }
 
 #[derive(Deserialize)]
@@ -31,6 +38,9 @@ pub async fn library_index(store: State<'_, Arc<Store>>) -> Result<LibraryIndex,
     rename_all_fields = "camelCase"
 )]
 pub enum Change {
+    Bridge {
+        patch: LibraryPatch,
+    },
     CreateAssistant {
         name: String,
         prompt: String,
@@ -63,6 +73,7 @@ pub enum Change {
 impl Change {
     fn apply(self, store: &Store) -> Result<Option<String>, String> {
         match self {
+            Self::Bridge { patch } => store.library_patch(patch)?,
             Self::CreateAssistant { name, prompt } => {
                 return Ok(Some(store.create_assistant_with_topic(&name, &prompt)?.id));
             }
@@ -93,19 +104,47 @@ impl Change {
 pub async fn library_change(
     store: State<'_, Arc<Store>>,
     change: Change,
-) -> Result<Option<String>, String> {
-    change.apply(&store)
+    revision: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    let store = Arc::clone(store.inner());
+    tauri::async_runtime::spawn_blocking(move || match (change, revision) {
+        (Change::Bridge { patch }, Some(base)) => store
+            .library_patch_delta(patch, Some(base))
+            .map(|delta| serde_json::json!(delta)),
+        (change, _) => change.apply(&store).map(|id| serde_json::json!(id)),
+    })
+    .await
+    .map_err(|_| "资料写入中断".to_owned())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPage {
+    topic_id: Option<String>,
+    created_at_from: i64,
+    cursor: Option<String>,
+    limit: usize,
 }
 
 #[tauri::command]
 pub async fn library_search(
     store: State<'_, Arc<Store>>,
     query: String,
+    page: Option<SearchPage>,
 ) -> Result<Vec<SearchHit>, String> {
     let store = Arc::clone(store.inner());
-    tauri::async_runtime::spawn_blocking(move || store.search(&query))
-        .await
-        .map_err(|_| "搜索任务已中断".to_string())?
+    tauri::async_runtime::spawn_blocking(move || match page {
+        Some(page) => store.search_page(
+            &query,
+            page.topic_id.as_deref(),
+            page.created_at_from,
+            page.cursor.as_deref(),
+            page.limit,
+        ),
+        None => store.search(&query),
+    })
+    .await
+    .map_err(|_| "搜索任务已中断".to_string())?
 }
 
 #[tauri::command]
@@ -114,12 +153,87 @@ pub async fn select_topic(store: State<'_, Arc<Store>>, topic_id: String) -> Res
 }
 
 #[tauri::command]
-pub async fn select_branch(
+pub async fn library_stats(
     store: State<'_, Arc<Store>>,
-    topic_id: String,
-    message_id: String,
-) -> Result<(), String> {
-    store.select_branch(&topic_id, &message_id)
+    assistant_id: String,
+    artifacts: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let store = Arc::clone(store.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        if artifacts == Some(true) {
+            store
+                .assistant_images(&assistant_id)
+                .map(serde_json::Value::Array)
+        } else {
+            store.library_stats(&assistant_id)
+        }
+    })
+    .await
+    .map_err(|_| "资料统计中断".to_owned())?
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TemporaryAction {
+    Create {
+        id: String,
+        name: String,
+        assistant_id: Option<String>,
+        created_at: i64,
+    },
+    Get {
+        id: String,
+    },
+    Delete {
+        id: String,
+    },
+    Persist {
+        id: String,
+        extras: serde_json::Value,
+    },
+}
+
+#[tauri::command]
+pub(crate) async fn temporary_topic(
+    store: State<'_, Arc<Store>>,
+    temporary: State<'_, crate::Temporary>,
+    action: TemporaryAction,
+) -> Result<Option<Topic>, String> {
+    let memory = &temporary.store;
+    match action {
+        TemporaryAction::Create {
+            id,
+            name,
+            assistant_id,
+            created_at,
+        } => {
+            let assistant = assistant_id
+                .as_deref()
+                .map(|id| store.assistant(id))
+                .transpose()?;
+            let topic = Topic {
+                id,
+                title: name,
+                assistant_id: assistant_id.unwrap_or_default(),
+                updated_at: created_at,
+                ..Default::default()
+            };
+            memory.create_temporary_topic(&topic, assistant.as_ref())?;
+            return Ok(Some(memory.topic(&topic.id)?));
+        }
+        TemporaryAction::Get { id } => return Ok(Some(memory.topic(&id)?)),
+        TemporaryAction::Delete { id } => {
+            temporary.engine.discard_temporary(&id)?;
+        }
+        TemporaryAction::Persist { id, extras } => {
+            store.persist_temporary_topic(memory, &id, &extras)?
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

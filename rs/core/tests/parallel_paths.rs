@@ -251,3 +251,6 @@ async fn pro_drop_resumes_synthesis_without_rebilling_routes_or_summary() {
     drop(app);
     assert_eq!(profile.open().store.message(&result.id).unwrap(), result);
 }
+
+#[path = "parallel_paths/renderer.rs"]
+mod renderer;

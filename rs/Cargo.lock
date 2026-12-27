@@ -1942,6 +1942,7 @@ dependencies = [
  "base64 0.22.1",
  "bpe-openai",
  "chrono",
+ "core-foundation",
  "futures-util",
  "objc2",
  "objc2-foundation",
@@ -1962,7 +1963,15 @@ dependencies = [
 name = "neutron-studio-rs"
 version = "3.0.0"
 dependencies = [
+ "base64 0.22.1",
+ "block2",
+ "libc",
  "neutron-core",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tauri",

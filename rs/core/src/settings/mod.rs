@@ -1,15 +1,17 @@
 mod keychain;
 
 use crate::model::{ModelConfig, Protocol};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
     io::{ErrorKind, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
+    sync::{LazyLock, Mutex},
 };
 use uuid::Uuid;
 
@@ -25,9 +27,9 @@ pub struct Settings {
 fn address(raw: &str) -> Result<Url, String> {
     if raw.contains('\\')
         || raw.contains(|c: char| c.is_control() || c.is_whitespace())
-        || !raw
+        || raw
             .split_once("://")
-            .is_some_and(|(_, rest)| !rest.starts_with('/'))
+            .is_none_or(|(_, rest)| rest.starts_with('/'))
     {
         return Err("请填写包含协议和主机名的完整地址".into());
     }
@@ -291,6 +293,15 @@ impl Settings {
 
 fn account(dir: &Path, model: &ModelConfig) -> Result<String, String> {
     let base = endpoint(&model.endpoint)?;
+    if let Some(scoped) = model.id.strip_prefix("rs-provider/") {
+        let (scope, model_id) = scoped.split_once('/').ok_or("供应商标识无效")?;
+        let (provider, _) = model_id.split_once("::").ok_or("供应商标识无效")?;
+        if provider.is_empty() || Uuid::parse_str(scope).is_err() {
+            return Err("供应商标识无效".into());
+        }
+        return serde_json::to_string(&(dir, model.protocol, base, provider, scope))
+            .map_err(|_| "无法定位 RS 钥匙串条目".into());
+    }
     serde_json::to_string(&(dir, model.protocol, base)).map_err(|_| "无法定位 RS 钥匙串条目".into())
 }
 
@@ -312,9 +323,178 @@ pub fn set_api_key(dir: &Path, model: &ModelConfig, key: &str) -> Result<(), Str
     keychain::update(&saved_account(dir, model)?, key)
 }
 
+const KEY_REFERENCE: &str = "RS-KEYCHAIN-";
+const KEY_BUNDLE: &str = "!rs-keys-v1!";
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderKey {
+    id: String,
+    key: String,
+    label: Option<String>,
+    is_enabled: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyView {
+    id: String,
+    key: String,
+    keychain_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    is_enabled: bool,
+}
+
+impl ProviderKey {
+    fn view(self) -> KeyView {
+        KeyView {
+            key: format!("{KEY_REFERENCE}{}", self.id),
+            keychain_only: true,
+            id: self.id,
+            label: self.label,
+            is_enabled: self.is_enabled,
+        }
+    }
+}
+
+fn key_account(dir: &Path, model: &ModelConfig) -> Result<String, String> {
+    // Original settings creates a provider before it has any models.
+    if model.id.starts_with("rs-provider/") {
+        account(dir, model)
+    } else {
+        saved_account(dir, model)
+    }
+}
+
+fn decode_keys(stored: &str) -> Result<Vec<ProviderKey>, String> {
+    if let Some(payload) = stored.strip_prefix(KEY_BUNDLE) {
+        let invalid = "RS 钥匙串条目格式有误";
+        return serde_json::from_slice(&STANDARD.decode(payload).map_err(|_| invalid)?)
+            .map_err(|_| invalid.into());
+    }
+    Ok(vec![ProviderKey {
+        id: "primary".into(),
+        key: stored.into(),
+        label: None,
+        is_enabled: true,
+    }])
+}
+
+fn stored_keys(account: &str) -> Result<Vec<ProviderKey>, String> {
+    Ok(keychain::read(account)?
+        .as_deref()
+        .map(decode_keys)
+        .transpose()?
+        .unwrap_or_default())
+}
+
+pub fn provider_keys(dir: &Path, model: &ModelConfig) -> Result<Vec<KeyView>, String> {
+    Ok(stored_keys(&key_account(dir, model)?)?
+        .into_iter()
+        .map(ProviderKey::view)
+        .collect())
+}
+
+fn resolve_key<'a>(
+    keys: &'a [ProviderKey],
+    input: &'a str,
+    expected_id: Option<&str>,
+) -> Result<&'a str, String> {
+    if let Some(id) = input.strip_prefix(KEY_REFERENCE) {
+        return keys
+            .iter()
+            .find(|item| item.id == id && expected_id.is_none_or(|wanted| id == wanted))
+            .map(|item| item.key.as_str())
+            .ok_or_else(|| "密钥引用已失效，请重新打开供应商设置".into());
+    }
+    if input.is_empty() || !input.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err("密钥不能包含空白、控制符或非 ASCII 字符".into());
+    }
+    Ok(input)
+}
+
+fn encode_keys(keys: &mut [ProviderKey], current: &[ProviderKey]) -> Result<String, String> {
+    if keys.is_empty() {
+        return Ok(String::new());
+    }
+    for item in keys.iter_mut() {
+        item.key = resolve_key(current, &item.key, Some(&item.id))?.to_owned();
+    }
+    let mut ids = HashSet::new();
+    let mut values = HashSet::new();
+    for item in keys.iter() {
+        if item.id.is_empty() || !ids.insert(&item.id) || !values.insert(&item.key) {
+            return Err("密钥重复或标识无效".into());
+        }
+    }
+    if keys.iter().any(|item| {
+        values.contains(&item.id)
+            || item
+                .label
+                .as_ref()
+                .is_some_and(|label| values.contains(label))
+    }) {
+        return Err("请勿在密钥名称中填写密钥".into());
+    }
+    let bytes = serde_json::to_vec(keys).map_err(|_| "保存密钥失败")?;
+    Ok(format!("{KEY_BUNDLE}{}", STANDARD.encode(bytes)))
+}
+
+pub fn update_provider_keys(
+    dir: &Path,
+    model: &ModelConfig,
+    mut keys: Vec<ProviderKey>,
+) -> Result<Vec<KeyView>, String> {
+    let target = key_account(dir, model)?;
+    let current = if keys
+        .iter()
+        .any(|entry| entry.key.starts_with(KEY_REFERENCE))
+    {
+        keychain::read_for_update(&target)?
+            .as_deref()
+            .map(decode_keys)
+            .transpose()?
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let stored = encode_keys(&mut keys, &current)?;
+    keychain::update(&target, &stored)?;
+    Ok(keys.into_iter().map(ProviderKey::view).collect())
+}
+
+fn next_key(target: &str, keys: &[ProviderKey]) -> Option<String> {
+    static LAST: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+    let enabled: Vec<_> = keys.iter().filter(|item| item.is_enabled).collect();
+    if enabled.len() < 2 {
+        return enabled.first().map(|item| item.key.clone());
+    }
+    let mut last = LAST.lock().unwrap_or_else(|error| error.into_inner());
+    let pos = enabled
+        .iter()
+        .position(|item| last.get(target) == Some(&item.id));
+    let selected = enabled[pos.map_or(0, |i| (i + 1) % enabled.len())];
+    last.insert(target.into(), selected.id.clone());
+    Some(selected.key.clone())
+}
+
+pub fn probe_key(
+    dir: &Path,
+    model: &ModelConfig,
+    selected: Option<&str>,
+) -> Result<String, String> {
+    if let Some(input) = selected.filter(|s| !s.is_empty()) {
+        let current = stored_keys(&key_account(dir, model)?)?;
+        return resolve_key(&current, input, None).map(str::to_owned);
+    }
+    api_key(dir, model)
+}
+
 /// Use the original route on continuation, even if the current settings have changed.
 pub fn api_key(dir: &Path, model: &ModelConfig) -> Result<String, String> {
-    if let Some(key) = keychain::read(&account(dir, model)?)? {
+    let target = account(dir, model)?;
+    if let Some(key) = next_key(&target, &stored_keys(&target)?) {
         return Ok(key);
     }
     let url = address(&model.endpoint)?;

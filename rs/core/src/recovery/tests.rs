@@ -232,6 +232,48 @@ fn tool_identity_requires_exact_name_and_parameters_and_a_committed_success() {
 }
 
 #[test]
+fn same_router_host_different_protocol_never_replays_signed_items() {
+    let conversation = Message::default();
+    let mut original = ModelConfig {
+        protocol: Protocol::OpenRouter,
+        model: "openai/gpt-6.3-astra".into(),
+        endpoint: "https://example.invalid/api/v1".into(),
+        ..Default::default()
+    };
+    let mut answer = assistant();
+    append_text(&mut answer, "公开正文");
+    commit_round(
+        &mut answer,
+        &Completion {
+            text: "公开正文".into(),
+            thinking: "私有思考".into(),
+            raw: json!([{"type":"reasoning","encrypted_content":"private"}]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    answer.status = Status::Complete;
+    for saved in [None, Some("openai-responses"), Some("anthropic-messages")] {
+        original.options = saved.map(|route| json!({"openRouterProtocol":route}));
+        answer.model = Some(original.clone());
+        for protocol in [
+            "openai-chat-completions",
+            "openai-responses",
+            "anthropic-messages",
+        ] {
+            let mut other = original.clone();
+            other.options = Some(json!({"openRouterProtocol":protocol,"serviceTier":"flex"}));
+            let same = protocol == saved.unwrap_or("openai-chat-completions");
+            assert_eq!(history(std::slice::from_ref(&answer), &other).is_ok(), same);
+            let continued = history(&[answer.clone(), conversation.clone()], &other).unwrap();
+            assert_eq!(continued[0].text, "公开正文");
+            assert_eq!(continued[0].raw.is_null(), !same);
+            assert_eq!(continued[0].thinking.is_empty(), !same);
+        }
+    }
+}
+
+#[test]
 fn history_excludes_private_pro_paths_and_cross_route_signatures() {
     let mut a = assistant();
     append_text(&mut a, "答案");

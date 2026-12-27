@@ -95,12 +95,24 @@ impl PythonScheduler {
         args: Value,
         cancel: CancellationToken,
     ) -> Result<PythonOutput, String> {
+        self.run(args, cancel, 600_000.).await
+    }
+
+    async fn run(
+        &self,
+        args: Value,
+        cancel: CancellationToken,
+        max_timeout: f64,
+    ) -> Result<PythonOutput, String> {
         let request: Request =
             serde_json::from_value(args).map_err(|e| format!("Python 参数错误：{e}"))?;
         if request.code.trim().is_empty() {
             return Err("请提供 Python 代码".into());
         }
-        let timeout = request.timeout.unwrap_or(60_000.).clamp(1_000., 600_000.) as u64;
+        let timeout = request
+            .timeout
+            .unwrap_or(60_000.)
+            .clamp(1_000., max_timeout) as u64;
         let session = self
             .session
             .lock()
@@ -136,7 +148,8 @@ impl PythonScheduler {
             manual.insert(id.clone(), token.clone());
         }
         let _registration = ManualRegistration(self, id);
-        self.execute(args, token).await
+        // CodeBlockView accepts up to 60 minutes, while the MCP tool is limited to 10.
+        self.run(args, token, 3_600_000.).await
     }
 
     pub fn cancel_manual(&self, id: &str) {
@@ -213,6 +226,23 @@ mod tests {
             image: None,
             failed: false,
         }
+    }
+
+    #[tokio::test]
+    async fn manual_and_mcp_deadlines_follow_their_respective_settings() {
+        let queue = PythonScheduler::default();
+        let _events = attach(&queue);
+        let session = queue.session.lock().unwrap().clone().unwrap();
+        let deadline = || session.active.lock().unwrap().as_ref().unwrap().deadline;
+        let args = json!({"code":"6*7","timeout":3_600_000});
+        let before = Instant::now();
+        let mut manual = Box::pin(queue.execute_manual("block".into(), args.clone()));
+        assert!(poll!(&mut manual).is_pending());
+        assert!(deadline() >= before + Duration::from_secs(3600));
+        drop(manual);
+        let mut tool = Box::pin(queue.execute(args, CancellationToken::new()));
+        assert!(poll!(&mut tool).is_pending());
+        assert!(deadline() <= Instant::now() + Duration::from_secs(600));
     }
 
     #[tokio::test]

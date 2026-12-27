@@ -3,7 +3,7 @@
 mod config;
 mod http;
 use crate::model::{Tool, ToolCall};
-pub use config::{load, save};
+pub use config::{load, save, save_permissions};
 use rmcp::{
     ClientHandler, RoleClient, ServiceExt,
     model::{
@@ -43,6 +43,12 @@ pub struct Config {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Server {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
     pub config: Config,
     pub enabled: bool,
     pub tools: Vec<ExternalTool>,
@@ -56,6 +62,37 @@ pub struct ExternalTool {
     pub description: String,
     pub parameters: Value,
     pub enabled: bool,
+    #[serde(default, rename = "autoApprove")]
+    pub auto_approve: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<Value>,
+}
+
+impl ExternalTool {
+    pub fn allows_automatic(&self) -> bool {
+        self.auto_approve
+            && self.enabled
+            && !self.description.trim().is_empty()
+            && self.parameters.get("type").is_some_and(|v| v == "object")
+            && self.policy.as_ref().is_some_and(Value::is_object)
+    }
+
+    pub fn same_definition(&self, other: &Self) -> bool {
+        self.alias == other.alias
+            && self.name == other.name
+            && self.description == other.description
+            && self.parameters == other.parameters
+            && self.policy == other.policy
+    }
+}
+
+fn policy(tool: &rmcp::model::Tool) -> Value {
+    serde_json::json!({
+        "annotations": tool.annotations,
+        "execution": tool.execution,
+        "outputSchema": tool.output_schema,
+        "visibility": tool.meta.as_ref().and_then(|m| m.get("ui")).and_then(|ui| ui.get("visibility"))
+    })
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -114,9 +151,9 @@ impl Config {
             }
             Endpoint::Http { url } => {
                 if url.contains(|c: char| c.is_control() || c.is_whitespace() || c == '\\')
-                    || !url
+                    || url
                         .split_once("://")
-                        .is_some_and(|(_, rest)| !rest.starts_with('/'))
+                        .is_none_or(|(_, rest)| rest.starts_with('/'))
                 {
                     return Err("请填写完整的 HTTP 或 HTTPS 地址。".into());
                 }
@@ -145,19 +182,34 @@ impl Config {
 
 pub fn validate(servers: &[Server]) -> Result<(), String> {
     let mut names = HashSet::new();
+    let mut ids = HashSet::new();
     let mut aliases = HashSet::new();
     for server in servers {
         server.config.validate()?;
+        if let Some(id) = &server.id
+            && (!ids.insert(id) || Uuid::parse_str(id).is_err())
+        {
+            return Err("MCP 服务标识无效或重复。".into());
+        }
         if !names.insert(server.config.name.trim()) {
             return Err("服务名称重复，请使用不同名称。".into());
         }
+        let mut tool_names = HashSet::new();
         for tool in &server.tools {
-            if !tool.alias.starts_with("mcp_") || !aliases.insert(&tool.alias) {
+            if tool.name.trim().is_empty()
+                || !tool_names.insert(&tool.name)
+                || !tool.alias.starts_with("mcp_")
+                || !aliases.insert(&tool.alias)
+            {
                 return Err("工具标识冲突，请重新发现工具。".into());
             }
         }
     }
     Ok(())
+}
+
+pub fn find_tool<'a>(servers: &'a [Server], alias: &str) -> Option<(&'a Server, &'a ExternalTool)> {
+    enabled(servers).find(|(_, tool)| tool.alias == alias)
 }
 
 fn enabled(servers: &[Server]) -> impl Iterator<Item = (&Server, &ExternalTool)> {
@@ -281,18 +333,18 @@ impl Session {
     async fn close(mut self) {
         self.interrupt.cancel();
         let _ = self.client.close_with_timeout(CLEANUP).await;
-        if let Some(mut child) = self.child.take() {
-            if timeout(CLEANUP, child.wait()).await.is_err() {
-                let _ = child.kill().await;
-            }
+        if let Some(mut child) = self.child.take()
+            && timeout(CLEANUP, child.wait()).await.is_err()
+        {
+            let _ = child.kill().await;
         }
     }
 }
 
 async fn visible_tools(client: &Client) -> Result<Vec<rmcp::model::Tool>, String> {
-    if !client
+    if client
         .peer_info()
-        .is_some_and(|i| i.capabilities.tools.is_some())
+        .is_none_or(|i| i.capabilities.tools.is_none())
     {
         return Ok(Vec::new());
     }
@@ -331,11 +383,16 @@ fn alias(server: &str, name: &str) -> String {
 
 pub async fn discover(config: Config, cancel: CancellationToken) -> Result<Server, String> {
     let session = Session::open(&config, &cancel).await?;
+    let info = session.client.peer_info();
+    let version = info.map(|i| i.server_info.version.clone());
+    let instructions = info.and_then(|i| i.instructions.clone());
     let catalog = timed(&config, &cancel, "发现工具和资源", async {
         let tools = visible_tools(&session.client)
             .await?
             .into_iter()
             .map(|t| ExternalTool {
+                auto_approve: false,
+                policy: Some(policy(&t)),
                 alias: alias(&config.name, &t.name),
                 name: t.name.into_owned(),
                 description: t.description.unwrap_or_default().into_owned(),
@@ -370,6 +427,9 @@ pub async fn discover(config: Config, cancel: CancellationToken) -> Result<Serve
     session.close().await;
     let (tools, resources) = catalog?;
     Ok(Server {
+        id: Some(Uuid::new_v4().to_string()),
+        version,
+        instructions,
         config,
         enabled: true,
         tools,
@@ -385,11 +445,80 @@ pub async fn read(
     Ok(read_preview(server, uri, cancel).await?.text)
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CatalogQuery {
+    Prompts,
+    Templates,
+    Prompt {
+        name: String,
+        args: Option<std::collections::HashMap<String, String>>,
+    },
+}
+
+pub async fn catalog_query(
+    server: &Server,
+    query: CatalogQuery,
+    cancel: CancellationToken,
+) -> Result<Value, String> {
+    if !server.enabled {
+        return Err("MCP 服务器已停用。".into());
+    }
+    let session = Session::open(&server.config, &cancel).await?;
+    let result = timed(&server.config, &cancel, "读取提示词或资源模板", async {
+        let client = &session.client;
+        let caps = &client.peer_info().ok_or("MCP 服务已断开。")?.capabilities;
+        let value = match query {
+            CatalogQuery::Prompts if caps.prompts.is_some() => serde_json::to_value(
+                client
+                    .list_all_prompts()
+                    .await
+                    .map_err(|_| "MCP 提示词发现失败。")?,
+            ),
+            CatalogQuery::Templates if caps.resources.is_some() => {
+                match client.list_all_resource_templates().await {
+                    Ok(rows) => serde_json::to_value(rows),
+                    Err(rmcp::ServiceError::McpError(e))
+                        if e.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND =>
+                    {
+                        return Ok(Value::Array(vec![]));
+                    }
+                    Err(_) => return Err("MCP 资源模板发现失败。".into()),
+                }
+            }
+            CatalogQuery::Prompt { name, args } => {
+                if caps.prompts.is_none() {
+                    return Err("MCP 服务不支持提示词。".into());
+                }
+                let prompt = client
+                    .get_prompt(rmcp::model::GetPromptRequestParams {
+                        name,
+                        meta: None,
+                        arguments: args.map(|args| {
+                            args.into_iter()
+                                .map(|(k, v)| (k, Value::String(v)))
+                                .collect()
+                        }),
+                    })
+                    .await
+                    .map_err(|_| "MCP 提示词读取失败，请检查名称与参数。")?;
+                serde_json::to_value(prompt)
+            }
+            _ => return Ok(Value::Array(vec![])),
+        };
+        value.map_err(|_| "无法读取 MCP 目录。".into())
+    })
+    .await;
+    session.close().await;
+    result
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourcePreview {
     pub text: String,
     pub mime_type: Option<String>,
+    pub is_binary: bool,
 }
 
 pub async fn read_preview(
@@ -429,6 +558,10 @@ pub async fn read_preview(
     .await;
     session.close().await;
     let contents = contents?.contents;
+    let is_binary = !contents.is_empty()
+        && contents
+            .iter()
+            .all(|content| matches!(content, ResourceContents::BlobResourceContents { .. }));
     let mime_type = contents
         .iter()
         .find_map(|content| match content {
@@ -455,7 +588,11 @@ pub async fn read_preview(
         })
         .collect::<Vec<_>>()
         .join("\n");
-    Ok(ResourcePreview { text, mime_type })
+    Ok(ResourcePreview {
+        text,
+        mime_type,
+        is_binary,
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -491,13 +628,22 @@ pub async fn call_outcome(
     call: &ToolCall,
     approved: bool,
     cancel: CancellationToken,
-    mut progress: impl FnMut(String) + Send,
+    progress: impl FnMut(String) + Send,
 ) -> Result<String, CallError> {
     if !approved {
         return Err(CallError::Failed("已拒绝调用，工具未执行。".into()));
     }
-    let (server, tool) = enabled(servers)
-        .find(|(_, t)| t.alias == call.name)
+    call_checked(servers, call, cancel, |_, _| Ok(()), progress).await
+}
+
+pub(crate) async fn call_checked(
+    servers: &[Server],
+    call: &ToolCall,
+    cancel: CancellationToken,
+    check: impl FnOnce(&Server, &ExternalTool) -> Result<(), String> + Send,
+    mut progress: impl FnMut(String) + Send,
+) -> Result<String, CallError> {
+    let (server, tool) = find_tool(servers, &call.name)
         .ok_or_else(|| CallError::Failed("MCP 工具未启用或已变更。".into()))?;
     let args = call
         .arguments
@@ -516,13 +662,15 @@ pub async fn call_outcome(
         .map_err(before_dispatch)?;
     let outcome = async {
         let current = timed(config, &cancel, "核对工具", visible_tools(&session.client)).await.map_err(before_dispatch)?;
-        if !current.iter().any(|t| {
-            t.name == tool.name
-                && t.description.as_deref().unwrap_or_default() == tool.description
+        let mut matches = current.iter().filter(|t| t.name == tool.name);
+        if !matches.next().is_some_and(|t| {
+            t.description.as_deref().unwrap_or_default() == tool.description
                 && tool.parameters.as_object() == Some(t.input_schema.as_ref())
-        }) {
+                && tool.policy.as_ref().is_none_or(|p| *p == policy(t))
+        }) || matches.next().is_some() {
             return Err(CallError::Failed("MCP 工具已变更，请重新发现。".into()));
         }
+        check(server, tool)?;
         if cancel.is_cancelled() {
             return Err(CallError::Cancelled(STOPPED.into()));
         }

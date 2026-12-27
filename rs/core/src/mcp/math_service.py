@@ -162,11 +162,56 @@ class Handler(BaseHTTPRequestHandler):
             dispatch(request, lambda data: self.wfile.write(encode(data)))
 
 
+def audited_stdio(folder):
+    """Record only the public gcd exercise inside a dedicated hidden WebView profile."""
+    import os
+    from pathlib import Path
+    import re
+    import stat
+
+    profile = Path(folder)
+    if (profile.resolve() != profile or profile.parent != Path(__file__).resolve().parents[4] / ".context"
+            or not re.fullmatch(r"renderer-probe-mcp-[0-9a-f]{32}", profile.name)):
+        raise SystemExit("Expected an isolated MCP profile")
+    path = profile / "gcd.jsonl"
+
+    def record(event, **fields):
+        fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_APPEND | os.O_NONBLOCK, 0o600)
+        with os.fdopen(fd, "a") as stream:
+            info = os.fstat(fd)
+            if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+                raise SystemExit("Expected a regular audit file")
+            print(json.dumps(dict(event=event, pid=os.getpid(), ppid=os.getppid(), **fields)), file=stream)
+
+    def emit(message):
+        if method == "tools/call":
+            if message.get("method") == "notifications/progress":
+                record("progress", value=message["params"]["progress"], total=message["params"]["total"])
+            elif "result" in message:
+                record("completed", result=int(message["result"]["content"][0]["text"]))
+        print(encode(message).decode(), flush=True)
+
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request["method"]
+        if method == "tools/list" and not request.get("params", {}).get("cursor"):
+            record("discover")
+        if method == "tools/call":
+            params = request["params"]
+            if params.get("name") != "gcd" or params.get("arguments") != dict(a=108, b=72, delay=5):
+                record("invalid")
+                raise SystemExit("Only the public gcd exercise is allowed")
+            record("call", **params["arguments"])
+        dispatch(request, emit)
+
+
 if __name__ == "__main__":
     if "--http" in sys.argv:
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
             print("http://127.0.0.1:%d/mcp" % server.server_port, flush=True)
             server.serve_forever()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--audit":
+        audited_stdio(sys.argv[2])
     else:
         for line in sys.stdin:
             dispatch(json.loads(line), lambda data: print(encode(data).decode(), flush=True))

@@ -12,7 +12,8 @@ use super::{
     session::{Job, Session},
 };
 use crate::{
-    model::{Completion, Delta, Message, Request, Status, Usage},
+    engine::timing,
+    model::{Completion, Delta, Message, Request, Segment, Status, Usage},
     transport::TransportError,
 };
 
@@ -24,10 +25,19 @@ enum Event {
 }
 
 struct Active {
+    clock: timing::Invocation,
     cancel: CancellationToken,
     streamed_bytes: usize,
     usage: watch::Receiver<Option<Usage>>,
     recorded: Option<(usize, Usage)>,
+}
+
+impl Active {
+    fn finish_timing(&self, answer: &mut Message, end: Instant) {
+        if let Some((index, _)) = self.recorded {
+            self.clock.record(answer, index, end);
+        }
+    }
 }
 
 /// Runs each private request through the same streaming protocol adapter as normal chat.
@@ -66,6 +76,7 @@ where
         return Err("已停止协同推理".into());
     }
     let mut session = Session::load(&request, answer)?;
+    let mut thought = timing::Thought::default();
     let initial_usage = answer.usage;
     let prior_rounds = answer.round_usage.len();
     let initial_ledger = session.coord.ledger.clone();
@@ -132,6 +143,7 @@ where
                     return true;
                 }
                 child.cancel.cancel();
+                child.finish_timing(answer, Instant::now());
                 false
             });
             session.snapshot(answer, false);
@@ -152,9 +164,11 @@ where
                 // A peer can preempt this job before the coordinator reads the next event.
                 // Keep the latest cumulative receipt even when the queued text is discarded.
                 let (receipt, usage) = watch::channel(None);
+                let next_request = session.request(&request, answer, job);
                 active.insert(
                     job,
                     Active {
+                        clock: timing::Invocation::default(),
                         cancel: token.clone(),
                         streamed_bytes: 0,
                         usage,
@@ -162,11 +176,14 @@ where
                     },
                 );
                 let sender = tx.clone();
-                let request = match session.request(&request, answer, job) {
+                let request = match next_request {
                     Ok(req) => req,
                     Err(error) => {
-                        let _ =
-                            sender.send((job, Event::End(Err(TransportError::Protocol(error)))));
+                        let _ = sender.send((
+                            job,
+                            Instant::now(),
+                            Event::End(Err(TransportError::Protocol(error))),
+                        ));
                         continue;
                     }
                 };
@@ -176,7 +193,7 @@ where
                     if let Delta::Usage(usage) = delta {
                         latest.send_replace(Some(usage));
                     }
-                    feed.send((job, Event::Delta(delta)))
+                    feed.send((job, Instant::now(), Event::Delta(delta)))
                         .map_err(|_| "协同推理已结束".to_owned())
                 });
                 let call = invoke(request, token.clone(), sink);
@@ -193,7 +210,7 @@ where
                     if let Ok(result) = &response {
                         receipt.send_replace(Some(result.usage));
                     }
-                    let _ = sender.send((job, Event::End(response)));
+                    let _ = sender.send((job, Instant::now(), Event::End(response)));
                 });
             }
         } else if checkpoint {
@@ -213,7 +230,7 @@ where
             value=rx.recv()=>value,
         };
         session.elapsed = offset + start.elapsed().as_secs_f64() * 1000.;
-        let Some((job, event)) = event else {
+        let Some((job, observed_at, event)) = event else {
             let actions = session.coord.poll_next_actions(session.elapsed);
             changed = !actions.is_empty();
             if let Err(e) = session.actions(actions) {
@@ -224,9 +241,15 @@ where
         let Some(child) = active.get_mut(&job) else {
             continue;
         };
+        if let Event::Delta(delta) = &event {
+            child.clock.observe(delta, observed_at);
+        }
         match event {
             Event::Delta(Delta::Usage(_)) => dirty = true,
             Event::Delta(Delta::Text(text)) if job == Job::Synthesis => {
+                if !text.is_empty() {
+                    thought.stop(answer);
+                }
                 child.streamed_bytes += text.len();
                 append_text(answer, &text);
                 dirty = true;
@@ -256,6 +279,7 @@ where
             Event::End(response) => {
                 let mut child = active.remove(&job).unwrap();
                 record(&mut session, answer, job, &mut child);
+                child.finish_timing(answer, observed_at);
                 if let Job::Route(id, step, _) = job
                     && let Ok(v) = &response
                 {
@@ -282,8 +306,17 @@ where
                     }
                     error.to_string()
                 });
+                let previous = match answer.segments.last() {
+                    Some(Segment::Thinking { text }) => text.len(),
+                    _ => 0,
+                };
                 if let Err(e) = session.finish(job, response, answer, child.streamed_bytes) {
                     break Err(e);
+                }
+                if matches!(job, Job::Summary(_))
+                    && matches!(answer.segments.last(), Some(Segment::Thinking { text }) if text.len() > previous)
+                {
+                    thought.start(answer);
                 }
                 changed = true;
             }
@@ -291,9 +324,13 @@ where
     };
     children.cancel();
     // Cancellation can race the last batch of already-decoded deltas.
-    while let Ok((job, event)) = rx.try_recv() {
-        if !active.contains_key(&job) {
+    thought.stop(answer);
+    while let Ok((job, observed_at, event)) = rx.try_recv() {
+        let Some(child) = active.get_mut(&job) else {
             continue;
+        };
+        if let Event::Delta(delta) = &event {
+            child.clock.observe(delta, observed_at);
         }
         if let Event::Delta(Delta::Text(text)) = event {
             match job {
@@ -317,6 +354,7 @@ where
     }
     for (job, mut child) in active {
         record(&mut session, answer, job, &mut child);
+        child.finish_timing(answer, Instant::now());
     }
     session.snapshot(answer, result.is_err());
     result

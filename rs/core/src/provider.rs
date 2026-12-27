@@ -1,4 +1,7 @@
 //! A request has exactly one encoder, one decoder, and one cancellation scope.
+mod options;
+pub(crate) use options::route;
+
 use crate::{
     anthropic, chat,
     model::{Completion, Delta, Protocol, Request, WireRequest},
@@ -17,28 +20,42 @@ enum Decoder {
 
 impl Decoder {
     fn open(request: &Request, key: &str) -> Result<(WireRequest, Self), String> {
-        match request.model.protocol {
-            Protocol::Anthropic => Ok((
-                anthropic::build(request, key)?,
+        let route = route(&request.model)?;
+        let (mut wire, decoder) = match route {
+            Protocol::Anthropic => (
+                anthropic::build(
+                    request,
+                    if request.model.protocol == Protocol::OpenRouter {
+                        ""
+                    } else {
+                        key
+                    },
+                )?,
                 Self::Anthropic(anthropic::Decoder::new(request)),
-            )),
-            Protocol::Xai => Ok((
+            ),
+            Protocol::Xai => (
                 xai::build(request, key)?,
                 Self::Xai(xai::Decoder::new(request)),
-            )),
-            protocol
-                if protocol == Protocol::Responses || responses::is_persistent(&request.model) =>
-            {
-                Ok((
-                    responses::build(request, key)?,
-                    Self::Responses(responses::Decoder::new(request)),
-                ))
-            }
-            _ => Ok((
+            ),
+            Protocol::Responses => (
+                responses::build(request, key)?,
+                Self::Responses(responses::Decoder::new(request)),
+            ),
+            _ => (
                 chat::build(request, key)?,
                 Self::Chat(chat::Decoder::new(request)),
-            )),
+            ),
+        };
+        if request.model.protocol == Protocol::OpenRouter && route == Protocol::Anthropic {
+            wire.headers.extend(chat::openrouter_headers());
+            if !key.is_empty() {
+                wire.headers
+                    .push(("Authorization".into(), format!("Bearer {key}")));
+            }
+            chat::apply_provider(&mut wire.body, &request.model)?;
         }
+        options::apply(&request.model, route, &mut wire.body)?;
+        Ok((wire, decoder))
     }
 
     fn push(&mut self, frame: SseFrame) -> Result<Vec<Delta>, String> {
@@ -60,7 +77,7 @@ impl Decoder {
     }
 }
 
-pub(super) async fn invoke(
+pub async fn invoke(
     client: &reqwest::Client,
     key: &str,
     request: &Request,

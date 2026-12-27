@@ -19,7 +19,11 @@ enum Thinking {
 // Match the desktop catalog. Unknown compatible models decide their own cap.
 fn capabilities(model: &ModelConfig) -> (Option<u64>, Thinking) {
     use Thinking::*;
-    let slug = model.model.replace('.', "-");
+    let slug = model
+        .model
+        .strip_prefix("anthropic/")
+        .unwrap_or(&model.model)
+        .replace('.', "-");
     let fields = slug.split('-').collect::<Vec<_>>();
     let (limit, mode) = match fields.as_slice() {
         ["claude", "3", "haiku" | "opus" | "sonnet", ..] => (Some(4096), Budget),

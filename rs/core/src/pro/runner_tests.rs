@@ -260,6 +260,7 @@ async fn incomplete_synthesis_resumes_without_replaying_routes_or_summary() {
     base.model.provider = Some(json!({"only":["DeepSeek"]}));
     let mut msg = Message {
         model: Some(base.model.clone()),
+        timings: Some(MessageTimings::default()),
         ..Default::default()
     };
     let check_wire = |r: &Request| {
@@ -298,6 +299,9 @@ async fn incomplete_synthesis_resumes_without_replaying_routes_or_summary() {
     assert_eq!(result.unwrap_err(), "断线");
     assert_eq!(msg.text(), "反例");
     assert_eq!(msg.usage.input, 28);
+    let prior = msg.timings.as_ref().unwrap().rounds.clone();
+    assert_eq!(prior.len(), msg.round_usage.len());
+    assert!(prior.iter().all(Option::is_some));
     let mut restored: Message = serde_json::from_value(serde_json::to_value(msg).unwrap()).unwrap();
     run(
         base,
@@ -322,6 +326,21 @@ async fn incomplete_synthesis_resumes_without_replaying_routes_or_summary() {
     assert_eq!(restored.text(), "反例为 2。");
     assert_eq!(restored.segments.len(), 2);
     assert_eq!(restored.usage.input, 33);
+    let times = restored.timings.as_ref().unwrap();
+    assert_eq!(times.rounds.len(), restored.round_usage.len());
+    assert_eq!(times.rounds[..prior.len()], prior);
+    assert!(
+        times
+            .rounds
+            .last()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .time_first_token_ms
+            .is_some()
+    );
+    assert_eq!(times.thinking.len(), 1);
+    assert!(times.thinking[0].duration_ms.is_some() && times.thinking[0].started_at.is_none());
     assert_eq!(restored.usage.cost, Some(0.09375));
     assert_eq!(restored.round_usage.len(), 7);
     assert_eq!(restored.pro.as_ref().unwrap()["synthesisUsage"]["input"], 8);

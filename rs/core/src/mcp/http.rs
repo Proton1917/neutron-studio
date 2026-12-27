@@ -40,18 +40,23 @@ impl Http {
     }
 
     fn build(&self, uri: &str, headers: HeaderMap) -> Result<Client, Error> {
-        let mut builder = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .default_headers(headers)
-            .timeout(self.limit + CLEANUP);
-        if reqwest::Url::parse(uri)
+        use crate::transport::pool::Pool;
+        static CLIENTS: Pool<(bool, Duration, Option<reqwest::header::HeaderValue>)> = Pool::new();
+        let direct = reqwest::Url::parse(uri)
             .ok()
-            .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
-        {
-            builder = builder.no_proxy();
-        }
-        Ok(builder.build()?)
+            .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
+        let version = headers.get("mcp-protocol-version").cloned();
+        CLIENTS.get((direct, self.limit, version), || {
+            let mut builder = Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .default_headers(headers)
+                .timeout(self.limit + CLEANUP);
+            if direct {
+                builder = builder.no_proxy();
+            }
+            Ok(builder.build()?)
+        })
     }
 }
 

@@ -6,12 +6,12 @@ use crate::{
 use rusqlite::{Connection, Params, params};
 use serde::{Deserialize, de::IgnoredAny};
 
-// Parents precede children. Sort only row IDs, keeping attachment payloads out of the sort.
-pub(super) const PATH_SQL: &str = "WITH RECURSIVE chain(seq,parent_id) AS (
-    SELECT rowid,parent_id FROM message WHERE id=?1
+// Persisted steer questions can precede their future assistant parent. Sort IDs only.
+pub(super) const PATH_SQL: &str = "WITH RECURSIVE chain(seq,parent_id,n) AS (
+    SELECT rowid,parent_id,1 FROM message WHERE id=?1
     UNION ALL
-    SELECT m.rowid,m.parent_id FROM chain c JOIN message m ON m.id=c.parent_id
- ) SELECT payload FROM message WHERE rowid IN (SELECT seq FROM chain) ORDER BY rowid";
+    SELECT m.rowid,m.parent_id,c.n+1 FROM chain c JOIN message m ON m.id=c.parent_id
+ ) SELECT m.payload FROM (SELECT seq FROM chain ORDER BY n DESC LIMIT -1) c CROSS JOIN message m ON m.rowid=c.seq";
 
 fn rows(db: &Connection, sql: &str, args: impl Params) -> DbResult<Vec<Message>> {
     let mut query = db.prepare(sql)?;
@@ -39,6 +39,7 @@ pub(super) fn insert(db: &Connection, message: &Message) -> DbResult<()> {
 struct HistoryRow {
     role: Role,
     awaiting_input: bool,
+    context_boundary: bool,
     status: Status,
     model: Option<ModelConfig>,
     segments: Vec<HistoryPart>,
@@ -75,6 +76,14 @@ impl From<HistoryRow> for Message {
 
 pub(super) fn checkpoint(db: &Connection, message: &mut Message) -> DbResult<()> {
     let previous = i64::try_from(message.revision).map_err(|_| Invalid("消息版本超出范围"))?;
+    // A live single reply can acquire a group while the provider still owns its old snapshot.
+    if message.group_id.is_none() {
+        message.group_id = db
+            .prepare_cached(
+                "SELECT (SELECT payload ->> '$.groupId' FROM message WHERE id=?1 AND revision=?2)",
+            )?
+            .query_row(params![message.id, previous], |row| row.get(0))?;
+    }
     message.revision += 1;
     let changed = db.execute(
         "UPDATE message SET payload=?1,searchable_text=?2
@@ -126,53 +135,63 @@ pub(super) fn recover_interrupted(db: &Connection) -> DbResult<()> {
 impl Store {
     /// Reserve a question and all its answers together. Regeneration reuses an existing question.
     pub fn begin(&self, question: Option<&Message>, answers: &[Message]) -> Result<(), String> {
-        self.write(|db| {
-            let first = answers.first().ok_or(Invalid("请选择回答模型"))?;
-            let question_id = first.parent_id.as_deref().ok_or(Invalid("回答缺少原问题"))?;
-            let topic_id = &first.topic_id;
-            if let Some(user) = question {
-                if user.role != Role::User
-                    || user.id != question_id
-                    || user.topic_id != *topic_id
-                    || user.status.is_active()
-                {
-                    return Err(Invalid("问题和回答不匹配"));
-                }
-                super::branches::insert_question(db, user)?;
-            } else {
-                let exists: bool = db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM message WHERE id=?1 AND topic_id=?2 AND role='user'
+        self.write(|db| Self::insert_turn(db, question, answers, 0))
+    }
+
+    pub(super) fn insert_turn(
+        db: &Connection,
+        question: Option<&Message>,
+        answers: &[Message],
+        selected: usize,
+    ) -> DbResult<()> {
+        let first = answers.get(selected).ok_or(Invalid("请选择回答模型"))?;
+        let question_id = first
+            .parent_id
+            .as_deref()
+            .ok_or(Invalid("回答缺少原问题"))?;
+        let topic_id = &first.topic_id;
+        if let Some(user) = question {
+            if user.role != Role::User
+                || user.id != question_id
+                || user.topic_id != *topic_id
+                || user.status.is_active()
+            {
+                return Err(Invalid("问题和回答不匹配"));
+            }
+            super::branches::insert_question(db, user)?;
+        } else {
+            let exists: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM message WHERE id=?1 AND topic_id=?2 AND role='user'
                          AND payload ->> '$.awaitingInput' IS NOT 1)",
-                    [question_id, topic_id],
-                    |row| row.get(0),
-                )?;
-                if !exists {
-                    return Err(Invalid("找不到原问题"));
-                }
+                [question_id, topic_id],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Err(Invalid("找不到原问题"));
             }
-            for answer in answers {
-                if answer.role != Role::Assistant
-                    || answer.parent_id != first.parent_id
-                    || answer.topic_id != *topic_id
-                {
-                    return Err(Invalid("并行回答必须属于同一个问题"));
-                }
-                insert(db, answer)?;
+        }
+        for answer in answers {
+            if answer.role != Role::Assistant
+                || answer.parent_id != first.parent_id
+                || answer.topic_id != *topic_id
+            {
+                return Err(Invalid("并行回答必须属于同一个问题"));
             }
-            let title = question
-                .map(|q| q.text().trim().chars().take(32).collect::<String>())
-                .unwrap_or_default();
-            let activated = db.execute(
+            insert(db, answer)?;
+        }
+        let title = question
+            .map(|q| q.text().trim().chars().take(32).collect::<String>())
+            .unwrap_or_default();
+        let activated = db.execute(
                 "UPDATE topic SET active_leaf_id=?1,updated_at=?2,
                    title=CASE WHEN active_leaf_id IS NULL AND title='新话题' AND ?3<>'' THEN ?3 ELSE title END
                  WHERE id=?4 AND archived=0",
                 params![first.id, chrono::Utc::now().timestamp_millis(), title, topic_id],
             )?;
-            if activated == 0 {
-                return Err(Invalid("请先恢复归档话题"));
-            }
-            select(db, topic_id)
-        })
+        if activated == 0 {
+            return Err(Invalid("请先恢复归档话题"));
+        }
+        select(db, topic_id)
     }
 
     pub fn save(&self, message: &mut Message) -> Result<(), String> {
@@ -214,23 +233,63 @@ impl Store {
 
     /// Build the model context one row at a time, ending at the submitted question.
     pub fn history(&self, question_id: &str, model: &ModelConfig) -> Result<Vec<Turn>, String> {
+        self.history_window(question_id, model, None, true)
+    }
+
+    pub fn history_window(
+        &self,
+        anchor: &str,
+        model: &ModelConfig,
+        max_messages: Option<usize>,
+        require_question: bool,
+    ) -> Result<Vec<Turn>, String> {
+        self.history_windows(anchor, &[model], max_messages, require_question)
+            .map(|mut rows| rows.remove(0))
+    }
+
+    /// A parallel submission shares one branch snapshot and decodes each saved row only once.
+    pub(crate) fn history_windows(
+        &self,
+        anchor: &str,
+        models: &[&ModelConfig],
+        max_messages: Option<usize>,
+        require_question: bool,
+    ) -> Result<Vec<Vec<Turn>>, String> {
+        let mut contexts = vec![Vec::new(); models.len()];
+        if max_messages == Some(0) {
+            return Ok(contexts);
+        }
         self.read(|db| {
-            let mut query = db.prepare(PATH_SQL)?;
-            let mut rows = query.query([question_id])?;
-            let mut turns = Vec::new();
+            // Walk IDs only. A window that starts at an assistant reply also retains its user prompt.
+            let mut query = db.prepare_cached("WITH RECURSIVE chain(seq,parent_id,role,n) AS (
+                SELECT rowid,parent_id,role,1 FROM message WHERE id=?1
+                UNION ALL
+                SELECT m.rowid,m.parent_id,m.role,c.n+1 FROM chain c JOIN message m ON m.id=c.parent_id
+                WHERE ?2 IS NULL OR c.n<?2 OR c.role<>'user'
+            ) SELECT m.payload FROM (SELECT seq FROM chain ORDER BY n DESC LIMIT -1) c CROSS JOIN message m ON m.rowid=c.seq")?;
+            let mut rows = query.query(params![anchor, max_messages.map(|v| v.min(i64::MAX as usize) as i64)])?;
             let mut ends_at_question = false;
             while let Some(row) = rows.next()? {
                 let prior: HistoryRow = serde_json::from_slice(
                     row.get_ref(0)?.as_bytes().map_err(rusqlite::Error::from)?,
                 )?;
+                if prior.context_boundary {
+                    contexts.iter_mut().for_each(Vec::clear);
+                    ends_at_question = false;
+                    continue;
+                }
                 ends_at_question = prior.role == Role::User && !prior.awaiting_input;
-                recovery::append_history(&mut turns, &prior.into(), model, false)
-                    .map_err(StoreError::History)?;
+                if prior.awaiting_input { continue; }
+                let message = prior.into();
+                for (model, turns) in models.iter().zip(&mut contexts) {
+                    recovery::append_history(turns, &message, model, false)
+                        .map_err(StoreError::History)?;
+                }
             }
-            if !ends_at_question {
+            if require_question && !ends_at_question {
                 return Err(Invalid("找不到原问题"));
             }
-            Ok(turns)
+            Ok(contexts)
         })
     }
 

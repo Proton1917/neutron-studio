@@ -27,6 +27,8 @@ pub struct ModelConfig {
     pub context_window: Option<u64>,
     pub effort: Option<String>,
     pub provider: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Value>,
     pub vision: bool,
     pub pdf: bool,
     pub tools: bool,
@@ -88,6 +90,52 @@ impl std::ops::AddAssign for Usage {
             *self.cost.get_or_insert(0.0) += cost;
         }
     }
+}
+
+/// A receipt's durations are measured on the provider call, not on the entire conversation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoundTiming {
+    pub completed_at: i64,
+    pub time_completion_ms: u64,
+    pub time_first_token_ms: Option<u64>,
+    pub time_thinking_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThoughtTiming {
+    pub started_at: Option<i64>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SpanKind {
+    ApprovalWait,
+    ToolExecution,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolTiming {
+    pub kind: SpanKind,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub started_at: i64,
+    pub completed_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MessageTimings {
+    pub started_at: Option<i64>,
+    pub completed_at: Option<i64>,
+    /// Indexed by round_usage, including holes when an older answer is resumed.
+    pub rounds: Vec<Option<RoundTiming>>,
+    /// Indexed by reasoning ordinal so a continuation can move the text part.
+    pub thinking: Vec<ThoughtTiming>,
+    pub spans: Vec<ToolTiming>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -238,16 +286,26 @@ pub struct Message {
     pub sequence: u64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_input: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub context_boundary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_names: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_messages: Option<usize>,
     pub group_id: Option<String>,
     pub model: Option<ModelConfig>,
     pub system: String,
     pub segments: Vec<Segment>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub translations: Vec<Value>,
     pub attachments: Vec<Attachment>,
     pub status: Status,
     pub error: Option<String>,
     pub finish_reason: Option<String>,
     pub usage: Usage,
     pub round_usage: Vec<Usage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timings: Option<MessageTimings>,
     pub remaining_rounds: u32,
     pub pro: Option<Value>,
     pub rounds: Vec<Turn>,

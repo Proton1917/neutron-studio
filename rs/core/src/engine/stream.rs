@@ -1,6 +1,6 @@
-use super::{Control, Engine, id, tools};
+use super::{Control, Engine, id, timing, tools};
 use crate::{
-    mcp,
+    attachments, mcp,
     model::*,
     pro, provider, recovery, responses, settings,
     transport::{self, TransportError},
@@ -24,6 +24,8 @@ struct Argument {
 // Partial JSON is display-only. Approval is impossible until the entire response has been decoded.
 #[derive(Default)]
 struct Attempt {
+    clock: timing::Invocation,
+    thought: timing::Thought,
     arguments: BTreeMap<usize, Argument>,
     usage_before: Option<Usage>,
     emitted_text: String,
@@ -63,14 +65,21 @@ impl Attempt {
         answer: &mut Message,
         delta: Delta,
     ) -> Result<(), String> {
+        self.clock.observe(&delta, Instant::now());
         match delta {
             Delta::Text(text) => {
+                if !text.is_empty() {
+                    self.thought.stop(answer);
+                }
                 self.emitted_text.push_str(&text);
                 recovery::append_text(answer, &text);
             }
             Delta::Thinking(text) => {
                 self.emitted_thinking.push_str(&text);
                 thinking(answer, &text);
+                if !text.is_empty() {
+                    self.thought.start(answer);
+                }
             }
             Delta::Tool {
                 index,
@@ -78,6 +87,7 @@ impl Attempt {
                 name,
                 arguments,
             } => {
+                self.thought.stop(answer);
                 let part = self.arguments.entry(index).or_default();
                 if let Some(id) = id {
                     part.id = id;
@@ -174,8 +184,15 @@ impl Attempt {
         answer: &mut Message,
         completion: Option<&Completion>,
     ) -> Result<(), String> {
+        let end = Instant::now();
+        self.thought.stop(answer);
         if let Some(done) = completion {
             self.receipt(answer, done.usage);
+        }
+        if self.usage_before.is_some() {
+            self.clock.record(answer, answer.round_usage.len() - 1, end);
+        }
+        if let Some(done) = completion {
             answer.finish_reason = Some(done.finish_reason.clone());
             // Some endpoints emit the last text only on the terminal event.
             if let Some(delta) = done.thinking.strip_prefix(&self.emitted_thinking) {
@@ -192,35 +209,122 @@ impl Attempt {
     }
 }
 
+// Dropping the join handle must never dispatch a request after cancellation.
+async fn provider_setup<T: Send + 'static>(
+    control: &Control,
+    setup: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let mut task = tokio::task::spawn_blocking(setup);
+    tokio::select! {
+        biased;
+        _=control.cancel.cancelled()=>{
+            task.abort();
+            Err("已停止".into())
+        }
+        result=&mut task=>result.map_err(|_|"加载供应商设置中断")?,
+        _=sleep(Duration::from_secs(30))=>{
+            task.abort();
+            Err("读取供应商设置或钥匙串超时，尚未发送请求。请检查钥匙串是否已解锁。".into())
+        }
+    }
+}
+
+pub(super) struct PreparedHistory {
+    pub turns: Vec<Turn>,
+    pub first: Option<(Request, usize)>,
+}
+
 impl Engine {
+    fn request_for(
+        &self,
+        answer: &Message,
+        model: &ModelConfig,
+        mut turns: Vec<Turn>,
+        continuation: bool,
+    ) -> Result<(Request, usize), String> {
+        let mut tools = Vec::new();
+        if answer.pro.is_none() {
+            if model.tools
+                && answer
+                    .tool_names
+                    .as_ref()
+                    .is_none_or(|names| !names.is_empty())
+                && (answer.remaining_rounds > 0 || responses::is_persistent(model))
+            {
+                tools = tools::catalog(&mcp::load(&self.dir)?);
+                if let Some(names) = &answer.tool_names {
+                    tools.retain(|tool| names.contains(&tool.name));
+                }
+            }
+            recovery::append_history(&mut turns, answer, model, true)?;
+        }
+        let mut request = Request {
+            model: model.clone(),
+            system: answer.system.clone(),
+            turns,
+            tools,
+            continuation,
+        };
+        let compacted = recovery::compact(&mut request)?;
+        Ok((request, compacted))
+    }
+
+    // A summary can replace older images or PDFs. Only reject attachments retained on the wire.
+    pub(super) fn check_history(
+        &self,
+        answer: &Message,
+        history: &mut PreparedHistory,
+    ) -> Result<(), String> {
+        let model = answer.model.as_ref().ok_or("回答缺少模型信息")?;
+        let (request, count) = self.request_for(answer, model, history.turns.clone(), false)?;
+        for turn in &request.turns {
+            attachments::validate_model(model, &turn.attachments)?;
+        }
+        history.first = Some((request, count));
+        Ok(())
+    }
+
     pub(super) async fn run(
         &self,
         answer: &mut Message,
         control: &Control,
         mut continuation: bool,
+        prepared: Option<PreparedHistory>,
     ) -> Result<(), String> {
         let model = answer.model.clone().ok_or("回答缺少模型信息")?;
         let dir = self.dir.clone();
         let route = model.clone();
-        let (client, key) = tokio::task::spawn_blocking(move || {
+        let preferences = self.preferences.clone();
+        let (client, key) = provider_setup(control, move || {
             let proxy = settings::load(&dir)?.proxy;
-            let client = transport::client(proxy.as_deref()).map_err(|e| e.to_string())?;
+            let rules = preferences.record("preferences", "app.proxy.bypass_rules")?;
+            let (client, _) = transport::client_for(
+                proxy.as_deref(),
+                rules.as_ref().and_then(|v| v.as_str()).unwrap_or_default(),
+                &route.endpoint,
+            )
+            .map_err(|e| e.to_string())?;
             let key = settings::api_key(&dir, &route)?;
             Ok::<_, String>((client, key))
         })
-        .await
-        .map_err(|_| "加载供应商设置中断")??;
-        let history = self
-            .store
-            .history(answer.parent_id.as_deref().ok_or("找不到原问题")?, &model)?;
+        .await?;
+        let (history, mut initial) = match prepared {
+            Some(previous) => (previous.turns, previous.first),
+            None => (
+                self.store.history_window(
+                    answer.parent_id.as_deref().ok_or("找不到原问题")?,
+                    &model,
+                    answer.max_messages,
+                    true,
+                )?,
+                None,
+            ),
+        };
         if answer.pro.is_some() {
-            let mut base = Request {
-                model: model.clone(),
-                system: answer.system.clone(),
-                turns: history,
-                ..Default::default()
+            let (base, count) = match initial {
+                Some(prepared) => prepared,
+                None => self.request_for(answer, &model, history, false)?,
             };
-            let count = recovery::compact(&mut base)?;
             note_compression(answer, count);
             return pro::run_streamed(
                 base,
@@ -242,29 +346,26 @@ impl Engine {
             if control.cancel.is_cancelled() {
                 return Err("已停止".into());
             }
+            if !first
+                && self.has_steer(&answer.topic_id)
+                && answer
+                    .rounds
+                    .last()
+                    .is_some_and(|r| !r.calls.is_empty() && r.calls.len() == r.results.len())
+            {
+                answer.finish_reason = Some("steered".into());
+                return Ok(());
+            }
             if !first {
                 answer.attempt_id = id();
             }
             first = false;
             answer.status = Status::Streaming;
             answer.finish_reason = None;
-            let list = if model.tools
-                && (answer.remaining_rounds > 0 || responses::is_persistent(&model))
-            {
-                tools::catalog(&mcp::load(&self.dir)?)
-            } else {
-                Vec::new()
+            let (request, compacted) = match initial.take() {
+                Some(prepared) => prepared,
+                None => self.request_for(answer, &model, history.clone(), continuation)?,
             };
-            let mut turns = history.clone();
-            recovery::append_history(&mut turns, answer, &model, true)?;
-            let mut request = Request {
-                model: model.clone(),
-                system: answer.system.clone(),
-                turns,
-                tools: list,
-                continuation,
-            };
-            let compacted = recovery::compact(&mut request)?;
             note_compression(answer, compacted);
             self.checkpoint(answer)?;
             let mut attempt = Attempt::default();
@@ -353,5 +454,31 @@ fn note_compression(answer: &mut Message, count: usize) {
         if !answer.segments.contains(&note) {
             answer.segments.push(note);
         }
+    }
+}
+
+#[cfg(test)]
+#[path = "timing_tests.rs"]
+mod timing_tests;
+
+#[cfg(test)]
+mod setup_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stopping_while_credentials_are_unavailable_does_not_dispatch() {
+        let control = Control::default();
+        let cancel = control.cancel.clone();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let waiting = provider_setup(&control, move || {
+            cancel.cancel();
+            blocked
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| "test watchdog")?;
+            Ok("late result")
+        });
+        let result = tokio::time::timeout(Duration::from_secs(1), waiting).await;
+        release.send(()).unwrap();
+        assert_eq!(result.unwrap(), Err("已停止".to_owned()));
     }
 }

@@ -1,4 +1,4 @@
-use super::{Server, validate};
+use super::{Server, find_tool, validate};
 use std::{
     fs,
     io::{ErrorKind, Write},
@@ -22,7 +22,34 @@ pub fn load(dir: &Path) -> Result<Vec<Server>, String> {
 }
 
 pub fn save(dir: &Path, list: &[Server]) -> Result<(), String> {
+    save_permissions(dir, list, None)
+}
+
+pub fn save_permissions(dir: &Path, list: &[Server], grant: Option<&str>) -> Result<(), String> {
     validate(list)?;
+    let previous = load(dir)?;
+    for server in list {
+        for tool in &server.tools {
+            let prior = find_tool(&previous, &tool.alias);
+            if let Some((origin, original)) = prior
+                && (origin.id != server.id
+                    || origin.config.endpoint != server.config.endpoint
+                    || !original.same_definition(tool))
+            {
+                return Err("工具来源或定义已变更，请重新发现。".into());
+            }
+            if tool.auto_approve
+                && !(server.enabled
+                    && server.id.is_some()
+                    && tool.allows_automatic()
+                    && prior.is_some_and(|(_, old)| {
+                        old.allows_automatic() || grant == Some(tool.alias.as_str())
+                    }))
+            {
+                return Err("请重新确认该工具的自动批准设置。".into());
+            }
+        }
+    }
     let temp = dir.join(format!(".mcp-{}.json", Uuid::new_v4()));
     let result = (|| -> std::io::Result<()> {
         let mut file = fs::OpenOptions::new()

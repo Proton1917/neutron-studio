@@ -1,5 +1,5 @@
-/// Exact Rust port of `tokenx@1.2.1`'s `estimateTokenCount` heuristic.
-/// Single-pass over UTF-8 with zero regex and zero heap allocation.
+//! Exact Rust port of `tokenx@1.2.1`'s `estimateTokenCount` heuristic.
+//! Single pass over UTF-8 without regex or heap allocation.
 
 #[inline]
 pub(crate) fn is_js_whitespace(c: char) -> bool {

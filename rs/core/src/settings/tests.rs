@@ -144,8 +144,10 @@ fn reset_only_archives_invalid_settings_and_preserves_existing_files() {
     let path = dir.join("settings.json");
     let archived = dir.join("settings.invalid.json");
     assert!(reset_invalid(dir).is_err());
-    let mut settings = Settings::default();
-    settings.proxy = Some(String::new());
+    let mut settings = Settings {
+        proxy: Some(String::new()),
+        ..Default::default()
+    };
     save(dir, &settings).unwrap();
     assert!(reset_invalid(dir).is_err());
     assert_eq!(load(dir).unwrap().proxy.as_deref(), Some(""));
@@ -171,6 +173,57 @@ fn reset_only_archives_invalid_settings_and_preserves_existing_files() {
     assert!(reset_invalid(dir).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"broken");
     assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+}
+
+#[test]
+fn provider_credentials_are_scoped_masked_rotated_and_replaced_by_id() {
+    let scope = Uuid::new_v4();
+    let dir = Path::new("isolated");
+    let mut model = Settings::default().models.remove(0);
+    let previous = account(dir, &model).unwrap();
+    model.id = format!("rs-provider/{scope}/custom::first");
+    let identity = account(dir, &model).unwrap();
+    assert_ne!(identity, previous);
+    model.id = format!("rs-provider/{scope}/custom::second");
+    assert_eq!(account(dir, &model).unwrap(), identity);
+    model.id = format!("rs-provider/{scope}/other::first");
+    assert_ne!(account(dir, &model).unwrap(), identity);
+    model.id = format!("rs-provider/{}/custom::first", Uuid::new_v4());
+    assert_ne!(account(dir, &model).unwrap(), identity);
+    model.id = format!("rs-provider/{scope}/custom::first");
+    model.endpoint.push_str("/different");
+    assert_ne!(account(dir, &model).unwrap(), identity);
+
+    let mut keys: Vec<ProviderKey> = serde_json::from_value(json!([
+        {"id":"a","key":"example-one","label":"研究用","isEnabled":true},
+        {"id":"b","key":"example-disabled","isEnabled":false},
+        {"id":"c","key":"example-two","isEnabled":true}
+    ]))
+    .unwrap();
+    let bundle = encode_keys(&mut keys, &[]).unwrap();
+    assert!(bundle.bytes().all(|byte| byte.is_ascii_graphic()));
+    let stored = decode_keys(&bundle).unwrap();
+    assert_eq!(next_key(&identity, &stored).unwrap(), "example-one");
+    assert_eq!(next_key(&identity, &stored).unwrap(), "example-two");
+    assert_eq!(next_key(&identity, &stored).unwrap(), "example-one");
+    let views = keys.into_iter().map(ProviderKey::view).collect::<Vec<_>>();
+    let display = serde_json::to_string(&views).unwrap();
+    assert!(!display.contains("example-"));
+    assert!(display.contains("keychainOnly"));
+    assert!(resolve_key(&[], &views[0].key, None).is_err());
+    assert!(resolve_key(&stored, &views[0].key, Some("c")).is_err());
+    let mut next: Vec<ProviderKey> = serde_json::from_value(json!([
+        {"id":"a","key":views[0].key,"isEnabled":false},
+        {"id":"c","key":"replacement","isEnabled":true}
+    ]))
+    .unwrap();
+    let patched = decode_keys(&encode_keys(&mut next, &stored).unwrap()).unwrap();
+    assert_eq!(next_key(&identity, &patched).unwrap(), "replacement");
+    assert_eq!(patched[0].key, "example-one");
+    assert_eq!(
+        decode_keys("legacy-secret").unwrap()[0].key,
+        "legacy-secret"
+    );
 }
 
 #[test]

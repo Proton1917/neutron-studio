@@ -18,10 +18,11 @@ use crate::{
         Completion, Message, ModelConfig, Role, Segment, Status, ToolCall, ToolResult, ToolStatus,
         Turn,
     },
+    provider::route,
     responses::is_persistent,
 };
-pub use context::compact;
 pub(crate) use context::compact_pro;
+pub use context::{compact, estimate_turns};
 use std::{collections::HashMap, time::Duration};
 
 const CONTINUE: &str = "Continue the interrupted answer exactly where it ended. Output only the remaining text. Keep the same language and formatting. Use the existing tool results.";
@@ -150,6 +151,7 @@ fn same_route(a: &ModelConfig, b: &ModelConfig) -> bool {
         && a.model == b.model
         && a.provider == b.provider
         && a.effort == b.effort
+        && matches!((route(a), route(b)), (Ok(previous), Ok(next)) if previous == next)
 }
 
 fn paired(turn: &Turn) -> bool {
