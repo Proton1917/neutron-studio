@@ -108,6 +108,7 @@ describe('useScrollPositionMemory', () => {
   const buildInputs = (overrides: Partial<ScrollPositionMemoryInputs> = {}): ScrollPositionMemoryInputs => ({
     topicId: 't1',
     itemCount: 3,
+    topPadding: 0,
     bottomPadding: 24,
     scrollerRef: { current: scroller as unknown as HTMLElement },
     vlistHandleRef: { current: handle as unknown as VListHandle },
@@ -169,6 +170,25 @@ describe('useScrollPositionMemory', () => {
     expect(enterReadingForRestore).toHaveBeenCalledTimes(1)
     expect(settleReadingRestore).toHaveBeenCalledTimes(1)
     expect(enterFollowingAfterRestore).not.toHaveBeenCalled()
+  })
+
+  it.each([0, 3, 256])('does not add the top spacer again when returning to scrollTop %i', (start) => {
+    const topPadding = 6
+    const index = start < 100 ? 0 : 2
+    const itemTop = index * 100
+    handle.findItemIndex.mockReturnValue(index)
+    handle.getItemOffset.mockReturnValue(itemTop)
+    handle.scrollToIndex.mockImplementation((_index: number, options: { offset: number }) => {
+      scroller.scrollTop = topPadding + itemTop + options.offset
+    })
+    cacheService.set('chat.scroll_anchor.t1', { key: keysByIndex[index], offset: start - itemTop })
+    for (let i = 0; i < 3; i++) {
+      const hook = renderHook(() => useScrollPositionMemory(buildInputs({ topPadding })))
+      flushRaf()
+      expect(scroller.scrollTop).toBe(start)
+      act(() => hook.result.current.save(true))
+      hook.unmount()
+    }
   })
 
   it('falls back to scrollTop when no virtua handle is available', () => {

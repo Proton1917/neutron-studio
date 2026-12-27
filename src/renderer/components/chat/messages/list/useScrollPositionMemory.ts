@@ -95,6 +95,8 @@ export interface ScrollPositionMemoryInputs {
   topicId: string | undefined
   /** Number of (data) items currently in the list. */
   itemCount: number
+  /** Virtua adds this start margin when restoring an item, but not when reading its offset. */
+  topPadding: number
   /** Padding reserved below the last message (so the bottom clears the composer). */
   bottomPadding: number
   scrollerRef: RefObject<HTMLElement | null>
@@ -187,7 +189,7 @@ export function useScrollPositionMemory(inputs: ScrollPositionMemoryInputs): Scr
         if (el) el.scrollTop = getRealBottom(el)
       } else {
         i.enterReadingForRestore()
-        handle?.scrollToIndex(target.index, { align: target.align, offset: target.offset })
+        handle?.scrollToIndex(target.index, { align: target.align, offset: target.offset - i.topPadding })
       }
       // 等 Virtua 应用滚动目标后，再保存当前阅读位置。
       settleFrame = requestAnimationFrame(() => {

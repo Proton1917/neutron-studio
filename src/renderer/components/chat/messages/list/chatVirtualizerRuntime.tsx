@@ -685,6 +685,7 @@ export function useChatVirtualizerRuntime<T>({
   const { save: saveScrollPosition } = useScrollPositionMemory({
     topicId,
     itemCount: items.length,
+    topPadding,
     bottomPadding,
     scrollerRef,
     vlistHandleRef,
