@@ -355,6 +355,7 @@ pub async fn painting_generate(
     input: ImageInput,
 ) -> Result<Vec<Value>, String> {
     let job = active.start(&request_id)?;
+    let _activity = neutron_core::power::Activity::begin();
     let db = db.inner().clone();
     let dir = crate::data_dir(&app)?;
     let state = db.clone();

@@ -5,6 +5,7 @@ pub mod anthropic;
 pub mod chat;
 pub mod legacy;
 pub mod mcp;
+pub mod power;
 pub mod pro;
 mod provider;
 pub mod python;

@@ -268,6 +268,7 @@ impl Engine {
         }
         (self.emit)(&answer);
         tokio::spawn(async move {
+            let _activity = crate::power::Activity::begin();
             let result = engine
                 .run(&mut answer, &control, continuation, history)
                 .await;

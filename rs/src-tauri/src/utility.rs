@@ -162,6 +162,7 @@ pub fn utility_text(
     let token = jobs.begin(&id)?;
     let limit = input.timeout_ms;
     tauri::async_runtime::spawn(async move {
+        let _activity = neutron_core::power::Activity::begin();
         let task = generate(app, store, input, token.clone(), &events);
         let result = tokio::select! {
             biased;

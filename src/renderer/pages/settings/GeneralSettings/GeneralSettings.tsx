@@ -489,11 +489,7 @@ const GeneralSettings: FC = () => {
         <SettingDivider />
         <SettingRow id="setting-general-prevent-sleep-when-busy" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.power.prevent_sleep_when_busy')}</SettingRowTitle>
-          <Switch
-            disabled={!!systemNotice}
-            checked={preventSleepWhenBusy}
-            onCheckedChange={(checked) => void setPreventSleepWhenBusy(checked)}
-          />
+          <Switch checked={preventSleepWhenBusy} onCheckedChange={(checked) => void setPreventSleepWhenBusy(checked)} />
         </SettingRow>
       </SettingGroup>
       <ContextManagementSettings />

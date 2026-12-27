@@ -104,6 +104,7 @@ pub fn application(visible: bool) -> tauri::App {
             let dir = data_dir(app.handle())?;
             std::fs::create_dir_all(&dir)?;
             let db = Arc::new(Store::open(&dir.join("neutron.sqlite3"))?);
+            records::sync_power_preference(&db)?;
             let python = PythonScheduler::default();
             let handle = app.handle().clone();
             let feed = Arc::new(updates::Feed::default());
