@@ -20,6 +20,8 @@ python3 -B "$live" --run --hold --reopen
 | `python cold` | 从预置代码块统计 120 种排列。需冷启数据时作为首项执行。 |
 | `routes responses claude` | 依次核对指定协议的实际请求与回复。 |
 | `pro branches`、`mcp gcd`、`library search-jump` | 分别检查回答分支、工具审批或搜索跳转。 |
+| `pro stages` | 四路先返回进度，等第一段公开摘要出现后再提交候选。检查单个 Reasoned 面板、两段带标题的摘要、推理时间与用量，核对七次本机回执。 |
+| `pro pro` | 模拟一路失败和汇总中断，继续后在通用设置切换 Pro 分支视图，确认选中的回答与请求数不变。 |
 | `compare chat light`、`compare tools dark` | 指定场景和主题。单独输入 `compare` 会完成两种主题下的聊天与工具对照。 |
 | `attachments prepare` | 准备公开附件草稿。按 [附件说明](attachments.py) 逐步操作。 |
 | `attachments edit`、`attachments regenerate` | 在附件专项打开已有消息，检查文本、图片和 PDF，取消后按当前模型重新生成。 |
@@ -35,6 +37,8 @@ python3 -B "$live" --run --hold --reopen
 未使用 `--hold` 时，`--reopen` 在所选组完成后集中执行一次。动态对照有 18 个操作时点，另外 4 个时点需真正退出重开。对照使用「数学家」和公开回放回复，基准使用「默认助手」。每次尝试单独保存到 `.context/rs-notes/renderer/<BUILD>/sessions/<会话>/`，含启动器活动记录、分组结果和失败原因。正常退出后清理临时资料。未能确认实例退出时保留资料并停止重启。
 
 单独运行 `--suite recovery --hold --reopen` 时，先用 `recovery compact checkpoint` 检查短窗口压缩和断线后的工具检查点。输入 `reopen` 重开，核对没有自动重放后再通过窗口继续生成。
+
+离屏运行 `python3 -B rs/tests/macos/renderer/web_parallel.py stages` 可在探索期间切换视图，检查切换前后的回答、请求次序、两段摘要和重启后的公式。将参数改为 `pro` 可核对中断、重开、继续与显示偏好的持久化。隐藏窗口的动画可能停在首帧，界面展示效果应以签名应用实拍为准。
 
 ## 静态样本
 
