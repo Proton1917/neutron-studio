@@ -1,28 +1,38 @@
 # 签名应用的辅助功能验收
 
-用 macOS 自带的 Swift、AX 和 lsof 检查当前工作树中的 Neutron Studio RS。驱动不安装或启动应用，不申请权限，不发送全局按键，不读剪贴板。请仅在隔离资料中使用公开测试内容，控件树会显示可见消息的部分文本。不要通过命令行输入凭据。
+用 macOS 自带的 Swift、AX 和 lsof 检查当前工作树中的 Neutron Studio RS。辅助功能驱动 `rs-ax` 不安装或启动应用，不申请权限，不发送全局按键，不读剪贴板。请仅在隔离资料中使用公开测试内容，控件树会显示可见消息的部分文本。不要通过命令行输入凭据。
 
 ## 构建与定位
 
 从包含 `rs/` 的工作树根目录执行。Swift 源码路径必须为绝对路径，驱动据此定位工作树。
 
 ```zsh
-export TMPDIR="$PWD/.context/tmp"
+source .context/env.sh
 mkdir -p "$TMPDIR"
 xcrun swiftc -target arm64-apple-macosx14 -warnings-as-errors \
   -module-cache-path "$TMPDIR/ax-cache" -o .context/rs-ax "$PWD/rs/tests/macos/ax.swift"
+xcrun swiftc -target arm64-apple-macosx14 -warnings-as-errors \
+  -module-cache-path "$TMPDIR/ax-cache" -o .context/rs-launch "$PWD/rs/tests/macos/launch.swift"
 .context/rs-ax trust
 ```
 
-若系统未允许访问，则停在权限检查，不会弹出授权窗口。请先按打包流程验证签名。首次验收可用以下命令为该次测试创建空目录并启动签名包。已有实例时沿用其 `NEUTRON_RS_DATA_DIR` 和 PID。
+若系统未允许访问，则停在权限检查，不会弹出授权窗口。请先按打包流程验证签名。首次验收时创建隔离资料目录并预检。已有后台实例时沿用它的 `NEUTRON_RS_DATA_DIR` 和 PID，跳过启动。
 
 ```zsh
+export NEUTRON_RS_BACKGROUND=1
 export NEUTRON_RS_DATA_DIR="$(mktemp -d "$PWD/.context/ax-profile.XXXXXXXX")"
-app="$PWD/rs/target/release/bundle/macos/Neutron Studio RS.app"
-exe="$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
-"$app/Contents/MacOS/$exe" &
-p=$!
+.context/rs-launch check
 ```
+
+预检通过后，在同一个 zsh 中启动。启动器直接执行包内程序，显式指定资料、主目录和临时目录。它只在确认子进程使用指定资料库的独占锁、处于 Accessory 模式且未激活后，才输出应用 PID。后台窗口仍可能可见。
+
+```zsh
+coproc .context/rs-launch run
+launcher=$!
+read -p -t 20 p && print -r -- "$p"
+```
+
+未读到 PID 时停止操作并检查启动器的错误输出。验收结束后向启动器发送 `kill -TERM "$launcher"`，再执行 `wait "$launcher"`。观察到应用激活时启动器返回 2，启动或退出失败时返回 1，未观察到激活且正常退出时返回 0。
 
 等主窗口加载完成后执行 `.context/rs-ax "$p" tree`。驱动核对程序标识、包与可执行文件路径、该 PID 打开的 `neutron.sqlite3.lock` 和主窗口归属。拒绝其他目录、符号链接重定向和系统面板。重启复测请保留资料目录，更新 PID。
 

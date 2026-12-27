@@ -45,6 +45,10 @@ METRICS = r"""
     user:box(q('.message-user .message-content-container')),
     assistant:box(q('.message-assistant .message-content-container')),
     answers:all('.message-assistant .message-content-container').map(box),
+    disclosures:all('.message-assistant .neutron-disclosure-panel').map(e=>({
+      opacity:Number(getComputedStyle(e).opacity),box:box(e),
+      animations:e.getAnimations().map(a=>[a.animationName,a.currentTime])
+    })),
     identity:box(q('.message-identity-pill')),thought:box(q('.thinking-effect')),
     heading:box(q('.markdown h3')), table:box(q('.markdown table')), codeBox:box(q('.code-viewer')),
     formulas:all('.katex').map(e=>[e.querySelector('annotation')?.textContent,box(e)]),
@@ -291,9 +295,12 @@ def main():
     opts = argparse.ArgumentParser(description=__doc__)
     opts.add_argument('--width', nargs='+', type=int, choices=SIZES, default=list(SIZES))
     opts.add_argument('--theme', nargs='+', choices=['light','dark'], default=['light','dark'])
+    opts.add_argument('--repeat', action='store_true', help='在独立目录复采，保留已有的原图和记录')
     args = opts.parse_args()
     build = RUNNER.stat().st_mtime_ns
     out = RESULTS / ('web-messages-' + str(build))
+    if args.repeat:
+        out = out / f'run-{time.time_ns()}'
     require(out.resolve()==out,'结果目录不能使用链接')
     out.mkdir(parents=True,exist_ok=True)
     for theme in args.theme:

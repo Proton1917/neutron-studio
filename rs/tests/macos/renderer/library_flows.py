@@ -37,6 +37,7 @@ CASES = ("assistant", "new-topic", "edit-history", "search-jump", "archive-resto
 NAME, INSTRUCTION = "组合数学验收", "仅讨论公开组合数学样本。"
 MATH, SEND, NEW = "AXButton=编辑助手: 数学家", "AXButton=发送", "AXButton=新对话"
 TITLE = "AXStaticText=矩形覆盖 归档"
+TOPIC_SEARCH = "AXTextField=搜索对话..."
 PREV, NEXT = "AXButton=上一页", "AXButton=下一页"
 MULTI = "AXCheckBox=多选"
 PAIR = ("library-left", "library-right")
@@ -137,7 +138,7 @@ def show_topics(ui):
     ui.wait("AXCheckBox=话题")
     if '"0"' in next(ui.lines("AXCheckBox=话题")):
         ui.press("AXCheckBox=话题")
-    ui.wait("AXTextField=搜索对话...")
+    ui.wait(TOPIC_SEARCH)
 
 
 def home(ui):
@@ -351,13 +352,17 @@ def jump(ui, answer, label):
     take(ui, label + "-opened", query=query, target=answer["id"])
 
 
-def selected_menu(ui, label):
+def selected_menu(ui, topic, token, label):
+    from revisit import topic_rows
+
     show_topics(ui)
-    ui.wait(condition=lambda: any("[已选]" in row for row in ui.lines("AXStaticText=~归档")))
-    (row,) = [r for r in ui.lines("AXStaticText=~归档") if "[已选]" in r]
-    name = json.loads(re.match(r'AXStaticText ("(?:[^"\\]|\\.)*")', row)[1])
-    target = "AXStaticText=" + name
-    index = list(ui.lines(target)).index(row) + 1
+    target = "AXStaticText=" + topic_snapshot(ui, topic)["title"] + " 归档"
+    # WebKit 将后续虚拟行的偏移计入 AX 高度。先过滤列表，再按选中状态区分同名项。
+    flows.enter_text(ui, TOPIC_SEARCH, token)
+    ui.wait(target, condition=lambda: all(token in name for name, _ in topic_rows(ui.tree)))
+    require(ui.state()["topic"] == topic, "侧栏选中项与目标话题不符")
+    (index,) = [i for i, row in enumerate(ui.lines(target), 1) if "[已选]" in row]
+    ui.action("focus", target, index)
     ui.action("show-menu", target, index)
     ui.wait("=编辑对话名", "=归档")
     ui.press(flows.control(ui, label, ("AXMenuItem", "AXButton", "AXStaticText")))
@@ -388,6 +393,7 @@ def result_target(tree, text):
 def open_restored(ui, saved):
     home(ui)
     sidebar = "AXStaticText=" + saved["title"] + " 归档"
+    flows.enter_text(ui, TOPIC_SEARCH, saved["title"])
     ui.wait(sidebar)
     require(len(list(ui.lines(sidebar))) == 1, "恢复后的话题标题不唯一")
     ui.press(sidebar)
@@ -399,12 +405,15 @@ def open_restored(ui, saved):
         condition=lambda: ui.state()["topic"] == saved["topic"] and ui.state()["leaf"] == saved["leaf"],
     )
     require(topic_snapshot(ui, saved["topic"]) == saved, "恢复后对话内容或选中分支发生变化")
+    ui.action("set", TOPIC_SEARCH, value="")
 
 
 def archive(ui, topic, token):
     require(ui.state()["topic"] == topic, "选中话题与预期不符")
     title = "组合数学记录" + token
-    selected_menu(ui, "编辑对话名")
+    original = topic_snapshot(ui, topic)
+    require(original["title"] == original["messages"][0]["text"], "首问未生成标题或原标题被编辑覆盖")
+    selected_menu(ui, topic, token, "编辑对话名")
     field = "AXTextField=输入新名称"
     ui.wait(field, "AXButton=保存")
     flows.enter_text(ui, field, title)
@@ -412,7 +421,8 @@ def archive(ui, topic, token):
     sidebar = "AXStaticText=" + title + " 归档"
     ui.wait(sidebar, condition=lambda: topic_snapshot(ui, topic)["title"] == title)
     before = topic_snapshot(ui, topic)
-    selected_menu(ui, "归档")
+    require(before == dict(original, title=title), "改名改变了消息或选中分支")
+    selected_menu(ui, topic, token, "归档")
     ui.wait(condition=lambda: ui.has("AXButton=移至归档") or topic_snapshot(ui, topic)["archived"])
     if ui.has("AXButton=移至归档"):
         ui.press("移至归档")

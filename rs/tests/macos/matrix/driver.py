@@ -55,12 +55,24 @@ class Driver:
         if self.build is not None and EXE.stat().st_mtime_ns != self.build:
             raise RuntimeError("验收期间签名包已变化，本轮停止。")
         cmd = [CONTEXT / "rs-ax", self.pid, action, *map(str, args)]
-        p = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=35)
+        # Only retry a failed lookup or screenshot. Never replay a dispatched action.
+        for attempt in range(3):
+            p = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=35)
+            if p.returncode != 1:
+                break
+            reason = p.stderr.strip()
+            lookup = reason.startswith(("未找到唯一的 RS 标准窗口", "RS 主窗口尚未暴露 AXWebArea", "读取控件 失败"))
+            capture = action == "capture" and "could not create image from window" in reason
+            if not (lookup or capture) or attempt == 2:
+                break
+            time.sleep(.12 * (attempt + 1))
         if p.returncode:
             if p.returncode < 0:
                 raise RuntimeError(f"rs-ax {action} 收到信号 {-p.returncode}，操作是否生效需重新核对。")
             message = p.stderr.strip()
-            if action == "tree" and ("主窗口尚未暴露 AXWebArea" in message or "AX 错误 -25202" in message):
+            if action == "tree" and any(part in message for part in (
+                "主窗口尚未暴露 AXWebArea", "未找到唯一的 RS 标准窗口", "AX 错误 -25202", "AX 错误 -25204"
+            )):
                 return ""
             if action in ("hover", "hover-title") and "系统未允许发送事件" in message:
                 raise Missing("系统未允许向目标发送悬停事件，未申请新权限。")

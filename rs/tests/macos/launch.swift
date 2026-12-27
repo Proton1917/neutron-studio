@@ -35,6 +35,18 @@ guard bundle.resolvingSymlinksInPath().path == path, let app = Bundle(url: bundl
       manager.isExecutableFile(atPath: executable)
 else { fail("无法确认本工作树中的 Neutron Studio RS 发布包。") }
 
+let database = profile + "/neutron.sqlite3"
+let lock = database + ".lock"
+for file in [database, lock, database + "-shm", database + "-wal", database + "-journal"] {
+    var info = stat()
+    if lstat(file, &info) == 0 {
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1
+        else { fail("隔离资料库及锁必须是独立的普通文件。") }
+    } else if errno != ENOENT {
+        fail("无法核对隔离资料库及锁。")
+    }
+}
+
 let home = profile + "/home", temporary = profile + "/tmp"
 for directory in [home, temporary] {
     if (try? manager.attributesOfItem(atPath: directory)) != nil {
@@ -49,28 +61,47 @@ if args == ["check"] { print("已确认发布包路径及隔离目录，未启�
 
 let lease = open(profile, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
 guard lease >= 0, flock(lease, LOCK_EX | LOCK_NB) == 0 else { fail("该隔离资料目录已在使用或无法锁定。") }
-let config = NSWorkspace.OpenConfiguration()
-config.createsNewApplicationInstance = true
-config.activates = false
-config.hides = args.contains("--hidden")
-config.promptsUserIfNeeded = false
-config.addsToRecentItems = false
-config.environment = [
+// 直接执行包内程序，让指定环境和调用方的沙箱随子进程生效。
+let child = Process()
+child.executableURL = URL(fileURLWithPath: executable)
+child.currentDirectoryURL = URL(fileURLWithPath: profile, isDirectory: true)
+child.standardInput = FileHandle.nullDevice
+child.standardOutput = FileHandle.nullDevice
+child.standardError = FileHandle.nullDevice
+child.environment = [
     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
     "HOME": home, "CFFIXED_USER_HOME": home,
     "TMPDIR": temporary, "TMP": temporary, "TEMP": temporary,
     "NEUTRON_RS_DATA_DIR": profile, "NEUTRON_RS_BACKGROUND": "1"
 ]
 
-// Launch Services 启动的应用不是驱动的子进程。只观察本次返回的实例，不订阅其他应用的通知。
+func holdsLock(_ pid: pid_t) -> Bool {
+    let fd = open(lock, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+          flock(fd, LOCK_SH | LOCK_NB) == -1, errno == EWOULDBLOCK else { return false }
+    let probe = Process()
+    probe.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+    probe.arguments = ["-nP", "-a", "-t", "-p", String(pid), "--", lock]
+    probe.standardOutput = FileHandle.nullDevice
+    guard (try? probe.run()) != nil else { return false }
+    probe.waitUntilExit()
+    return probe.terminationStatus == 0
+}
+
 var instance: NSRunningApplication?
 var activation: NSKeyValueObservation?
-var termination: NSKeyValueObservation?
 var activated = false
 var stopping = false
 func requestExit() {
+    guard !stopping, child.isRunning else { return }
     stopping = true
-    if let instance, !instance.isTerminated { _ = instance.terminate() }
+    if instance?.terminate() != true { child.terminate() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+        if child.isRunning { child.terminate() }
+    }
 }
 let signals = [SIGTERM, SIGINT].map { number in
     signal(number, SIG_IGN)
@@ -80,28 +111,44 @@ let signals = [SIGTERM, SIGINT].map { number in
     return source
 }
 
-NSWorkspace.shared.openApplication(at: bundle, configuration: config) { launched, error in
-    DispatchQueue.main.async {
-        guard let launched, launched.bundleIdentifier == id,
-              launched.bundleURL?.resolvingSymlinksInPath().path == path,
-              launched.executableURL?.resolvingSymlinksInPath().path == executable,
-              launched.processIdentifier > 0
-        else { fail("启动失败或目标不符，系统错误码 \((error as NSError?)?.code ?? 0)。") }
-        instance = launched
-        let pid = launched.processIdentifier
-        FileHandle.standardOutput.write(Data("\(pid)\n".utf8))
-        activation = launched.observe(\.isActive, options: [.initial, .new]) { target, change in
+do { try child.run() }
+catch { fail("无法直接启动签名应用，系统错误码 \((error as NSError).code)。") }
+
+let pid = child.processIdentifier
+let deadline = ProcessInfo.processInfo.systemUptime + 10
+var ready = false
+var hideRequested = false
+while child.isRunning && !stopping && !activated && ProcessInfo.processInfo.systemUptime < deadline {
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
+    guard let app = instance ?? NSRunningApplication(processIdentifier: pid) else { continue }
+    if instance == nil {
+        instance = app
+        activation = app.observe(\.isActive, options: [.initial, .new]) { target, change in
             let active = change.newValue ?? target.isActive
             activated = activated || active
             log("rs-launch pid=\(pid) active=\(active) hidden=\(target.isHidden) uptime_ns=\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))")
         }
-        termination = launched.observe(\.isTerminated, options: [.initial, .new]) { target, _ in
-            if target.isTerminated {
-                log("rs-launch pid=\(pid) terminated=true observed_active=\(activated)")
-                exit(activated ? 2 : 0)
-            }
-        }
-        if stopping { requestExit() }
     }
+    guard app.bundleIdentifier == id, app.bundleURL?.resolvingSymlinksInPath().path == path,
+          app.executableURL?.resolvingSymlinksInPath().path == executable,
+          app.activationPolicy == .accessory, !app.isActive, !app.isTerminated else { continue }
+    if args.contains("--hidden") && !app.isHidden {
+        if !hideRequested { hideRequested = app.hide() }
+        continue
+    }
+    guard holdsLock(pid), child.isRunning, !activated, !stopping else { continue }
+    signal(SIGPIPE, SIG_IGN)
+    do {
+        log("rs-launch pid=\(pid) profile_lock=true accessory=true hidden=\(app.isHidden)")
+        try FileHandle.standardOutput.write(contentsOf: Data("\(pid)\n".utf8))
+        ready = true
+    } catch { log("无法向验收进程返回 PID。") }
+    break
 }
-RunLoop.main.run()
+if !ready {
+    log("未确认指定资料库锁和未激活的后台实例，停止验收。")
+    requestExit()
+}
+child.waitUntilExit()
+log("rs-launch pid=\(pid) terminated=true observed_active=\(activated) status=\(child.terminationStatus)")
+exit(activated ? 2 : ready && child.terminationStatus == 0 ? 0 : 1)

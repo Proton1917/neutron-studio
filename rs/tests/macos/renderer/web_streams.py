@@ -327,7 +327,9 @@ def compare(view, server, out, record=capture):
     fresh = await_row(view, "complete", PREFIX + TAIL, 33)
     require(fresh["id"] != completed["id"] and fresh["parentId"] == completed["parentId"], "新回答未保留同一问题")
     view.wait("document.body.innerText.includes('76 Tokens')")
-    time.sleep(0.65)
+    # 用量先于正文完成刷新，须等当前分支的最后一行和三条公式绘出。
+    view.wait("((s) => s.blocks.some(b => b.id?.startsWith(" + json.dumps(fresh["id"] + "-part-") +
+              ")) && s.rendered.includes('最优排列') && s.math.length===3 && s.math.every(m=>m[1]))(" + DETAIL + ")")
     record(view, server, out, "live-regenerate")
     select_branch(view, completed, "上一页")
     record(view, server, out, "first-branch")
