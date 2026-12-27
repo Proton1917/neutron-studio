@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+from tempfile import TemporaryDirectory
+import time
 from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
@@ -102,20 +104,52 @@ def wire(ui):
     return result
 
 
+def painted_labels(image, window, info, labels):
+    """Count dark pixels in expanded summary labels in the light-mode replay."""
+    left, top, *_ = flows.frame(window)
+    scale = info["scale"]
+    counts = []
+    with TemporaryDirectory(dir=image.parent) as work:
+        local = Path(work) / image.name
+        local.write_bytes(image.read_bytes())
+        for line in labels:
+            x, y, w, h = flows.frame(line)
+            x, y, w, h = (x - left) * scale, (y - top) * scale, (w * scale // 4) * 4, h * scale
+            require(0 <= x < x + w <= info["pixels"][0] and 0 <= y < y + h <= info["pixels"][1],
+                    "阶段摘要超出签名截图范围")
+            pixels = flows.region(local, (x, y, w, h))
+            stride, remainder = divmod(len(pixels), w * h)
+            require(not remainder and stride in (3, 4), "无法识别截图像素格式")
+            counts.append(sum(max(pixels[i:i+3]) < 205 for i in range(0, len(pixels), stride)))
+    return counts
+
+
 def take(ui, key, *markers, question=legacy.QUESTION, messages=(), **extra):
     ui.preflight()
     ui.wait(*markers)
+    expanded = key in ("stage-open", "pro-summary") and not ui.ax_only
+    if expanded:
+        time.sleep(.35)
+        ui.wait(*markers)
     path = ui.out / key
     require(path.is_relative_to(CONTEXT) and path.resolve() == path and not path.with_suffix(".json").exists()
             and not path.with_suffix(".png").exists(), "不能覆盖已有验收材料")
     info = ui.capture_window(path.with_suffix(".png"))
     require(info["viewport"] == [1160, 780], "窗口尺寸变化")
+    if expanded:
+        labels = markers[1:] if key == "stage-open" else markers[:1]
+        info["labelInkPixels"] = painted_labels(
+            path.with_suffix(".png"), next(ui.lines("AXWindow")), info,
+            [next(ui.lines(label)) for label in labels],
+        )
     info.update(pid=int(ui.pid), executableMtimeNs=ui.build, entry=evidence.ENTRY, theme=ui.theme,
                 input=question, selection=ui.state(), synthetic=True,
                 controls=[next(ui.lines(name)) for name in markers], messages=legacy.observed(messages),
                 wire=wire(ui), **extra)
     with path.with_suffix(".json").open("x", encoding="utf-8") as out:
         json.dump(info, out, ensure_ascii=False, indent=2)
+    if expanded:
+        require(min(info["labelInkPixels"]) >= 12, "已读到阶段摘要控件，但签名截图未显示相应文字")
     print("协作验收", key, info["wire"]["requests"], flush=True)
 
 

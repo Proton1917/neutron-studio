@@ -53,7 +53,7 @@ final class NSRunningApplication: NSObject, @unchecked Sendable {
     let bundleURL: URL? = bundle
     let executableURL: URL? = URL(fileURLWithPath: executable)
     var isTerminated: Bool { finished }
-    @objc dynamic var isActive = false
+    @objc dynamic var isActive = scenario == "startupActivation"
     var isHidden = false
     enum Policy { case accessory, regular }
     var activationPolicy: Policy { scenario == "regular" && ready ? .regular : .accessory }
@@ -100,5 +100,9 @@ final class Process {
             launch()
         }
     }
-    func terminate() { preconditionFailure("Unexpected direct termination") }
+    func terminate() {
+        precondition(scenario == "startupActivation" && !ready && isRunning && executableURL?.path == executable)
+        log("simulated direct child exit")
+        finish()
+    }
 }

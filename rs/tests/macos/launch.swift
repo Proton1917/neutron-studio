@@ -268,14 +268,15 @@ while running() {
     } else if stopping {
         quitStarted = now
         log("rs-launch pid=\(pid) quit=requested")
-        if let app = instance, originalInstance(app) {
+        if !ready, let child {
+            // A rejected direct launch still belongs to this Process. It has not been handed to the driver.
+            if child.isRunning { child.terminate() }
+        } else if let app = instance, originalInstance(app) {
             // AppKit 发送请求时可能等待，主循环须继续处理激活通知与退出期限。
             DispatchQueue.global().async {
                 let sent = app.terminate()
                 log("rs-launch pid=\(pid) quit_sent=\(sent)")
             }
-        } else if !ready, let child {
-            child.terminate()
         }
     }
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))

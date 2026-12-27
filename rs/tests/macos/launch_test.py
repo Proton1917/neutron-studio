@@ -33,10 +33,19 @@ def check(binary, scenario):
     profile = binary.parent / scenario
     profile.mkdir()
     start = time.monotonic()
-    run = subprocess.run([binary, "run"], capture_output=True, text=True, timeout=15,
+    direct = scenario == "startupActivation"
+    prefix = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network-outbound)"] if direct else []
+    run = subprocess.run([*prefix, binary, "run"], capture_output=True, text=True, timeout=15,
                          env=dict(PATH="/usr/bin:/bin", TMPDIR=str(profile), HOME=str(profile),
                                   CFFIXED_USER_HOME=str(profile), NEUTRON_RS_DATA_DIR=str(profile), SCENARIO=scenario))
     elapsed = time.monotonic() - start
+    if direct:
+        assert run.stdout == "" and run.returncode == 2 and "mode=direct" in run.stderr, run
+        assert run.stderr.count("simulated direct child exit") == 1, run
+        assert "terminated=true observed_active=true" in run.stderr and "quit=timeout" not in run.stderr, run
+        assert "simulated SIGTERM" not in run.stderr and "simulated quit" not in run.stderr, run
+        print(f"{scenario}  exit={run.returncode}  {elapsed:.2f}s", flush=True)
+        return
     normal = scenario in ("normal", "lateUnlock")
     timed_out = not normal and scenario != "lockheld"
     signalled = scenario in ("blocked", "ignored", "denied", "rejected", "unresponsive")
@@ -57,5 +66,5 @@ if __name__ == "__main__":
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda scenario: check(binary, scenario), [
                 "normal", "blocked", "wronglock", "reused", "lockheld", "activated", "regular", "ignored", "denied",
-                "unavailable", "rejected", "unresponsive", "lateUnlock",
+                "unavailable", "rejected", "unresponsive", "lateUnlock", "startupActivation",
             ]))
