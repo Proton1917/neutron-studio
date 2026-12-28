@@ -303,7 +303,10 @@ def reveal_message(ui, target):
 
     ui.wait(target, "AXTextArea", "AXWebArea")
     if not readable():
-        ui.action("scroll", target)
+        matches = list(ui.lines(target))
+        if len(matches) > 1 and target != "AXStaticText=120":
+            raise Missing("无法唯一定位正文。")
+        ui.action("scroll", target, 1 if len(matches) > 1 else None)
         ui.wait(target, "AXTextArea", condition=readable)
 
 
@@ -530,7 +533,8 @@ def collect(ui, group, items):
                 if not ui.has(heading):
                     ui.press("AXButton=" + name)
                 ui.wait(heading, "=~API 地址")
-                shot("settings", "=~API 地址", heading, note=f"与旧版参考图同选{name}。")
+                note = f"选择{name}。仅 RS 窄窗。" if items["settings"]["viewport"][0] == 560 else f"与旧版参考图同选{name}。"
+                shot("settings", "=~API 地址", heading, note=note)
             if "settings-provider" in items:
                 ui.wait("AXButton=OpenRouter")
                 if not ui.has("AXHeading=~OpenRouter"):

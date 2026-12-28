@@ -52,8 +52,6 @@ def _general(ui):
 
 
 def _open_row(ui, server_id):
-    import flows
-
     ui.wait(ADD, "AXButton=" + SERVICE, absent=(SAVE,))
     _server(server_id)
     ui.press("AXButton=" + SERVICE)

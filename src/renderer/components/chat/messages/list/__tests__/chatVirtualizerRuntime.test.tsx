@@ -2035,11 +2035,12 @@ describe('useChatVirtualizerRuntime', () => {
 
   it.each([
     { start: 0, height: 137, expected: 73 },
+    { start: 0, height: 201, expected: 137, group: true },
     { start: 0, height: 520, expected: 200 },
     { start: 96, height: 137, expected: 0 }
   ])(
     'reveals tool output from the live edge without losing its header or a prior reading position ($start, $height)',
-    ({ start, height, expected }) => {
+    ({ start, height, expected, group }) => {
       const callbacks: ResizeObserverCallback[] = []
       const restore = installResizeObserverMock(callbacks)
       try {
@@ -2053,7 +2054,8 @@ describe('useChatVirtualizerRuntime', () => {
         const item = document.createElement('div')
         item.dataset.messageKey = 'answer'
         const card = document.createElement('section')
-        card.dataset.ui = 'chat.tool-call-card'
+        if (group) card.dataset.toolDisclosure = 'true'
+        else card.dataset.ui = 'chat.tool-call-card'
         card.getBoundingClientRect = () => new DOMRect(0, 200 - scroller.scrollTop, 580, 33 + growth)
         setElementLayoutPresence(card)
         item.append(card)

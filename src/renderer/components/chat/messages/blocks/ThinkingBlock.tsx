@@ -141,7 +141,11 @@ const ThinkingBlock: React.FC<Props> = ({
   }
 
   return (
-    <div ref={anchorRef} data-ui="part:message-reasoning" className="message-thought-container mb-3.5 max-w-full">
+    <div
+      ref={anchorRef}
+      data-ui="part:message-reasoning"
+      data-tool-disclosure={toolCount > 0 || undefined}
+      className="message-thought-container mb-3.5 max-w-full">
       <button
         type="button"
         aria-expanded={isExpanded}

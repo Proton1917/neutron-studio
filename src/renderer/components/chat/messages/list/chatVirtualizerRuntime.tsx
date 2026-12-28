@@ -174,7 +174,7 @@ const AUTOSCROLL_IDLE_MS = 250
 // anchor when a layout change drifts it by more than this. Kept above
 // subpixel/rounding noise so an already-stable viewport never churns.
 const FREEZE_REASSERT_TOLERANCE_PX = 2
-const TOOL_CARD_SELECTOR = '[data-ui~="chat.tool-call-card"]'
+const TOOL_CARD_SELECTOR = '[data-ui~="chat.tool-call-card"],[data-tool-disclosure]'
 const FREEZE_SEMANTIC_ANCHOR_SELECTOR =
   TOOL_CARD_SELECTOR +
   ',button,[role="button"],a,input,textarea,select,h1,h2,h3,h4,h5,h6,.block-wrapper,[data-message-id],p,pre,li,table'
@@ -448,12 +448,12 @@ export function useChatVirtualizerRuntime<T>({
       const rect = frozen.element.getBoundingClientRect()
       const currentTop = rect.top - el.getBoundingClientRect().top
       if (frozen.collapsedToolHeight !== undefined && rect.height > frozen.collapsedToolHeight) {
-        // Reveal the expanded result once, stopping at its header even for a very tall output.
+        // A reopened group can mount an already expanded card. Follow its growth up to its header.
         const growth = rect.height - frozen.collapsedToolHeight
         const shift = Math.max(0, Math.min(growth, frozen.elementViewportTop, getDistanceToBottom(el)))
         frozen.elementViewportTop -= shift
         frozen.offsetInItem += shift
-        frozen.collapsedToolHeight = undefined
+        frozen.collapsedToolHeight = rect.height
       }
       const drift = currentTop - frozen.elementViewportTop
       if (Math.abs(drift) > FREEZE_REASSERT_TOLERANCE_PX) {
