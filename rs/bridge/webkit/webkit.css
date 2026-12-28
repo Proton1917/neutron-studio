@@ -6,6 +6,33 @@ html.light {
   background-color: #e2e2e4;
 }
 
+/* PingFang's local face advances full-width glyphs by 1.02em in WebKit. Keep them on a one-em grid. */
+@font-face {
+  font-family: 'Neutron Han';
+  src: local('PingFangSC-Regular');
+  font-weight: 400;
+  size-adjust: 98.04%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+FF01-FF60;
+}
+
+@font-face {
+  font-family: 'Neutron Han';
+  src: local('PingFangSC-Semibold');
+  font-weight: 700;
+  size-adjust: 98.04%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+FF01-FF60;
+}
+
+html:lang(zh-CN) [data-message-virtual-list-scroller] {
+  --rs-system-fonts: var(--font-family-system);
+  --rs-message-fonts: var(--font-family);
+}
+
+html:lang(zh-CN) [data-message-virtual-list-scroller] .message-content-container {
+  --font-family-system: 'Neutron Han', var(--rs-system-fonts);
+  --font-family: var(--app-user-font-family, 'Neutron Han'), var(--rs-message-fonts);
+}
+
 /* WebKit's pretty wrapping shortens full Chinese lines by several characters. */
 html:lang(zh) .message-content-container .markdown p {
   text-wrap-style: auto;
@@ -81,6 +108,48 @@ html,
     .model-display-name {
       white-space: normal;
       overflow-wrap: anywhere;
+    }
+  }
+}
+
+/* Tool cards share the reading column with the sidebar and the overlaid composer. */
+[data-tool-disclosure] {
+  container: tool-history / inline-size;
+}
+
+@container tool-history (width < 22rem) {
+  [data-tool-disclosure] > .neutron-disclosure-panel {
+    padding: 0.375rem;
+  }
+
+  [data-ui~='chat.tool-call-card'] {
+    line-height: 1.4;
+
+    > header {
+      padding-inline-end: 0.375rem;
+
+      > button[aria-expanded] {
+        gap: 0.25rem;
+        padding-inline: 0.375rem;
+      }
+    }
+
+    dl {
+      padding-inline: 0.5rem;
+
+      > div {
+        gap: 0.375rem;
+        padding-block: 0.25rem;
+      }
+    }
+
+    pre {
+      max-height: min(12rem, 18dvh);
+      scrollbar-width: thin;
+    }
+
+    pre[data-multiline] {
+      white-space: pre;
     }
   }
 }

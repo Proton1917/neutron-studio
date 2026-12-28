@@ -711,7 +711,16 @@ export function useChatVirtualizerRuntime<T>({
     getDataKeyAtIndex,
     findDataIndexByKey,
     shouldRestore: () => viewportFollow.getState().reason === 'initializing',
-    isFollowing: viewportFollow.isFollowing,
+    isFollowing: () => {
+      if (viewportFollow.isFollowing()) return true
+      // A tool expanded at the live edge can fit entirely after resizing. Restore its bottom, not its old top.
+      const scroller = scrollerRef.current
+      return (
+        freezeAnchorRef.current?.collapsedToolHeight !== undefined &&
+        !!scroller &&
+        Math.abs(getDistanceToBottom(scroller)) <= FREEZE_REASSERT_TOLERANCE_PX
+      )
+    },
     enterFollowingAfterRestore,
     enterReadingForRestore,
     settleReadingRestore,

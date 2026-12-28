@@ -168,7 +168,7 @@ const ThinkingBlock: React.FC<Props> = ({
         />
       </button>
       {isExpanded && (
-        <div id={contentId} className={panelClass}>
+        <div id={contentId} className={panelClass} style={{ animation: document.hidden ? 'none' : undefined }}>
           {!isStreaming && content && !toolCount && (
             <button
               type="button"

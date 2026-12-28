@@ -94,7 +94,10 @@ export const ToolCallCard = memo(function ToolCallCard({
         </button>
       </header>
       {expanded && (
-        <div id={bodyId} className="neutron-disclosure-panel border-t-[0.5px] border-border">
+        <div
+          id={bodyId}
+          className="neutron-disclosure-panel border-t-[0.5px] border-border"
+          style={{ animation: document.hidden ? 'none' : undefined }}>
           <ToolCallBody tool={tool} />
           <ToolApprovalOutcome approval={tool.approval} />
         </div>
@@ -147,7 +150,11 @@ function ToolCallBody({ tool }: { tool: ToolResponseLike }) {
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-3 py-2">
         <dt>{t('message.tools.sections.input')}</dt>
         <dd className="m-0 min-w-0">
-          <pre className="m-0 max-h-72 overflow-auto font-mono break-words whitespace-pre-wrap">{input}</pre>
+          <pre
+            className="m-0 max-h-72 overflow-auto font-mono break-words whitespace-pre-wrap"
+            data-multiline={input?.includes('\n') || undefined}>
+            {input}
+          </pre>
         </dd>
       </div>
       {(toolResponse.response !== undefined || deferredOutput) && (

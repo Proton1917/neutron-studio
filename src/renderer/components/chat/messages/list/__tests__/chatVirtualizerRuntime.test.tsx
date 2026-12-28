@@ -3,6 +3,8 @@ import { type ReactNode, type Ref } from 'react'
 import type { VListHandle } from 'virtua'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { topicScrollAnchorService } from '@renderer/services/TopicScrollAnchorService'
+
 import {
   type ChatVirtualizerRuntime,
   type MessageVirtualListHandle,
@@ -2072,6 +2074,36 @@ describe('useChatVirtualizerRuntime', () => {
       }
     }
   )
+
+  it('returns to the bottom of a tool response after it fit entirely in the previous viewport', () => {
+    const raf = installQueuedAnimationFrame()
+    const topicId = 'tool-resize'
+    const save = vi.spyOn(topicScrollAnchorService, 'save')
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      render(<RuntimeDomProbe topicId={topicId} items={['reply']} onRuntime={(value) => (runtime = value)} />)
+      const scroller = runtime!.scrollerRef.current!
+      setElementMetric(scroller, 'clientHeight', () => 680)
+      setElementMetric(scroller, 'scrollHeight', () => 680)
+      runtime!.vlistHandleRef.current = createHandle(scroller)
+      const item = document.createElement('div')
+      item.dataset.messageKey = 'reply'
+      const card = document.createElement('section')
+      card.dataset.ui = 'chat.tool-call-card'
+      item.append(card)
+      runtime!.contentRef.current!.append(item)
+      raf.tick(2)
+      act(() => runtime!.takeUserControl('disclosure', card))
+      act(() => runtime!.scrollerProps.onScrollEnd())
+      expect(save).toHaveBeenLastCalledWith(topicId, null)
+      setElementMetric(scroller, 'scrollHeight', () => 980)
+      act(() => runtime!.scrollerProps.onScrollEnd())
+      expect(save).toHaveBeenLastCalledWith(topicId, { key: 'reply', offset: 0 })
+    } finally {
+      save.mockRestore()
+      raf.restore()
+    }
+  })
 
   it('uses the interacted DOM element to survive reflow inside one virtual item', () => {
     const callbacks: ResizeObserverCallback[] = []
