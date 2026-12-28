@@ -429,6 +429,7 @@ async fn open_editor(window: &WebviewWindow, path: PathBuf, id: String) -> Resul
 fn preview_extension(mime: &str) -> Option<&'static str> {
     match mime {
         "application/pdf" => Some("pdf"),
+        neutron_core::attachments::DOCX_MIME => Some("docx"),
         "image/png" => Some("png"),
         "image/jpeg" => Some("jpeg"),
         "image/gif" => Some("gif"),

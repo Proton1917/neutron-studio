@@ -194,6 +194,7 @@ pub fn application(visible: bool) -> tauri::App {
             commands::stop,
             commands::approve,
             attachments::pdf_read,
+            attachments::docx_read,
             library::library_index,
             library::library_change,
             library::library_search,

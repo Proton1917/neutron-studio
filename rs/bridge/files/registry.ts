@@ -9,6 +9,7 @@ import type { PhysicalFileMetadata } from '@shared/types/file'
 
 import {
   attachmentWarning,
+  DOCX_MIME,
   extractPdfText,
   MAX_BYTES,
   readAttachment,
@@ -80,6 +81,7 @@ const mimeTypes: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
   pdf: 'application/pdf',
+  docx: DOCX_MIME,
   txt: 'text/plain',
   md: 'text/markdown',
   csv: 'text/csv',
@@ -100,16 +102,18 @@ const mimeTypes: Record<string, string> = {
 function kind(mime: string) {
   return mime.startsWith('image/')
     ? 'image'
-    : mime === 'application/pdf'
+    : mime === 'application/pdf' || mime === DOCX_MIME
       ? 'document'
       : mime.startsWith('text/')
         ? 'text'
         : 'other'
 }
 
-// The provider retains the source filename after PDF text extraction. The preview chooses a reader by extension.
+// The preview chooses its reader by extension, including for extracted text with an Office filename.
 function displayName(file: Metadata) {
-  return file.mime === 'text/plain' && extension(file.name) === 'pdf' ? file.name + '.txt' : file.name
+  const ext = extension(file.name)
+  if (file.mime === DOCX_MIME && ext !== 'docx') return file.name + '.docx'
+  return file.mime === 'text/plain' && (ext === 'pdf' || ext === 'docx') ? file.name + '.txt' : file.name
 }
 
 function register(meta: Metadata, slot?: Slot): RecordFile {
@@ -124,7 +128,7 @@ function register(meta: Metadata, slot?: Slot): RecordFile {
 
 export function manual(file: Omit<RecordFile, 'path'>) {
   const old = byId.get(file.id)
-  const value = { ...file, manual: true, path: '/NeutronFiles/' + file.id + '/' + file.name }
+  const value = { ...file, manual: true, path: '/NeutronFiles/' + file.id + '/' + displayName(file) }
   byId.set(file.id, value)
   if (old && (old.updatedAt !== file.updatedAt || old.name !== file.name || old.deletedAt !== file.deletedAt)) {
     fileChanged(file.id)
@@ -152,9 +156,10 @@ export function previewUrl(path: string) {
 export function stage(blob: File, writable = false): RecordFile {
   const previous = picked.get(blob)
   if (previous && byId.has(previous.id)) return previous
+  const ext = extension(blob.name)
   const file = register({
     name: blob.name,
-    mime: blob.type || mimeTypes[extension(blob.name)] || 'application/octet-stream',
+    mime: ext === 'docx' ? DOCX_MIME : blob.type || mimeTypes[ext] || 'application/octet-stream',
     createdAt: Date.now(),
     size: blob.size
   })
@@ -287,7 +292,9 @@ export async function bytesOf(file: RecordFile) {
     return new Uint8Array(await file.draft.arrayBuffer())
   }
   const { mime, data } = await stored(file)
-  return mime.startsWith('image/') || mime === 'application/pdf' ? decode(data) : new TextEncoder().encode(data)
+  return mime.startsWith('image/') || mime === 'application/pdf' || mime === DOCX_MIME
+    ? decode(data)
+    : new TextEncoder().encode(data)
 }
 
 export async function prepare(file: RecordFile): Promise<PreparedFile> {

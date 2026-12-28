@@ -18,9 +18,27 @@ interface Props {
   disabled?: boolean
 }
 
-const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, setFiles, disabled }: Props) => {
+const announcedDocuments = new WeakSet<Blob>()
+
+const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, files, setFiles, disabled }: Props) => {
   const { t } = useTranslation()
   const [selecting, setSelecting] = useState<boolean>(false)
+
+  useEffect(() => {
+    const api = window.api?.file as { getDraftBlob?(path: string): Blob | undefined } | undefined
+    if (!api?.getDraftBlob) return
+    let added = false
+    for (const file of files) {
+      if (!file.path || file.ext.toLowerCase() !== '.docx') continue
+      const blob = api.getDraftBlob(file.path)
+      if (blob && !announcedDocuments.has(blob)) {
+        announcedDocuments.add(blob)
+        added = true
+      }
+    }
+    if (added)
+      toast.info({ key: 'rs-docx-input', title: t('rsLegacy:docxInput'), description: t('rsLegacy:docxDetails') })
+  }, [files, t])
 
   const openFileSelectDialog = useCallback(
     async (restoreFocus?: () => void) => {

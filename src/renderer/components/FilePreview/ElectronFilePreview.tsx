@@ -1,9 +1,11 @@
-import { useCallback, useMemo } from 'react'
+import { Save } from 'lucide-react'
+import { type SyntheticEvent, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { PreviewSelection } from '@cherrystudio/file-preview/core'
 import { Preview } from '@cherrystudio/file-preview/react'
 import type { PreviewDiagnostic, PreviewOptions, PreviewResources } from '@cherrystudio/file-preview/react'
+import { Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -54,6 +56,13 @@ export function resolveProjectRelativePath(manifestPath: string, relativePath: s
  */
 const previewOptions: PreviewOptions = { docx: { initialZoom: 'fit-width' } }
 
+function blockDocumentLink(event: SyntheticEvent) {
+  if (event.target instanceof Element && event.target.closest('a[href]')) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
 export default function ElectronFilePreview({
   filePath,
   fileName,
@@ -63,6 +72,7 @@ export default function ElectronFilePreview({
   onSelectionReference
 }: FilePreviewPluginProps) {
   const { i18n, t } = useTranslation()
+  const [saving, setSaving] = useState(false)
   const sourceMetadata = metadataRequest ?? metadata
   const source = useMemo(
     () => createElectronPreviewSource(filePath, fileName, sourceMetadata),
@@ -126,7 +136,7 @@ export default function ElectronFilePreview({
     })
   }, [filePath, t])
 
-  return (
+  const preview = (
     <Preview
       source={source}
       refreshKey={metadataRequest ? undefined : refreshKey}
@@ -137,5 +147,38 @@ export default function ElectronFilePreview({
       onDiagnostic={onDiagnostic}
       onRequestOpen={onRequestOpen}
     />
+  )
+  if (!('__TAURI_INTERNALS__' in window) || !/\.docx$/i.test(fileName)) return preview
+
+  async function saveOriginal() {
+    setSaving(true)
+    try {
+      const { content } = await ipcApi.request('file.read', {
+        handle: createFilePathHandle(filePath),
+        options: { mode: 'full', encoding: 'binary' }
+      })
+      if (await window.api.file.save(fileName, content)) toast.success(t('common.saved'))
+    } catch (error) {
+      logger.error('Failed to save a document copy', error instanceof Error ? error : { error })
+      toast.error(t('common.save_failed'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div
+      className="flex h-full min-h-0 flex-col"
+      onClickCapture={blockDocumentLink}
+      onAuxClickCapture={blockDocumentLink}>
+      <div className="flex items-center justify-end gap-2 px-2 py-1">
+        <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{fileName}</span>
+        <Button variant="ghost" size="sm" loading={saving} onClick={saveOriginal}>
+          <Save aria-hidden />
+          {t('preview.save_as')}
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1">{preview}</div>
+    </div>
   )
 }

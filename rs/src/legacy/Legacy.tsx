@@ -36,6 +36,7 @@ import type { ThinkingTokenCount } from '@shared/data/types/message'
 import { isOpenAIProModelId } from '@shared/utils/openAIProMode'
 
 import { decode } from '../../bridge/files/registry'
+import { DOCX_MIME, readDocx } from '../composer/attachments'
 import type { Attachment } from '../types'
 import { ReadOnlyMarkdown } from './ReadOnlyMarkdown'
 
@@ -284,7 +285,12 @@ function AttachmentPreview({
     }
     setLoading(true)
     try {
-      setFile(await invoke<Attachment>('legacy_attachment', { topicId, messageId, index: part.index }))
+      const original = await invoke<Attachment>('legacy_attachment', { topicId, messageId, index: part.index })
+      setFile(
+        original.mime === DOCX_MIME
+          ? { name: original.name, mime: 'text/plain', data: await readDocx(original.data, true) }
+          : original
+      )
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
     } finally {

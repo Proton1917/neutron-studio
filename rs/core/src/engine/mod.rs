@@ -187,6 +187,7 @@ impl Engine {
         let group = (input.models.len() > 1).then(id);
         let mut seen = HashSet::new();
         let mut answers = Vec::new();
+        let files = crate::attachments::model_files(&question.attachments)?;
         for selected in input.models {
             if !seen.insert(selected.id.clone()) {
                 return Err("同一个模型配置不能重复选择".into());
@@ -201,7 +202,7 @@ impl Engine {
             if input.pro && model.effort.as_deref() == Some("pro") {
                 return Err("模型原生 Pro 不能与协同推理同时启用".into());
             }
-            crate::attachments::validate_model(&model, &question.attachments)?;
+            crate::attachments::validate_model(&model, &files)?;
             answers.push(answer_for(
                 &question,
                 model,

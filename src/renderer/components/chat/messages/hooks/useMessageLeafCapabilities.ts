@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import type { TFunction } from 'i18next'
-import { useCallback, useMemo } from 'react'
+import { createElement, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useQuery } from '@data/hooks/useDataApi'
@@ -136,6 +136,21 @@ export function useMessageLeafCapabilities({
       }
 
       try {
+        if ('__TAURI_INTERNALS__' in window && /^\.?docx$/i.test(target.ext)) {
+          const path = await resolveHandlePath(target.handle)
+          if (!path) throw new Error(t('files.preview.error'))
+          const [{ FilePreview }, { default: ContentPopup }] = await Promise.all([
+            import('@renderer/components/FilePreview'),
+            import('@renderer/components/popups/ContentPopup')
+          ])
+          void ContentPopup.show({
+            title: t('common.preview'),
+            width: 920,
+            styles: { body: { height: 'min(780px, calc(100vh - 8rem))', minWidth: 0 } },
+            content: createElement(FilePreview, { filePath: path, refreshKey: 0 })
+          })
+          return
+        }
         await safeOpen(target.handle)
       } catch {
         void popup.error({ content: t('files.preview.error'), centered: true })

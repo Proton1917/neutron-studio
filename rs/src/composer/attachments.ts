@@ -21,7 +21,15 @@ const textExtensions = [
   'ts',
   'rs'
 ]
-export const ACCEPT = [...PHOTO_TYPES, 'application/pdf', 'text/*', ...textExtensions.map((ext) => '.' + ext)].join(',')
+export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+export const ACCEPT = [
+  ...PHOTO_TYPES,
+  'application/pdf',
+  DOCX_MIME,
+  '.docx',
+  'text/*',
+  ...textExtensions.map((ext) => '.' + ext)
+].join(',')
 export const MAX_BYTES = 100 * 1024 * 1024
 
 export interface PreparedFile {
@@ -101,6 +109,11 @@ export async function readAttachment(file: File): Promise<PreparedFile> {
   if (file.size > MAX_BYTES) throw new Error('附件总大小不能超过 100 MiB。')
   const bytes = await readBytes(file)
   if (bytes.length !== file.size) throw new Error('文件在读取时发生变化，请重新添加。')
+  if (type === DOCX_MIME || /\.docx$/i.test(name)) {
+    const data = toBase64(bytes)
+    await readDocx(data, false)
+    return { attachment: { name, mime: DOCX_MIME, data } }
+  }
   const mime = binaryType(bytes)
   if (!mime) {
     if (type === 'application/pdf' || /\.pdf$/i.test(name)) throw new Error('无法识别 PDF 文件。')
@@ -108,7 +121,7 @@ export async function readAttachment(file: File): Promise<PreparedFile> {
       throw new Error('图片损坏或格式不受支持，请使用 PNG、JPEG、WebP 或 GIF。')
     }
     if (!type.startsWith('text/') && !textExtensions.includes(name.split('.').pop()!.toLowerCase())) {
-      throw new Error('仅支持图片、UTF-8 文本和 PDF。')
+      throw new Error('仅支持图片、UTF-8 文本、PDF 和 DOCX。')
     }
     return { attachment: { name, mime: 'text/plain', data: decodeText(bytes) } }
   }
@@ -127,6 +140,10 @@ export async function readAttachment(file: File): Promise<PreparedFile> {
     throw new Error('图片解码失败，请检查文件是否损坏。')
   }
   return { attachment, dimensions: { width: image.naturalWidth, height: image.naturalHeight } }
+}
+
+export function readDocx(data: string, extract: boolean) {
+  return invoke<string>('docx_read', { data, extract })
 }
 
 export async function extractPdfText(file: Attachment) {

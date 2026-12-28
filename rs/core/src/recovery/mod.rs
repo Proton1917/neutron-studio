@@ -211,7 +211,7 @@ pub fn append_history(
         turns.push(Turn {
             role: message.role,
             text,
-            attachments: message.attachments.clone(),
+            attachments: crate::attachments::model_files(&message.attachments)?.into_owned(),
             ..Default::default()
         });
         return Ok(());

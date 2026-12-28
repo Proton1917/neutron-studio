@@ -3,6 +3,7 @@ use std::{fs, path::PathBuf};
 
 const PNG: &[u8] = include_bytes!("../../../../build/icons/128x128.png");
 const PDF: &[u8] = include_bytes!("../../../tests/compare/fixtures/03.pdf");
+const DOCX: &[u8] = include_bytes!("../../../tests/compare/fixtures/04.docx");
 
 struct Profile(PathBuf);
 
@@ -142,6 +143,108 @@ fn managed_attachments_follow_message_order_using_the_moved_profile() {
         fs::read(profile.files().join(format!("{pdf}.pdf"))).unwrap(),
         PDF
     );
+}
+
+#[test]
+fn word_documents_keep_original_bytes_and_send_only_the_selected_branches_text() {
+    use crate::{
+        model::{ModelConfig, Protocol, Request},
+        settings::Settings,
+        store::Store,
+    };
+    let profile = Profile::new();
+    let db = profile.seed();
+    let word = profile.add(&db, "attachment", "docx", DOCX);
+    let data = json!({"parts":[{"type":"text","text":"核对"}, file(&word,"方格.docx")]});
+    db.execute(
+        "UPDATE message SET data=?1 WHERE id='question'",
+        [data.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let path = profile.database();
+    let preview = preview(&path, "topic", "question", 1).unwrap();
+    assert_eq!(preview.name, "方格.docx");
+    assert_eq!(
+        preview.mime,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+    assert_eq!(STANDARD.decode(&preview.data).unwrap(), DOCX);
+    let destination = profile.0.join("rs.sqlite");
+    let store = Store::open(&destination).unwrap();
+    let imported = store
+        .import_legacy(
+            &path,
+            &profile.0,
+            &Settings::default(),
+            Some("topic"),
+            None,
+            Some("answer"),
+        )
+        .unwrap();
+    assert_eq!((imported.attachments, imported.missing_attachments), (1, 0));
+    drop(store);
+    let store = Store::open(&destination).unwrap();
+    let topic = store.topic(&imported.topic_id.unwrap()).unwrap();
+    let branch = store.path(&topic.active_leaf_id.unwrap()).unwrap();
+    let q = &branch[0];
+    assert_eq!(q.attachments, [preview]);
+    for protocol in [
+        Protocol::Chat,
+        Protocol::OpenRouter,
+        Protocol::DeepSeek,
+        Protocol::Responses,
+        Protocol::Anthropic,
+        Protocol::Xai,
+    ] {
+        let model = ModelConfig {
+            protocol,
+            ..Default::default()
+        };
+        let turns = store.history(&q.id, &model).unwrap();
+        assert_eq!(turns[0].attachments[0].mime, "text/plain");
+        let request = Request {
+            model,
+            turns,
+            ..Default::default()
+        };
+        let wire = match protocol {
+            Protocol::Responses => crate::responses::build(&request, ""),
+            Protocol::Xai => crate::xai::build(&request, ""),
+            Protocol::Anthropic => crate::anthropic::build(&request, ""),
+            _ => crate::chat::build(&request, ""),
+        }
+        .unwrap()
+        .body
+        .to_string();
+        assert!(wire.contains("方格.docx") && wire.contains("方格覆盖") && wire.contains("120"));
+        assert!(!wire.contains("UEsDB") && !wire.contains("wordprocessingml"));
+    }
+    assert_eq!(
+        store.file_attachment(&q.id, 0).unwrap().unwrap(),
+        q.attachments[0]
+    );
+    assert_eq!(
+        fs::read(profile.files().join(format!("{word}.docx"))).unwrap(),
+        DOCX
+    );
+}
+
+#[test]
+fn inline_word_document_requires_valid_office_content() {
+    let profile = Profile::new();
+    drop(profile.seed());
+    let mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    let data = json!({"parts":[
+        {"type":"file","url":format!("data:{mime};base64,{}",STANDARD.encode(DOCX))},
+        {"type":"file","filename":"假文档.docx","url":"data:text/plain;base64,YWJj"},
+        {"type":"file","filename":"坏文档.docx","url":format!("data:{mime};base64,UEsDBA==")}
+    ]});
+    let result = profile.read(&data);
+    assert_eq!(result.attachments.len(), 1);
+    assert_eq!(result.attachments[0].mime, mime);
+    assert_eq!(result.attachments[0].name, "附件.docx");
+    assert_eq!(result.missing, ["假文档.docx", "坏文档.docx"]);
 }
 
 #[test]

@@ -1,3 +1,6 @@
+mod docx;
+pub use docx::{DOCX_MIME, read_docx};
+
 use crate::model::{Attachment, ModelConfig, Protocol};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use objc2::{AnyThread, rc::autoreleasepool};
@@ -100,6 +103,29 @@ pub fn read_pdf(data: &str, extract: bool) -> Result<PdfResult, String> {
         }
         Ok(result)
     })
+}
+
+/// Preserve the stored document but count and send only its plain text.
+pub(crate) fn model_files(
+    files: &[Attachment],
+) -> Result<std::borrow::Cow<'_, [Attachment]>, String> {
+    if !files.iter().any(|file| file.mime == DOCX_MIME) {
+        return Ok(std::borrow::Cow::Borrowed(files));
+    }
+    let mut prepared = Vec::with_capacity(files.len());
+    for file in files {
+        prepared.push(if file.mime == DOCX_MIME {
+            Attachment {
+                name: file.name.clone(),
+                mime: "text/plain".into(),
+                data: read_docx(&file.data, true)
+                    .map_err(|reason| format!("无法读取附件「{}」。{reason}", file.name))?,
+            }
+        } else {
+            file.clone()
+        });
+    }
+    Ok(std::borrow::Cow::Owned(prepared))
 }
 
 #[cfg(test)]

@@ -163,8 +163,9 @@ impl Engine {
         if steer {
             input.models.truncate(1);
         }
+        let files = attachments::model_files(&question.attachments)?;
         for model in input.models {
-            attachments::validate_model(&model, &question.attachments)?;
+            attachments::validate_model(&model, &files)?;
             let mut answer = answer_for(
                 &question,
                 model,

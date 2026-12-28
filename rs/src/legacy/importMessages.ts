@@ -6,6 +6,8 @@ const zh = {
   collapseFile: '收起「{{name}}」',
   previewLoading: '正在读取附件…',
   previewError: '附件损坏或无法显示，请检查旧版原文件。',
+  docxInput: 'DOCX 仅将正文发送给模型',
+  docxDetails: '不发送嵌入的图片和版式。原件保留在本机。',
   browse: '只读浏览旧版消息和工具记录。导入到 RS 后可以继续对话并使用可读取的附件。',
   all: '导入全部',
   assistant: '导入此助手',
@@ -37,6 +39,8 @@ const en: typeof zh = {
   collapseFile: 'Collapse “{{name}}”',
   previewLoading: 'Reading attachment…',
   previewError: 'This attachment is damaged or cannot be displayed. Check the original file.',
+  docxInput: 'Only the DOCX body text goes to the model',
+  docxDetails: 'Embedded images and layout are omitted. The original stays on this Mac.',
   browse:
     'Browse messages and tool records in read-only mode. Import them into RS to continue chatting and use available attachments.',
   all: 'Import all',

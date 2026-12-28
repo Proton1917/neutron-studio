@@ -1,5 +1,5 @@
 use super::{Invalid, Store};
-use crate::model::Attachment;
+use crate::{attachments::DOCX_MIME, model::Attachment};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
@@ -142,7 +142,7 @@ impl Store {
             let mut sql = String::from(
                 "SELECT m.id, f.key, m.payload ->> '$.createdAt', f.value ->> '$.name',
                     f.value ->> '$.mime', CASE WHEN f.value ->> '$.mime' LIKE 'image/%'
-                        OR f.value ->> '$.mime' = 'application/pdf'
+                        OR f.value ->> '$.mime' IN ('application/pdf',?1)
                       THEN length(f.value ->> '$.data') / 4 * 3 -
                         CASE WHEN substr(f.value ->> '$.data',-2) = '==' THEN 2
                              WHEN substr(f.value ->> '$.data',-1) = '=' THEN 1 ELSE 0 END
@@ -150,10 +150,11 @@ impl Store {
                   FROM message AS m, json_each(m.payload,'$.attachments') AS f",
             );
             if message_id.is_some() {
-                sql.push_str(" WHERE m.id=?1");
+                sql.push_str(" WHERE m.id=?2");
             }
             let mut stmt = db.prepare(&sql)?;
-            let rows = stmt.query_map(rusqlite::params_from_iter(message_id), |row| {
+            let params = std::iter::once(DOCX_MIME).chain(message_id);
+            let rows = stmt.query_map(rusqlite::params_from_iter(params), |row| {
                 Ok(json!({
                     "messageId": row.get::<_, String>(0)?,
                     "index": row.get::<_, u32>(1)?,

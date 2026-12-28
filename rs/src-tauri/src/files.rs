@@ -20,7 +20,7 @@ use tauri::{
 };
 use uuid::Uuid;
 
-use neutron_core::attachments::MAX_ATTACHMENT_BYTES as LIMIT;
+use neutron_core::attachments::{DOCX_MIME, MAX_ATTACHMENT_BYTES as LIMIT, read_docx};
 const BLOCKED: &str = "此窗口没有访问附件的权限。";
 
 pub(crate) fn main_only(window: &WebviewWindow) -> Result<(), String> {
@@ -113,6 +113,13 @@ fn image_slot<'a>(label: &str, request: &'a Request<Vec<u8>>) -> Option<(&'a str
     Some((id, Some(slot.parse().ok()?)))
 }
 
+fn docx_bytes(data: &str) -> Result<Vec<u8>, String> {
+    read_docx(data, false)?;
+    STANDARD
+        .decode(data)
+        .map_err(|_| "DOCX 数据不完整。".into())
+}
+
 fn image_bytes(file: &Attachment) -> Result<Vec<u8>, String> {
     if file.data.len() > LIMIT.div_ceil(3) * 4 {
         return Err("图片超过 100 MiB。".into());
@@ -194,6 +201,7 @@ fn item(db: &Store, input: ItemRequest) -> Result<Value, String> {
             return Err("文件超过 100 MiB。".into());
         }
         let bytes = match mime {
+            DOCX_MIME => docx_bytes(&data)?,
             "application/pdf" => {
                 neutron_core::attachments::read_pdf(&data, false)?;
                 STANDARD.decode(data).map_err(|_| "PDF 文件无效。")?
@@ -417,6 +425,7 @@ impl Drop for Previews {
 fn preview(profile: &Path, file: Attachment) -> Result<PathBuf, String> {
     let name = filename(&file.name)?;
     let (ext, bytes) = match file.mime.as_str() {
+        DOCX_MIME => ("docx", docx_bytes(&file.data)?),
         "application/pdf" => {
             neutron_core::attachments::read_pdf(&file.data, false)?;
             (
@@ -628,6 +637,120 @@ mod tests {
         viewed.0.lock().unwrap().push(path.clone());
         drop(viewed);
         assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn docx_original_survives_message_library_backup_preview_and_save() {
+        use neutron_core::model::{Message, Role};
+
+        let scope = Sandbox::new();
+        let profile = scope.0.join("profile");
+        fs::create_dir(&profile).unwrap();
+        let docx = include_bytes!("../../tests/compare/fixtures/04.docx");
+        let picked = scope.0.join("数学原件.docx");
+        fs::write(&picked, docx).unwrap();
+        let selection = read_selected(vec![picked]).unwrap();
+        let data = selection[0]["data"].as_str().unwrap().to_owned();
+        assert_eq!(
+            crate::attachments::docx_read(data.clone(), false)
+                .await
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            crate::attachments::docx_read(data.clone(), true)
+                .await
+                .unwrap(),
+            "方格覆盖\n排列数\t120\n5!=120"
+        );
+        let db = Store::open(&profile.join("source.sqlite3")).unwrap();
+        let file = item(
+            &db,
+            ItemRequest {
+                action: "import".into(),
+                id: None,
+                name: Some("数学原件.docx".into()),
+                mime: Some(DOCX_MIME.into()),
+                data: Some(data.clone()),
+            },
+        )
+        .unwrap();
+        assert_eq!(file["size"], docx.len());
+        let id = file["id"].as_str().unwrap();
+        let question = Message {
+            id: "question".into(),
+            topic_id: "default".into(),
+            attachments: vec![db.read_file_item(id).unwrap()],
+            ..Default::default()
+        };
+        let answer = Message {
+            id: "answer".into(),
+            topic_id: question.topic_id.clone(),
+            parent_id: Some(question.id.clone()),
+            role: Role::Assistant,
+            ..Default::default()
+        };
+        db.begin(Some(&question), &[answer]).unwrap();
+        let archive = scope.0.join("complete.nsrs");
+        db.export_backup(&archive, false).unwrap();
+        drop(db);
+
+        let restored = profile.join("restored.sqlite3");
+        let db = Store::open(&restored).unwrap();
+        db.restore_backup(&archive, &scope.0.join("previous.nsrs"))
+            .unwrap();
+        drop(db);
+        let db = Store::open(&restored).unwrap();
+        let index = db.file_index(Some(&question.id)).unwrap();
+        assert_eq!(db.file_index(None).unwrap(), index);
+        assert_eq!(index[0]["size"], docx.len());
+        assert_eq!(index[0]["mime"], DOCX_MIME);
+        assert!(index[0].get("data").is_none());
+        assert_eq!(db.file_items(Some(id)).unwrap()[0], file);
+        let original = db.file_attachment(&question.id, 0).unwrap().unwrap();
+        assert_eq!(original, db.read_file_item(id).unwrap());
+        assert_eq!(original.data, data);
+        assert!(image_response(original.clone()).is_none());
+        let saved = scope.0.join("另存原件.docx");
+        save_selected(&saved, &profile, &STANDARD.decode(&original.data).unwrap()).unwrap();
+        assert_eq!(fs::read(saved).unwrap(), docx);
+        let path = preview(
+            &profile,
+            Attachment {
+                name: "不可信后缀.command".into(),
+                ..original
+            },
+        )
+        .unwrap();
+        assert_eq!(path.extension().unwrap(), "docx");
+        assert_eq!(fs::read(&path).unwrap(), docx);
+    }
+
+    #[test]
+    fn invalid_docx_cannot_enter_the_library_or_create_a_preview() {
+        let scope = Sandbox::new();
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let file = Attachment {
+            name: "invalid.docx".into(),
+            mime: DOCX_MIME.into(),
+            data: STANDARD.encode(b"PK\x03\x04invalid"),
+        };
+        assert!(
+            item(
+                &db,
+                ItemRequest {
+                    action: "import".into(),
+                    id: None,
+                    name: Some(file.name.clone()),
+                    mime: Some(file.mime.clone()),
+                    data: Some(file.data.clone()),
+                }
+            )
+            .is_err()
+        );
+        assert!(db.file_items(None).unwrap().is_empty());
+        assert!(preview(&scope.0, file).is_err());
+        assert_eq!(fs::read_dir(&scope.0).unwrap().count(), 0);
     }
 
     #[test]

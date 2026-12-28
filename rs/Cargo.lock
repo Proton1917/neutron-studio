@@ -1937,7 +1937,7 @@ dependencies = [
 
 [[package]]
 name = "neutron-core"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1950,6 +1950,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-pdf-kit",
+ "quick-xml",
  "regex",
  "reqwest 0.12.28",
  "rmcp",
@@ -1965,7 +1966,7 @@ dependencies = [
 
 [[package]]
 name = "neutron-studio-rs"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "base64 0.22.1",
  "block2",

@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CreateInternalEntryIpcParams } from '@shared/types/file'
 
-import { extractPdfText, MAX_BYTES } from '../../src/composer/attachments'
+import { DOCX_MIME, extractPdfText, MAX_BYTES, readDocx } from '../../src/composer/attachments'
 import type { Bridge } from '../contract'
 import { importManual, installLibrary, load } from './library'
 import { readPdfResource } from './pdfResources'
@@ -38,11 +38,19 @@ function asBytes(data: InputBytes) {
 }
 
 function fromDataUrl(data: string, name?: string) {
-  const match = /^data:(image\/(?:png|jpeg|webp|gif)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(data)
+  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=]+)$/.exec(data)
   if (!match || match[2].length > Math.ceil(MAX_BYTES / 3) * 4) throw new Error('文件格式不受支持或超过 100 MiB。')
   const [, type, payload] = match
-  const ext = type.split('/')[1]
-  const filename = name ? (name.includes('.') ? name : name + '.' + ext) : 'image.' + ext
+  if (type !== DOCX_MIME && !/^(image\/(?:png|jpeg|webp|gif)|application\/pdf)$/.test(type))
+    throw new Error('文件格式不受支持。')
+  const ext = type === DOCX_MIME ? 'docx' : type.split('/')[1]
+  const filename = name
+    ? name.includes('.')
+      ? name
+      : name + '.' + ext
+    : type === DOCX_MIME
+      ? 'document.docx'
+      : 'image.' + ext
   return new File([decode(payload)], filename, { type })
 }
 
@@ -110,7 +118,12 @@ async function readFs(path: string, encoding?: string) {
 }
 
 async function readText(path: string) {
-  return new TextDecoder('utf-8', { fatal: true }).decode(await bytesOf(requireFile(path)))
+  const file = requireFile(path)
+  if (file.mime === DOCX_MIME) {
+    const { attachment } = await prepare(file)
+    return readDocx(attachment.data, true)
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(await bytesOf(file))
 }
 
 function staged(params: CreateInternalEntryIpcParams) {

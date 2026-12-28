@@ -1,5 +1,8 @@
 //! Materialize only the selected message's managed files. No legacy path becomes an RS file handle.
-use crate::{attachments::MAX_ATTACHMENT_BYTES, model::Attachment};
+use crate::{
+    attachments::{DOCX_MIME, MAX_ATTACHMENT_BYTES, read_docx},
+    model::Attachment,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
@@ -202,6 +205,19 @@ fn binary_type(data: &[u8]) -> Option<&'static str> {
 }
 
 fn attachment(label: Option<&str>, hint: &str, data: Vec<u8>) -> Option<Attachment> {
+    if hint == DOCX_MIME
+        || label
+            .and_then(|name| name.rsplit_once('.'))
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("docx"))
+    {
+        let data = STANDARD.encode(data);
+        read_docx(&data, false).ok()?;
+        return Some(Attachment {
+            name: label.unwrap_or("附件.docx").into(),
+            mime: DOCX_MIME.into(),
+            data,
+        });
+    }
     if let Some(mime) = binary_type(&data) {
         let ext = mime.split_once('/')?.1;
         let name = label

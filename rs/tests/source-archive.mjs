@@ -78,6 +78,7 @@ await test('源码包含原版渲染入口、工作区及桥接，解压后可�
     'rs/scripts/python.mjs',
     'rs/scripts/package-mac.zsh',
     'rs/src-tauri/tauri.conf.json',
+    'rs/tests/compare/fixtures/04.docx',
     'rs/tests/macos/renderer/__main__.py',
     'rs/tests/macos/renderer/fixtures/combined.ax',
     'rs/tests/macos/renderer/fixtures/model.ax',
