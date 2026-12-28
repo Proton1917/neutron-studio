@@ -1,3 +1,5 @@
+mod legacy_zip;
+
 use crate::{files, profile};
 use neutron_core::{power, store::Store};
 use objc2_app_kit::{
@@ -31,6 +33,7 @@ const UNREADABLE: &str = "无法访问恢复点，请检查应用资料目录。
 pub enum BackupAction {
     Export { skip_files: bool },
     Restore,
+    ImportLegacyZip {},
     Points,
     Recover { id: Uuid },
 }
@@ -97,6 +100,10 @@ pub(crate) fn restore(db: &Store, dir: &Path, source: &Path) -> Result<(), Strin
 }
 
 fn restore_with_point(db: &Store, dir: &Path, source: &Path) -> Result<(), String> {
+    with_point(dir, |previous| db.restore_backup(source, previous))
+}
+
+fn with_point<T>(dir: &Path, run: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
     let folder = dir.join(POINTS);
     let saved = points(dir)?;
     if !folder.exists() {
@@ -106,20 +113,23 @@ fn restore_with_point(db: &Store, dir: &Path, source: &Path) -> Result<(), Strin
             .map_err(|_| UNREADABLE)?;
     }
     let previous = point_path(dir, Uuid::new_v4());
-    if let Err(err) = db.restore_backup(source, &previous) {
-        // An aborted transaction leaves the previous data intact. Never rotate older points on failure.
-        if previous.is_file() {
-            fs::remove_file(&previous).map_err(|_| UNREADABLE)?;
+    let result = match run(&previous) {
+        Ok(result) => result,
+        Err(err) => {
+            // An aborted transaction leaves the previous data intact. Never rotate older points on failure.
+            if previous.is_file() {
+                fs::remove_file(&previous).map_err(|_| UNREADABLE)?;
+            }
+            return Err(err);
         }
-        return Err(err);
-    }
+    };
     for old in saved.into_iter().skip(1) {
         let path = point_path(dir, old.id);
         if fs::remove_file(path).is_err() {
             eprintln!("已恢复资料，未能清理过期恢复点。");
         }
     }
-    Ok(())
+    Ok(result)
 }
 
 fn destination(path: &Path, dir: &Path) -> Result<PathBuf, String> {
@@ -163,19 +173,31 @@ async fn save_path(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
     .await
 }
 
-async fn confirm(window: &WebviewWindow, path: PathBuf) -> Result<bool, String> {
+async fn confirm(window: &WebviewWindow, path: PathBuf, legacy: bool) -> Result<bool, String> {
     files::panel(window, move |mtm| {
         let alert = NSAlert::new(mtm);
-        alert.setMessageText(&NSString::from_str("从此备份恢复 Neutron Studio RS 资料？"));
-        let warning = "当前聊天、翻译和阅读偏好将被替换。完整备份还会替换文件和绘图。";
-        let notice =
-            "应用会先保留恢复点，再重新加载窗口。请先保存草稿并结束临时会话。仅恢复你信任的备份。";
+        let (title, warning, notice, ok) = if legacy {
+            (
+                "导入旧版 ZIP？",
+                "将助手、话题、消息和可读取的附件合并到 RS。已导入的话题保留当前内容和分支。",
+                "应用会先保留恢复点。账号、密钥、权限和浏览器资料不会导入。请只选择可信备份。",
+                "导入",
+            )
+        } else {
+            (
+                "从此备份恢复 Neutron Studio RS 资料？",
+                "当前聊天、翻译和阅读偏好将被替换。完整备份还会替换文件和绘图。",
+                "应用会先保留恢复点，再重新加载窗口。请先保存草稿并结束临时会话。仅恢复你信任的备份。",
+                "恢复",
+            )
+        };
+        alert.setMessageText(&NSString::from_str(title));
         alert.setInformativeText(&NSString::from_str(&format!(
             "{}\n\n{warning}{notice}",
             path.display()
         )));
         alert.addButtonWithTitle(&NSString::from_str("取消"));
-        alert.addButtonWithTitle(&NSString::from_str("恢复"));
+        alert.addButtonWithTitle(&NSString::from_str(ok));
         Ok(alert.runModal() == NSAlertSecondButtonReturn)
     })
     .await
@@ -187,6 +209,7 @@ pub async fn local_backup(window: WebviewWindow, request: BackupAction) -> Resul
     let app = window.app_handle();
     let dir = crate::data_dir(app)?;
     let db = app.state::<Arc<Store>>().inner().clone();
+    let legacy = matches!(request, BackupAction::ImportLegacyZip {});
     let (path, skip) = match request {
         BackupAction::Points => {
             return tokio::task::spawn_blocking(move || points(&dir).map(|items| json!(items)))
@@ -199,27 +222,38 @@ pub async fn local_backup(window: WebviewWindow, request: BackupAction) -> Resul
             };
             (path, Some(skip_files))
         }
-        BackupAction::Restore => {
-            let Some(path) = files::panel(&window, |mtm| {
-                files::select(mtm, false, false, &["nsrs".into()])
+        BackupAction::Restore | BackupAction::ImportLegacyZip {} => {
+            let extension = if legacy { "zip" } else { "nsrs" };
+            let Some(path) = files::panel(&window, move |mtm| {
+                files::select(mtm, false, false, &[extension.into()])
             })
             .await?
             .pop() else {
                 return Ok(Value::Null);
             };
-            if path.extension().is_none_or(|ext| ext != "nsrs") {
+            if path
+                .extension()
+                .is_none_or(|ext| !ext.eq_ignore_ascii_case(extension))
+            {
                 return Err(INVALID.into());
             }
             (path, None)
         }
         BackupAction::Recover { id } => (point_path(&dir, id), None),
     };
-    if skip.is_none() && !confirm(&window, path.clone()).await? {
+    if skip.is_none() && !confirm(&window, path.clone(), legacy).await? {
         return Ok(Value::Null);
     }
     tokio::task::spawn_blocking(move || {
         let _guard = profile::MAINTENANCE.try_lock().map_err(|_| BUSY)?;
         profile::ensure_available(&dir)?;
+        if legacy {
+            if power::has_activity() {
+                return Err("有任务正在运行，请结束后再导入备份。".into());
+            }
+            let _activity = power::Activity::begin();
+            return legacy_zip::import(&db, &dir, &path).map(|result| json!(result));
+        }
         if let Some(skip) = skip {
             let _activity = power::Activity::begin();
             let dest = destination(&path, &dir)?;

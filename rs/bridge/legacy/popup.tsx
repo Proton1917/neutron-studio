@@ -13,7 +13,7 @@ import { readCatalog, serialized } from '../library/state'
 import { getDefaultModelId } from '../providers/state'
 
 type LegacyProps = { returnTo: Element | null; bridge: Bridge }
-type ImportResult = {
+export type ImportResult = {
   topicId: string | null
   assistantId: string | null
   imported: number
@@ -24,7 +24,7 @@ type ImportResult = {
   wal: boolean
 }
 
-function refreshLibrary(bridge: Bridge, { topicId }: ImportResult) {
+export function refreshLibrary(bridge: Bridge, { topicId }: ImportResult) {
   // Batch imports return one destination, not the complete set of changed IDs.
   bridge.changed([
     { endpoint: '/assistants', kind: 'membership' },

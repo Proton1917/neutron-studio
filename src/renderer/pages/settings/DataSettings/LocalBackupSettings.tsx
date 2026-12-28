@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import { FolderOpen, RefreshCw, Save, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Input, RowFlex, Switch, WarnTooltip, HelpTooltip } from '@cherrystudio/ui'
@@ -26,6 +26,7 @@ import { formatErrorMessage } from '@renderer/utils/error'
 import { formatFileSize } from '@renderer/utils/file'
 
 import BackupPopup from './BackupPopup'
+import { LegacyZipSettings } from './LegacyZipSettings'
 import RestorePopup from './RestorePopup'
 import { rsBackup, type RecoveryPoint, type RsBackup } from './rsBackup'
 
@@ -39,9 +40,10 @@ function RsLocalBackups({ api }: { api: RsBackup }) {
   const [points, setPoints] = useState<RecoveryPoint[]>([])
   const [recovering, setRecovering] = useState<string>()
 
-  useEffect(() => {
+  const updatePoints = useCallback(() => {
     void api.points().then(setPoints, (error) => toast.error(formatErrorMessage(error)))
   }, [api])
+  useEffect(updatePoints, [updatePoints])
 
   async function recover(id: string) {
     setRecovering(id)
@@ -83,6 +85,7 @@ function RsLocalBackups({ api }: { api: RsBackup }) {
             onCheckedChange={(value) => void setSlim(value)}
           />
         </SettingRow>
+        <LegacyZipSettings onImported={updatePoints} />
       </SettingGroup>
       <SettingGroup theme={theme}>
         <SettingTitle>{t('points', { ns: 'rsBackup' })}</SettingTitle>
