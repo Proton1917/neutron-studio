@@ -454,16 +454,19 @@ fn attachments_and_per_model_output_limits() {
     let mut req = request();
     req.turns[0].attachments = vec![
         Attachment {
+            layout: None,
             name: "题.txt".into(),
             mime: "text/plain".into(),
             data: "内容".into(),
         },
         Attachment {
+            layout: None,
             name: "图.png".into(),
             mime: "image/png".into(),
             data: "YWJj".into(),
         },
         Attachment {
+            layout: None,
             name: "文档.pdf".into(),
             mime: "application/pdf".into(),
             data: "JVBERg==".into(),

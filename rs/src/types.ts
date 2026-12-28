@@ -44,6 +44,7 @@ export interface Attachment {
   name: string
   mime: string
   data: string
+  layout?: { format: 'pdf' | 'images'; pages: number; content: string[] }
 }
 export interface Assistant {
   id: string

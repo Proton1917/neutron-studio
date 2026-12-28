@@ -371,16 +371,19 @@ fn attachment_order_and_mime_survive_and_unsupported_input_fails() {
     let mut req = router_request();
     req.turns[0].attachments = vec![
         Attachment {
+            layout: None,
             name: "a.txt".into(),
             mime: "text/plain".into(),
             data: "文字".into(),
         },
         Attachment {
+            layout: None,
             name: "b.png".into(),
             mime: "image/png".into(),
             data: "aQ==".into(),
         },
         Attachment {
+            layout: None,
             name: "c.pdf".into(),
             mime: "application/pdf".into(),
             data: "YQ==".into(),

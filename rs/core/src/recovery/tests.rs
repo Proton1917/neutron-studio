@@ -839,6 +839,7 @@ fn folded_proof_preserves_complete_display_formula_and_omits_oversized_blocks() 
 fn pro_compaction_pins_question_and_files_before_private_user_prompts() {
     let mut req = request_with_history("旧问题".into());
     req.turns[1].attachments.push(Attachment {
+        layout: None,
         name: "题目.tex".into(),
         mime: "text/plain".into(),
         data: "$x^2=4$".into(),

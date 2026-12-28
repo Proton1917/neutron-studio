@@ -900,6 +900,7 @@ mod tests {
             .unwrap();
         let png = STANDARD.encode(include_bytes!("../../../../build/icons/128x128.png"));
         let file = Attachment {
+            layout: None,
             name: "方格.png".into(),
             mime: "image/png".into(),
             data: png.clone(),

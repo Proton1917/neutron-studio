@@ -592,16 +592,19 @@ fn topic_view_redacts_checkpoints_and_reads_only_requested_images_after_reopenin
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==";
     q.attachments = vec![
         Attachment {
+            layout: None,
             name: "文档.pdf".into(),
             mime: "application/pdf".into(),
             data: "pdf-only".into(),
         },
         Attachment {
+            layout: None,
             name: "图形.png".into(),
             mime: "image/png".into(),
             data: png.into(),
         },
         Attachment {
+            layout: None,
             name: "说明.txt".into(),
             mime: "text/plain".into(),
             data: "text-only".into(),
@@ -874,6 +877,7 @@ fn branch_copy_is_an_independent_snapshot_without_a_live_job_or_duplicate_usage(
     let db = dir.open();
     let mut q = question("default", "q", None);
     q.attachments.push(crate::model::Attachment {
+        layout: None,
         name: "文稿.txt".into(),
         mime: "text/plain".into(),
         data: "原始附件".into(),
@@ -1015,6 +1019,7 @@ fn streamed_history_keeps_attachments_tools_and_the_selected_branch_without_priv
     let db = Store::open(Path::new(":memory:")).unwrap();
     let mut q = question("default", "q", None);
     q.attachments.push(Attachment {
+        layout: None,
         name: "矩形.txt".into(),
         mime: "text/plain".into(),
         data: "5 × 5".into(),

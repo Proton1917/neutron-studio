@@ -213,6 +213,7 @@ fn attachment(label: Option<&str>, hint: &str, data: Vec<u8>) -> Option<Attachme
         let data = STANDARD.encode(data);
         read_docx(&data, false).ok()?;
         return Some(Attachment {
+            layout: None,
             name: label.unwrap_or("附件.docx").into(),
             mime: DOCX_MIME.into(),
             data,
@@ -228,6 +229,7 @@ fn attachment(label: Option<&str>, hint: &str, data: Vec<u8>) -> Option<Attachme
             crate::attachments::read_pdf(&data, false).ok()?;
         }
         return Some(Attachment {
+            layout: None,
             name,
             mime: mime.into(),
             data,
@@ -262,6 +264,7 @@ fn attachment(label: Option<&str>, hint: &str, data: Vec<u8>) -> Option<Attachme
         return None;
     }
     Some(Attachment {
+        layout: None,
         name: label.into(),
         mime: "text/plain".into(),
         data,

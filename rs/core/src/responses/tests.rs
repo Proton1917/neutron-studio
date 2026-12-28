@@ -796,16 +796,19 @@ fn native_pro_modes_and_multimodal_content_preserve_user_choices() {
     req.model.pdf = true;
     req.turns[0].attachments = vec![
         Attachment {
+            layout: None,
             name: "x.png".into(),
             mime: "image/png".into(),
             data: "YWJj".into(),
         },
         Attachment {
+            layout: None,
             name: "x.pdf".into(),
             mime: "application/pdf".into(),
             data: "ZGVm".into(),
         },
         Attachment {
+            layout: None,
             name: "note".into(),
             mime: "text/plain".into(),
             data: "说明".into(),

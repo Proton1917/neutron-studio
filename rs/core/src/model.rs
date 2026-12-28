@@ -44,6 +44,23 @@ pub struct Attachment {
     pub mime: String,
     /// UTF-8 for text, raw base64 for binary documents.
     pub data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<DocumentLayout>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentLayout {
+    pub format: LayoutFormat,
+    pub pages: usize,
+    pub content: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutFormat {
+    Pdf,
+    Images,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -352,7 +352,12 @@ export async function resolveAttachments(
     if (!confirmed) throw new Error('已取消发送，PDF 原件仍保留在草稿中。')
     file.attachment = attachment
   }
-  return prepared.map((item) => item.attachment)
+  const attachments = prepared.map((item) => item.attachment)
+  if (models.length && attachments.some((file) => file.mime === DOCX_MIME)) {
+    const { chooseDocxInput } = await import('./docxInput')
+    return chooseDocxInput(attachments, models)
+  }
+  return attachments
 }
 
 export function releaseSentAttachments(parts: readonly CherryMessagePart[]) {

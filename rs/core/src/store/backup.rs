@@ -407,6 +407,7 @@ mod tests {
             id: "question".into(),
             topic_id: "default".into(),
             attachments: vec![Attachment {
+                layout: None,
                 name: "方格.txt".into(),
                 mime: "text/plain".into(),
                 data: "格子附件".into(),

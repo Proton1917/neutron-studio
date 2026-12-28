@@ -53,7 +53,12 @@ impl Store {
             } else {
                 STANDARD.encode(bytes)
             };
-            Ok(Attachment { name, mime, data })
+            Ok(Attachment {
+                name,
+                mime,
+                data,
+                layout: None,
+            })
         })
     }
 
@@ -231,6 +236,7 @@ mod tests {
                 ("03.pdf", "text/plain", "甲乙"),
             ]
             .map(|(name, mime, data)| Attachment {
+                layout: None,
                 name: name.into(),
                 mime: mime.into(),
                 data: data.into(),

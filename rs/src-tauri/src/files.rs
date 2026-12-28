@@ -214,6 +214,7 @@ fn item(db: &Store, input: ItemRequest) -> Result<Value, String> {
                 bytes
             }
             _ => image_bytes(&Attachment {
+                layout: None,
                 name: name.to_owned(),
                 mime: mime.to_owned(),
                 data,
@@ -582,6 +583,7 @@ mod tests {
             assert!(image_slot("main", &request(url)).is_none());
         }
         let bad = Attachment {
+            layout: None,
             name: "image.png".into(),
             mime: "image/png".into(),
             data: STANDARD.encode(b"<script>"),
@@ -589,6 +591,7 @@ mod tests {
         assert!(image_response(bad).is_none());
         let png = include_bytes!("../../../build/icons/128x128.png");
         let response = image_response(Attachment {
+            layout: None,
             name: "02.png".into(),
             mime: "image/png".into(),
             data: STANDARD.encode(png),
@@ -616,6 +619,7 @@ mod tests {
         assert_eq!(raw[0]["data"], STANDARD.encode("保存完成"));
         assert!(raw[0].get("path").is_none());
         let file = Attachment {
+            layout: None,
             name: "script.command".into(),
             mime: "text/plain".into(),
             data: "test".into(),
@@ -731,6 +735,7 @@ mod tests {
         let scope = Sandbox::new();
         let db = Store::open(Path::new(":memory:")).unwrap();
         let file = Attachment {
+            layout: None,
             name: "invalid.docx".into(),
             mime: DOCX_MIME.into(),
             data: STANDARD.encode(b"PK\x03\x04invalid"),

@@ -15,6 +15,7 @@ fn req() -> Request {
         turns: vec![Turn {
             text: "算一下".into(),
             attachments: vec![Attachment {
+                layout: None,
                 name: "题图.png".into(),
                 mime: "image/png".into(),
                 data: "YWJj".into(),

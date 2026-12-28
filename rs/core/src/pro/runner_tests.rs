@@ -461,6 +461,7 @@ async fn long_route_resumes_the_next_tool_exchange_inside_the_original_question(
     let mut req = input();
     req.model.context_window = Some(8192);
     req.turns[0].attachments = vec![Attachment {
+        layout: None,
         name: "素数.txt".into(),
         mime: "text/plain".into(),
         data: "2, 3, 5, 7".into(),

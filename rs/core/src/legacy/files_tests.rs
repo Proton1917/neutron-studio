@@ -90,16 +90,19 @@ fn managed_attachments_follow_message_order_using_the_moved_profile() {
         imported.attachments,
         vec![
             Attachment {
+                layout: None,
                 name: "02.png".into(),
                 mime: "image/png".into(),
                 data: STANDARD.encode(PNG)
             },
             Attachment {
+                layout: None,
                 name: "03.pdf".into(),
                 mime: "application/pdf".into(),
                 data: STANDARD.encode(PDF)
             },
             Attachment {
+                layout: None,
                 name: "01.txt".into(),
                 mime: "text/plain".into(),
                 data: "甲行\n乙行\n".into()

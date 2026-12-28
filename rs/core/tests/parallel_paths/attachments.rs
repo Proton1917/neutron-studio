@@ -23,16 +23,19 @@ fn save_media(profile: &Profile, model: &ModelConfig) {
         }],
         attachments: vec![
             Attachment {
+                layout: None,
                 name: "01.txt".into(),
                 mime: "text/plain".into(),
                 data: "甲行\n乙行\n".into(),
             },
             Attachment {
+                layout: None,
                 name: "02.png".into(),
                 mime: "image/png".into(),
                 data: STANDARD.encode(include_bytes!("../../../../build/icons/128x128.png")),
             },
             Attachment {
+                layout: None,
                 name: "03.pdf".into(),
                 mime: "application/pdf".into(),
                 data: STANDARD.encode(include_bytes!("../../../tests/compare/fixtures/03.pdf")),
