@@ -126,6 +126,7 @@ const files = [
   'rs/src-tauri/build.rs',
   'rs/src-tauri/tauri.conf.json',
   'rs/src-tauri/Info.plist',
+  'rs/src-tauri/src/backup/v7-fixtures.mjs',
   'rs/tests/compare/fixtures/03.pdf',
   'rs/tests/compare/fixtures/04.docx',
   'rs/tests/macos/renderer/fixtures/combined.ax',
