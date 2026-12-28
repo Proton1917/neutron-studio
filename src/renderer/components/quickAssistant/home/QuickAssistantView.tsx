@@ -82,6 +82,7 @@ interface QuickAssistantViewProps {
   windowControls?: {
     setPinned: (pinned: boolean) => void
     hide: () => void
+    readClipboard?: () => Promise<string | null>
     subscribeShown: (onShown: () => void) => () => void
   }
 }
@@ -377,10 +378,11 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({
   }, [embedded, focusInput, route])
 
   const readClipboard = useCallback(async () => {
-    if (rsUnavailable('clipboard') || !readClipboardAtStartup || !document.hasFocus()) return
+    if (!windowControls || !readClipboardAtStartup) return
+    if (!windowControls.readClipboard && !document.hasFocus()) return
 
     try {
-      const text = await navigator.clipboard.readText()
+      const text = await (windowControls.readClipboard?.() ?? navigator.clipboard.readText())
       if (text && text !== lastClipboardTextRef.current) {
         lastClipboardTextRef.current = text
         setClipboardText(text.trim())
@@ -388,7 +390,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({
     } catch (clipboardError) {
       logger.warn('Failed to read clipboard:', clipboardError as Error)
     }
-  }, [readClipboardAtStartup])
+  }, [readClipboardAtStartup, windowControls])
 
   const clearClipboard = useCallback(async () => {
     setClipboardText('')
@@ -404,8 +406,12 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({
   useEffect(() => windowControls?.subscribeShown(onWindowShow), [windowControls])
 
   useEffect(() => {
-    void readClipboard()
-  }, [readClipboard])
+    if (!windowControls?.readClipboard) void readClipboard()
+    if (!readClipboardAtStartup) {
+      setClipboardText('')
+      lastClipboardTextRef.current = null
+    }
+  }, [readClipboard, readClipboardAtStartup, windowControls])
 
   const handleSendMessage = useCallback(
     async (prompt?: string) => {

@@ -2,7 +2,14 @@ import type { Message, Segment } from '../../src/types'
 import type { Bridge } from '../contract'
 
 export type ToolSegment = Extract<Segment, { kind: 'tool' }>
-export type ToolInfo = { serverId: string; serverName: string; name: string; description: string }
+export type ToolInfo = {
+  serverId: string
+  serverName: string
+  name: string
+  description: string
+  resourceUri?: string
+  serverKey?: string
+}
 
 const tools = new Map<string, ToolInfo>()
 
@@ -42,8 +49,19 @@ export function parseApprovalId(id: string) {
 }
 
 export function toolOutput(segment: ToolSegment) {
+  const source = getToolInfo(segment.call.name)
+  const app =
+    source?.resourceUri && source.serverKey && segment.status === 'success' && segment.approved
+      ? {
+          serverId: source.serverId,
+          toolName: source.name,
+          serverKey: source.serverKey,
+          resourceUri: source.resourceUri
+        }
+      : undefined
   const image = segment.image?.match(/^data:(image\/(?:png|jpeg|gif|webp));base64,(.+)$/i)
   return {
+    ...(app && { metadata: { type: 'mcp' as const, app, appInput: segment.call.arguments } }),
     isError: segment.status !== 'success',
     content: [
       { type: 'text' as const, text: segment.result ?? '' },

@@ -6,9 +6,12 @@ use std::{
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
+mod backup;
 mod branches;
 mod data_api;
 mod files;
+mod legacy_import;
+pub use legacy_import::ImportReport;
 mod library;
 pub mod library_bridge;
 mod messages;

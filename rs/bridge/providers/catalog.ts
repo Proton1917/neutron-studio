@@ -1,3 +1,5 @@
+import { omit } from 'es-toolkit'
+
 import { buildPersistedEndpointConfigs, createRegistry, inferAdapterFamily } from '@cherrystudio/provider-registry'
 import type { CreateModelDto, UpdateModelDto } from '@shared/data/api/schemas/models'
 import {
@@ -47,7 +49,10 @@ export type ProviderMeta = Pick<Provider, 'id'> &
       | 'endpointConfigs'
       | 'apiKeys'
     >
-  > & { scope?: string }
+  > & {
+    scope?: string
+    inactiveEndpoints?: Partial<Record<EndpointType, { scope?: string; apiKeys?: Provider['apiKeys'] }>>
+  }
 
 export function catalogEndpoints(id: string) {
   const preset = registry.findProvider(id)
@@ -219,10 +224,6 @@ export function projectModel(provider: Provider, modelId: string, meta: ModelMet
 }
 
 export function modelMetadata(dto: CreateModelDto | UpdateModelDto): ModelMeta {
-  const { name, contextWindow, maxOutputTokens, reasoning, ...rest } = dto
-  if ('providerId' in rest) {
-    const { providerId, modelId, ...metadata } = rest
-    return metadata
-  }
-  return rest
+  const modelFields = ['name', 'contextWindow', 'maxOutputTokens', 'reasoning'] as const
+  return 'providerId' in dto ? omit(dto, [...modelFields, 'providerId', 'modelId']) : omit(dto, modelFields)
 }

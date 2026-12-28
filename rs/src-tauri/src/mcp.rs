@@ -8,7 +8,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tokio_util::sync::CancellationToken;
 
 pub fn servers(app: &AppHandle) -> Result<Vec<Server>, String> {
@@ -40,6 +40,7 @@ static ACTIVE: LazyLock<Mutex<HashMap<String, CancellationToken>>> =
 struct Operation {
     id: String,
     token: CancellationToken,
+    _activity: neutron_core::power::Activity,
 }
 impl Operation {
     fn begin(id: String) -> Result<Self, String> {
@@ -49,7 +50,11 @@ impl Operation {
         }
         let token = CancellationToken::new();
         active.insert(id.clone(), token.clone());
-        Ok(Self { id, token })
+        Ok(Self {
+            id,
+            token,
+            _activity: neutron_core::power::Activity::begin(),
+        })
     }
 }
 impl Drop for Operation {
@@ -65,27 +70,79 @@ pub fn mcp_stop(id: String) {
     }
 }
 
+async fn active(app: &AppHandle, id: &str) -> Result<Server, String> {
+    let server = servers(app)?
+        .into_iter()
+        .find(|s| s.enabled && s.id.as_deref() == Some(id))
+        .ok_or("未找到已启用的 MCP 服务。")?;
+    let app = app.clone();
+    let id = id.to_owned();
+    mcp::attach(&server, move |change| {
+        let _ = app.emit_to(
+            "main",
+            "mcp-runtime",
+            serde_json::json!({"serverId":id,"change":change}),
+        );
+    })
+    .await?;
+    Ok(server)
+}
+
+#[tauri::command]
+pub async fn mcp_disconnect(server_id: String) {
+    mcp::disconnect(&server_id).await;
+}
+
+#[tauri::command]
+pub async fn mcp_observe(
+    app: AppHandle,
+    id: String,
+    server_id: String,
+    uri: String,
+) -> Result<bool, String> {
+    let op = Operation::begin(id.clone())?;
+    let server = active(&app, &server_id).await?;
+    mcp::observe(&server, uri, id, op.token.clone()).await
+}
+
+#[tauri::command]
+pub async fn mcp_unobserve(server_id: String, id: String) {
+    mcp_stop(id.clone());
+    mcp::unobserve(&server_id, &id).await;
+}
+
 #[tauri::command]
 pub async fn mcp_discover(
     app: AppHandle,
     id: String,
-    mut config: Config,
+    config: Config,
     server_id: Option<String>,
 ) -> Result<Server, String> {
-    if config.fields.is_some() {
-        let saved = servers(&app)?
-            .into_iter()
-            .find(|s| {
-                s.enabled
-                    && s.id.is_some()
-                    && s.id == server_id
-                    && s.config.endpoint == config.endpoint
-            })
-            .ok_or("MCP 服务已变更或停用。")?;
-        config = saved.config;
-    }
     let op = Operation::begin(id)?;
+    if let Some(server_id) = server_id {
+        let server = active(&app, &server_id).await?;
+        if server.config.endpoint != config.endpoint
+            || server.config.fields.as_ref().map(|f| &f.revision)
+                != config.fields.as_ref().map(|f| &f.revision)
+        {
+            return Err("MCP 服务配置已更改。".into());
+        }
+        return mcp::rediscover(&server, op.token.clone()).await;
+    }
     mcp::discover(config, op.token.clone()).await
+}
+
+#[tauri::command]
+pub async fn mcp_app_resource(
+    app: AppHandle,
+    server_id: String,
+    alias: String,
+    uri: String,
+    id: String,
+) -> Result<String, String> {
+    let op = Operation::begin(id)?;
+    let server = active(&app, &server_id).await?;
+    mcp::read_app(&server, &alias, uri, op.token.clone()).await
 }
 
 #[tauri::command]
@@ -96,10 +153,7 @@ pub async fn mcp_prompt(
     query: mcp::CatalogQuery,
 ) -> Result<serde_json::Value, String> {
     let op = Operation::begin(id)?;
-    let server = servers(&app)?
-        .into_iter()
-        .find(|s| s.id.as_deref() == Some(server_id.as_str()))
-        .ok_or("找不到该 MCP 服务。")?;
+    let server = active(&app, &server_id).await?;
     mcp::catalog_query(&server, query, op.token.clone()).await
 }
 
@@ -122,12 +176,18 @@ pub async fn mcp_read(
     template: Option<String>,
 ) -> Result<Preview, String> {
     let op = Operation::begin(id)?;
-    let mut server = servers(&app)?
-        .into_iter()
-        .find(|s| {
-            s.config.name == name && (server_id.is_none() || (s.enabled && s.id == server_id))
-        })
-        .ok_or("服务尚未保存。")?;
+    let mut server = if let Some(id) = server_id {
+        let server = active(&app, &id).await?;
+        if server.config.name != name {
+            return Err("服务名称已变更。".into());
+        }
+        server
+    } else {
+        servers(&app)?
+            .into_iter()
+            .find(|s| s.enabled && s.config.name == name)
+            .ok_or("服务尚未启用。")?
+    };
     if let Some(pattern) = template {
         let rows =
             mcp::catalog_query(&server, mcp::CatalogQuery::Templates, op.token.clone()).await?;

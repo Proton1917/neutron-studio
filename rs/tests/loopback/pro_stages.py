@@ -122,6 +122,8 @@ def check_stages(answer, wire):
     if actions != ["path"] * 4 + ["summary", "summary", "synthesis"] or not all(e["sent"] for e in events):
         raise ValueError("四路探索、两段进度和最终正文的回放次序不符")
     for event in events[4:6]:
+        if event["stream"]:
+            raise ValueError("阶段摘要应当使用非流式请求")
         if (event["limit"], event["tools"], event["turns"], event["reasoning"]) != (480, 0, 1, "none"):
             raise ValueError("快速模型的请求配置有误")
     if not events[5]["previousTitle"] or any(not e["question"] for e in events):

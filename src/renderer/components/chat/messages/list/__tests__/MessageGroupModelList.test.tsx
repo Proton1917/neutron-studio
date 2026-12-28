@@ -14,6 +14,7 @@ import {
 } from '../../types'
 import MessageGroupMenuBar from '../MessageGroupMenuBar'
 import MessageGroupModelList from '../MessageGroupModelList'
+import SiblingNavigator from '../SiblingNavigator'
 
 vi.mock('@cherrystudio/ui', async (original) => original<typeof Ui>())
 
@@ -105,4 +106,63 @@ it('keeps compact replies identifiable on hover and selectable', async () => {
   expect(await screen.findByRole('tooltip')).toHaveTextContent('gpt-5')
   await user.click(unselectedTab)
   expect(setSelectedMessage).toHaveBeenCalledWith(messages[1])
+})
+
+it('keeps the selected answer in the visible strip when switching across clipped tabs', () => {
+  const tabs = (id: string) => (
+    <MessageGroupModelList
+      messages={messages}
+      selectMessageId={id}
+      setSelectedMessage={() => {}}
+      displayMode="expanded"
+    />
+  )
+  const view = render(tabs('glm-5'))
+  const viewport = screen.getByRole('radiogroup').parentElement!
+  const choices = screen.getAllByRole('radio')
+  Object.defineProperties(viewport, { scrollWidth: { value: 240 }, clientWidth: { value: 96 } })
+  viewport.getBoundingClientRect = () => new DOMRect(0, 0, 96, 32)
+  choices.forEach((item, index) => {
+    item.getBoundingClientRect = () => new DOMRect(index * 120 - viewport.scrollLeft, 0, 86, 26)
+  })
+  view.rerender(tabs('gpt-5'))
+  expect(choices[1].getBoundingClientRect().right).toBeLessThanOrEqual(96)
+  view.rerender(tabs('glm-5'))
+  expect(choices[0].getBoundingClientRect().left).toBeGreaterThanOrEqual(0)
+})
+
+it('switches same-model replies by their IDs and keeps the pager on the saved selection until confirmation', async () => {
+  const user = userEvent.setup()
+  const replies = ['first', 'second'].map((id) => ({ ...messages[0], id }))
+  const setActiveBranch = vi.fn()
+  const renderBranch = (activeIndex: number) => (
+    <MessageListProvider
+      value={{
+        state: {
+          ...DEFAULT_MESSAGE_LIST_CONFIG,
+          topic: { id: 'topic-1' } as MessageListState['topic'],
+          messageNavigation: '',
+          messages: [replies[activeIndex]],
+          renderConfig: defaultMessageRenderConfig,
+          partsByMessageId: {},
+          getMessageSiblings: () => ({ group: replies, activeIndex, regeneratedReplies: replies })
+        },
+        actions: { setActiveBranch },
+        meta: { selectionLayer: false }
+      }}>
+      <SiblingNavigator messageId={replies[activeIndex].id} foldDisplayMode="expanded" />
+    </MessageListProvider>
+  )
+
+  const view = render(renderBranch(1))
+  const choices = screen.getAllByRole('radio', { name: 'glm-5' })
+  expect(choices[1]).toBeChecked()
+  await user.click(choices[0])
+  expect(setActiveBranch).toHaveBeenCalledWith('first')
+  expect(choices[1]).toBeChecked()
+  expect(screen.getByText('2/2')).toBeVisible()
+  view.rerender(renderBranch(0))
+  expect(screen.getAllByRole('radio')[0]).toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'common.next' }))
+  expect(setActiveBranch).toHaveBeenLastCalledWith('second')
 })

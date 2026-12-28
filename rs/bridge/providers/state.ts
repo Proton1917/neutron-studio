@@ -180,6 +180,37 @@ export async function keyViews(s: State, id: string): Promise<ApiKeyEntry[]> {
   return invoke('provider_keys', { model: providerConfig(s, id) })
 }
 
+export const credentials = {
+  async key(providerId: string, id: string) {
+    const model = await getProviderConfig(providerId)
+    const value = await invoke<string>('reveal_provider_key', { model, id })
+    if ((await getProviderConfig(providerId)).id !== model.id) throw new Error('供应商地址已变更，请重试')
+    return value
+  },
+  async headers(providerId: string, reveal: boolean) {
+    const s = await state()
+    if (!metadata(s, providerId).scope && !configs(s, providerId).length) return {}
+    const model = providerConfig(s, providerId)
+    const values = await invoke<Record<string, string>>('provider_headers', { model, reveal })
+    if ((await getProviderConfig(providerId)).id !== model.id) throw new Error('供应商地址已变更，请重试')
+    return values
+  }
+}
+
+export async function updateHeaders(s: State, id: string, patch?: Record<string, string | null> | null) {
+  if (patch === undefined || (patch && !Object.keys(patch).length)) return
+  const model = providerConfig(s, id)
+  metadata(s, id).scope ??= scopeOf(model.id)
+  try {
+    await invoke('update_provider_headers', { model, patch })
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    if (Object.values(patch ?? {}).some((value) => value && reason.includes(value)))
+      throw new Error('RS 钥匙串未能保存请求头')
+    throw error
+  }
+}
+
 export async function replaceKeys(s: State, id: string, keys: ApiKeyEntry[]): Promise<void> {
   const meta = (s.extra.providers[id] ??= metadata(s, id))
   const target = providerConfig(s, id)

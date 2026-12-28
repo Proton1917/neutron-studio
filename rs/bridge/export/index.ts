@@ -5,7 +5,7 @@ import type { ExternalOpenTarget, ExternalOpenTargetResult } from '@shared/types
 
 import type { Bridge } from '../contract'
 import { openFile, saveFile } from '../files'
-import { encode, lookup } from '../files/registry'
+import { encode, lookup, prepare } from '../files/registry'
 
 function action<T = void>(input: Record<string, unknown>) {
   return invoke<T>('export_action', { input })
@@ -23,20 +23,23 @@ type Target = InputFor<'external_app.target.list'>
 async function targets({ targetPath: path, pathKind }: Target): Promise<ExternalOpenTargetResult> {
   const directory = pathKind === 'directory'
   const file = lookup(path)
-  const canOpen = file ? !directory : await action<boolean>({ action: 'target', path, directory })
   if (file && directory) throw new Error('不能把附件作为文件夹打开。')
-  const items: ExternalOpenTarget[] = [{ id: 'file_manager', kind: 'file_manager' }]
-  if (canOpen) items.unshift({ id: 'system_default', kind: 'system_default' })
+  const items = await action<ExternalOpenTarget[]>(
+    file ? { action: 'attachmentTargets', mime: file.mime } : { action: 'target', path, directory }
+  )
   return { pathKind, recommendedTargetId: items[0].id, targets: items }
 }
 
 async function open({ targetPath: path, pathKind, targetId }: InputFor<'external_app.target.open'>) {
-  if (targetId !== 'file_manager' && targetId !== 'system_default') throw new Error('此打开方式不可用。')
-  if (lookup(path)) {
+  const file = lookup(path)
+  if (file) {
     if (pathKind !== 'file') throw new Error('不能把附件作为文件夹打开。')
-    return openFile(path, targetId === 'file_manager')
+    if (targetId === 'system_default' || targetId === 'file_manager') return openFile(path, targetId === 'file_manager')
+    if (!targetId.startsWith('native:')) throw new Error('此打开方式不可用。')
+    const { attachment } = await prepare(file)
+    return action({ action: 'openAttachment', file: attachment, target: targetId })
   }
-  await action({ action: 'target', path, directory: pathKind === 'directory', open: targetId })
+  return action({ action: 'target', path, directory: pathKind === 'directory', open: targetId })
 }
 
 function title(input: string, suffix: string) {
@@ -76,6 +79,9 @@ export function install(bridge: Bridge) {
   })
   bridge.rpc('export.obsidian.get_vaults', () => action({ action: 'vaults' }))
   bridge.rpc('export.obsidian.get_files', ({ vaultName }) => action({ action: 'vaultFiles', name: vaultName }))
+  bridge.handle('export:choose-markdown', () => action<string | null>({ action: 'chooseMarkdown' }))
+  bridge.handle('export:forget-markdown', () => action({ action: 'forgetMarkdown' }))
+  bridge.handle('export:forget-vault', (name: string) => action({ action: 'forgetVault', name }))
   bridge.handle('export:choose-vault', () => action({ action: 'chooseVault' }))
   bridge.handle('export:obsidian', saveNote)
 }

@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from compare_flow import GCD_QUESTION
 import evidence
 import flows
+import frame_check
 from live import require
 import mcp_flows as mcp
 from observe import COMPLETE, PREFIX, STAGES, observed
@@ -138,7 +139,8 @@ class Comparison:
                     and detail.get("call") == linked.get("call"), "未沿用预期话题、回答分支或调用")
         ui.preflight()
         image = ui.out / (item["slug"] + ".png")
-        info = ui.capture_window(image)
+        visible = ("AXStaticText=36",) if step == "tool-reopen" else ()
+        info = frame_check.capture(ui, item, image, ui.capture_window, visible)
         require(info["viewport"] == item["viewport"], "窗口尺寸不匹配")
         ui.wait(*markers, timeout=0)
         require(before == self.check(step, previous), "截图期间状态变化")
@@ -217,6 +219,8 @@ def verify_reopen(ui, pending):
             if not ui.has("AXStaticText=36"):
                 ui.press("AXButton=~gcd")
             ui.wait("AXStaticText=36")
+            if not ui.ax_only:
+                flows.reveal_message(ui, "AXStaticText=36")
         flow.capture(step, previous=detail)
     if pending:
         flows.prepare(ui, PLAN["live-thinking-light-1160"])

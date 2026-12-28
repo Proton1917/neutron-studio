@@ -73,6 +73,7 @@ export interface MessageGroupRuntime {
 }
 
 export interface MessageSiblingInfo {
+  regeneratedReplies?: MessageListItem[]
   group: Array<{ id: string; preview?: string }>
   activeIndex: number
 }

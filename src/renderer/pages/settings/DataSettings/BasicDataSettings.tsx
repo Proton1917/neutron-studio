@@ -18,7 +18,6 @@ import {
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
-  SettingDescription,
   SettingDivider,
   SettingGroup,
   SettingRow,
@@ -33,7 +32,6 @@ import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { formatFileSize } from '@renderer/utils/file'
-import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { cn } from '@renderer/utils/style'
 import type { CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 import { LOG_RETENTION_DAYS } from '@shared/types/logger'
@@ -54,7 +52,7 @@ const logger = loggerService.withContext('BasicDataSettings')
 
 const BasicDataSettings: React.FC = () => {
   const { t } = useTranslation()
-  const unavailable = rsUnavailable('dataManagement')
+  const rsProfile = (window.api as { rsProfile?: () => Promise<string | null> } | undefined)?.rsProfile
   const [appInfo, setAppInfo] = useState<AppInfo>()
   const [cacheSize, setCacheSize] = useState<CacheCleanupSizeSnapshot | null>()
   const [clearingCache, setClearingCache] = useState(false)
@@ -77,9 +75,19 @@ const BasicDataSettings: React.FC = () => {
       toast.error(formatErrorMessage(error))
     })
     void refreshCacheSize()
-  }, [refreshCacheSize])
+    void rsProfile?.().then(
+      (notice) => {
+        if (notice) toast.warning(notice)
+      },
+      (error) => toast.error(formatErrorMessage(error))
+    )
+  }, [refreshCacheSize, rsProfile])
 
-  const handleSelectAppDataPath = async () => {
+  const handleSelectAppDataPath = () => {
+    void selectAppDataPath().catch((error) => toast.error(formatErrorMessage(error)))
+  }
+
+  const selectAppDataPath = async () => {
     if (!appInfo || !appInfo.appDataPath) {
       return
     }
@@ -99,7 +107,7 @@ const BasicDataSettings: React.FC = () => {
       return
     }
 
-    void showMigrationConfirmModal(appInfo.appDataPath, newAppDataPath, !inspection.targetEmpty)
+    await showMigrationConfirmModal(appInfo.appDataPath, newAppDataPath, !inspection.targetEmpty)
   }
 
   const showRelocationValidationError = (reason: UserDataRelocationValidationReason) => {
@@ -189,6 +197,7 @@ const BasicDataSettings: React.FC = () => {
         path: newPath,
         copy: shouldCopyData
       })
+      if (rsProfile) return
       toast.info({
         title: t('settings.data.app_data.restart_notice'),
         timeout: 2000
@@ -198,7 +207,7 @@ const BasicDataSettings: React.FC = () => {
       }, 500)
     } catch (error) {
       logger.error('Failed to change application data path', error as Error)
-      toast.error(t('settings.data.app_data.path_change_failed'))
+      toast.error(rsProfile ? formatErrorMessage(error) : t('settings.data.app_data.path_change_failed'))
     }
   }
 
@@ -288,7 +297,7 @@ const BasicDataSettings: React.FC = () => {
     try {
       await ipcApi.request('app.data_reset.request')
     } catch (error) {
-      toast.error(t('settings.data.data_reset.error'))
+      toast.error(rsProfile ? formatErrorMessage(error) : t('settings.data.data_reset.error'))
     }
   }
 
@@ -296,16 +305,15 @@ const BasicDataSettings: React.FC = () => {
     <>
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.data.title')}</SettingTitle>
-        {unavailable && <SettingDescription role="status">{unavailable}</SettingDescription>}
         <SettingDivider />
         <SettingRow id="setting-data-data-backup-restore" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.general.backup.title')}</SettingRowTitle>
           <RowFlex className="justify-between gap-1.25">
-            <Button disabled={!!unavailable} onClick={() => BackupPopup.show()} variant="outline">
+            <Button onClick={() => BackupPopup.show()} variant="outline">
               <SaveIcon size={14} />
               {t('settings.general.backup.button')}
             </Button>
-            <Button disabled={!!unavailable} onClick={() => RestorePopup.show()} variant="outline">
+            <Button onClick={() => RestorePopup.show()} variant="outline">
               <FolderOpen size={14} />
               {t('settings.general.restore.button')}
             </Button>
@@ -317,11 +325,7 @@ const BasicDataSettings: React.FC = () => {
             {t('settings.data.backup.skip_file_data_title')}{' '}
             <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
           </SettingRowTitle>
-          <Switch
-            disabled={!!unavailable}
-            checked={skipBackupFile}
-            onCheckedChange={(value) => void setSkipBackupFile(value)}
-          />
+          <Switch checked={skipBackupFile} onCheckedChange={(value) => void setSkipBackupFile(value)} />
         </SettingRow>
       </SettingGroup>
       <SettingGroup theme={theme}>
@@ -340,7 +344,6 @@ const BasicDataSettings: React.FC = () => {
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t('settings.data.app_data.select')}
-                disabled={!!unavailable}
                 onClick={handleSelectAppDataPath}>
                 <FolderOutput size={16} />
               </Button>
@@ -407,7 +410,7 @@ const BasicDataSettings: React.FC = () => {
             )}
           </SettingRowTitle>
           <RowFlex className="gap-1.25">
-            <Button disabled={!!unavailable} onClick={handleClearCache} variant="outline" loading={clearingCache}>
+            <Button onClick={handleClearCache} variant="outline" loading={clearingCache}>
               {t('settings.data.clear_cache.button')}
             </Button>
           </RowFlex>
@@ -416,7 +419,7 @@ const BasicDataSettings: React.FC = () => {
         <SettingRow id="setting-data-data-reset" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.data_reset.title')}</SettingRowTitle>
           <RowFlex className="gap-1.25">
-            <Button disabled={!!unavailable} onClick={handleDataReset} variant="destructive">
+            <Button onClick={handleDataReset} variant="destructive">
               {t('settings.data.data_reset.button')}
             </Button>
           </RowFlex>

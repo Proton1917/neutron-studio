@@ -71,6 +71,8 @@ class Session:
                 self.failures.append(dict(n=n, check=name))
                 reply = Reply("invalid", http=422)
         usage = dict(input=23 + 14 * (n - 1), output=11 + 7 * (n - 1), reasoning=3, cached=2)
+        if protocol == "messages":
+            usage["cacheWritten"] = 1
         if reply.http == 200 and reply.end not in ("drop", "error", "expired"):
             event["usage"] = usage
         elif protocol == "messages" and reply.end == "drop":
@@ -100,6 +102,8 @@ class Session:
         pro = self.pro(ok, turns, names, serial) if case in ("pro", "pro-drop") else None
         if pro and pro.action == "summary":
             prior = next((item for item in self.events if item.get("action") == "summary"), None)
+            ok["stream"] = body.get("stream") is False
+            ok["include_usage"] = "stream_options" not in body
             ok["summary_prompt"] = len(turns) == 1 and turns[0].get("role") == "user"
             if self.limit is not None:
                 ok["limit"] = event["limit"] == min(self.limit or 480, 480)

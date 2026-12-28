@@ -128,6 +128,8 @@ export class DataApiService implements ApiClient {
       ('__TAURI_INTERNALS__' in window &&
         request.method !== 'GET' &&
         (/^\/providers\/[^/]+\/api-keys(?:\/[^/]+)?$/.test(request.path) ||
+          (/^\/providers(?:\/[^/]+)?$/.test(request.path) &&
+            request.body?.providerSettings?.extraHeaders !== undefined) ||
           (request.method === 'POST' && request.path === '/providers' && request.body?.apiKeys?.length > 0)))
     DataApiDevtools.recordStart({
       requestId: request.id,

@@ -75,6 +75,16 @@ function setup(variant: 'assistant' | 'topic') {
 }
 
 describe('Resource list keyboard actions', () => {
+  it('routes the native rename command to the focused topic and leaves changes uncommitted', async () => {
+    const { user, rename } = setup('topic')
+    const row = screen.getByRole('option', { name: /Beta/ })
+    row.focus()
+    fireEvent(row, new CustomEvent('neutron:menu-command', { bubbles: true, detail: 'topic.rename' }))
+    expect(screen.getByRole('textbox', { name: 'Rename Beta' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(rename).not.toHaveBeenCalled()
+  })
+
   it('renames the active topic without switching the selected conversation', async () => {
     const { user, rename, list } = setup('topic')
     await user.keyboard('{ArrowDown}{F2}')

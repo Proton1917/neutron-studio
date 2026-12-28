@@ -147,15 +147,16 @@ impl Attempt {
         answer: &mut Message,
         control: &Control,
         client: &reqwest::Client,
-        key: &str,
+        auth: &settings::ProviderAuth,
         request: &Request,
     ) -> Result<Completion, TransportError> {
         // The provider holds its callback until completion. Both users of the answer run on this task.
         let state = Mutex::new((self, answer));
-        let invoke = provider::invoke(client, key, request, control.cancel.clone(), |event| {
-            let (attempt, answer) = &mut *state.lock().unwrap();
-            attempt.receive(engine, answer, event)
-        });
+        let invoke =
+            provider::invoke_with_auth(client, auth, request, control.cancel.clone(), |event| {
+                let (attempt, answer) = &mut *state.lock().unwrap();
+                attempt.receive(engine, answer, event)
+            });
         tokio::pin!(invoke);
         let timer = sleep(Duration::ZERO);
         tokio::pin!(timer);
@@ -257,6 +258,9 @@ impl Engine {
                     tools.retain(|tool| names.contains(&tool.name));
                 }
             }
+            if answer.remaining_rounds > 0 || responses::is_persistent(model) {
+                crate::web::extend(&mut tools, model);
+            }
             recovery::append_history(&mut turns, answer, model, true)?;
         }
         let mut request = Request {
@@ -265,6 +269,7 @@ impl Engine {
             turns,
             tools,
             continuation,
+            non_streaming: false,
         };
         let compacted = recovery::compact(&mut request)?;
         Ok((request, compacted))
@@ -307,11 +312,11 @@ impl Engine {
                     &route.endpoint,
                 )
                 .map_err(|e| e.to_string())?;
-                let key = settings::api_key(&dir, &route)?;
-                Ok::<_, String>((client, key))
+                let auth = settings::provider_auth(&dir, &route, None)?;
+                Ok::<_, String>((client, auth))
             })
         };
-        let (client, key) = connect(&model).await?;
+        let (client, auth) = connect(&model).await?;
         let (history, mut initial) = match prepared {
             Some(previous) => (previous.turns, previous.first),
             None => (
@@ -336,23 +341,23 @@ impl Engine {
                 answer,
                 control.cancel.clone(),
                 |req, token, sink| {
-                    let primary = (&client, &key);
+                    let primary = (&client, &auth);
                     let same_account = req.model.id == model.id
                         && req.model.endpoint == model.endpoint
                         && req.model.protocol == model.protocol;
                     let secondary = &secondary;
                     async move {
-                        let (client, key) = if same_account {
+                        let (client, auth) = if same_account {
                             primary
                         } else {
-                            let (client, key) = secondary
+                            let (client, auth) = secondary
                                 .get_or_init(|| connect(&req.model))
                                 .await
                                 .as_ref()
                                 .map_err(|e| TransportError::Protocol(e.clone()))?;
-                            (client, key)
+                            (client, auth)
                         };
-                        provider::invoke(client, key, &req, token, sink).await
+                        provider::invoke_with_auth(client, auth, &req, token, sink).await
                     }
                 },
                 |msg| self.checkpoint(msg),
@@ -390,7 +395,7 @@ impl Engine {
             self.checkpoint(answer)?;
             let mut attempt = Attempt::default();
             let result = attempt
-                .invoke(self, answer, control, &client, &key, &request)
+                .invoke(self, answer, control, &client, &auth, &request)
                 .await;
             attempt.finish(answer, result.as_ref().ok())?;
             match result {

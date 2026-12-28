@@ -1,6 +1,8 @@
 mod appearance;
 mod attachments;
+mod backup;
 mod branches;
+mod cloud_backup;
 mod commands;
 mod desktop;
 mod export;
@@ -8,15 +10,20 @@ mod files;
 mod legacy;
 mod library;
 mod mcp;
+mod mcp_packages;
 mod model_bridge;
 mod notifications;
 mod painting;
+mod profile;
 mod python;
+mod quick;
 mod records;
 mod settings;
 mod sharing;
+mod system_options;
 mod updates;
 mod utility;
+mod web;
 
 use neutron_core::{engine::Engine, python::PythonScheduler, store::Store};
 use std::{path::PathBuf, sync::Arc};
@@ -54,20 +61,32 @@ pub(crate) fn store_for_message<'a>(
 }
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(profile) = app.try_state::<profile::Profile>() {
+        return Ok(profile.dir.clone());
+    }
     if let Some(raw) = std::env::var_os("NEUTRON_RS_DATA_DIR") {
         let path = PathBuf::from(raw);
         if !path.is_absolute() {
             return Err("NEUTRON_RS_DATA_DIR 必须是独立资料目录的绝对路径。".into());
         }
-        return Ok(path);
+        return profile::startup(app, path);
     }
-    app.path()
+    let base = app
+        .path()
         .app_data_dir()
-        .map_err(|_| "无法定位 Neutron Studio RS 资料目录。".into())
+        .map_err(|_| "无法定位 Neutron Studio RS 资料目录。")?;
+    profile::startup(app, base)
 }
 
 pub fn run() {
-    application(true).run(|_, _| {});
+    application(true).run(|app, event| {
+        if let tauri::RunEvent::Opened { ref urls } = event {
+            mcp_packages::opened(app, urls);
+        }
+        if matches!(event, tauri::RunEvent::Exit) {
+            tauri::async_runtime::block_on(neutron_core::mcp::shutdown());
+        }
+    });
 }
 
 pub fn application(visible: bool) -> tauri::App {
@@ -83,7 +102,7 @@ pub fn application(visible: bool) -> tauri::App {
         window.incognito = isolated;
         if background {
             window.visible = visible;
-            window.visible_on_all_workspaces = visible;
+            window.visible_on_all_workspaces = false;
             window.focus = false;
             window.focusable = false;
             window.always_on_bottom = true;
@@ -91,7 +110,8 @@ pub fn application(visible: bool) -> tauri::App {
     }
     let builder =
         desktop::configure(tauri::Builder::default().activate_ignoring_other_apps(!background));
-    let builder = files::configure(builder);
+    let builder =
+        files::configure(builder).register_uri_scheme_protocol("rsmcp", mcp_packages::app_document);
     let built = builder
         .manage(export::ExportAccess::default())
         .manage(painting::PaintingRequests::default())
@@ -100,7 +120,6 @@ pub fn application(visible: bool) -> tauri::App {
             if background && visible {
                 let main = app.get_webview_window("main").ok_or("未找到后台主窗口")?;
                 main.set_always_on_bottom(true)?;
-                main.set_ignore_cursor_events(true)?;
             }
             let dir = data_dir(app.handle())?;
             std::fs::create_dir_all(&dir)?;
@@ -111,15 +130,25 @@ pub fn application(visible: bool) -> tauri::App {
             let feed = Arc::new(updates::Feed::default());
             app.manage(feed.clone());
             let session = Arc::new(Store::open(std::path::Path::new(":memory:"))?);
-            let emit = move |message: &neutron_core::model::Message| feed.publish(&handle, message);
-            let engine = Engine::new(db.clone(), dir.clone(), python.clone(), emit.clone());
-            let ephemeral =
-                Engine::with_preferences(session.clone(), db.clone(), dir, python.clone(), emit);
+            let main_feed = feed.clone();
+            let main = handle.clone();
+            let engine = Engine::new(db.clone(), dir.clone(), python.clone(), move |message| {
+                main_feed.publish(&main, message)
+            });
+            let ephemeral = Engine::with_preferences(
+                session.clone(),
+                db.clone(),
+                dir,
+                python.clone(),
+                move |message| feed.publish_temporary(&handle, message),
+            );
             app.manage(Temporary {
                 store: session,
                 engine: ephemeral,
             });
             app.manage(db);
+            quick::setup(app.handle())?;
+            mcp_packages::attach(app.handle());
             app.manage(python);
             app.manage(engine);
             Ok(())
@@ -184,6 +213,30 @@ pub fn application(visible: bool) -> tauri::App {
             mcp::mcp_stop,
             legacy::legacy_assistants,
             legacy::legacy_topics,
+            system_options::login_item,
+            system_options::external_tools,
+            quick::quick_assistant,
+            cloud_backup::cloud_backup,
+            settings::provider_headers,
+            settings::update_provider_headers,
+            settings::reveal_provider_key,
+            profile::profile_action,
+            backup::local_backup,
+            painting::painting_download_decision,
+            web::web_lookup,
+            web::set_web_credentials,
+            mcp::mcp_disconnect,
+            mcp::mcp_observe,
+            mcp::mcp_unobserve,
+            mcp::mcp_app_resource,
+            legacy::legacy_import,
+            mcp_packages::mcp_package_import,
+            mcp_packages::mcp_package_discard,
+            mcp_packages::mcp_interaction_respond,
+            mcp_packages::mcp_app_publish,
+            mcp_packages::mcp_app_close,
+            mcp_packages::mcp_protocol_drain,
+            legacy::legacy_attachment,
             legacy::legacy_messages,
         ])
         .build(context);

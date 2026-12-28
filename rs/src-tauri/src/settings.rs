@@ -84,6 +84,46 @@ pub async fn update_provider_keys(
         .map_err(|_| "更新密钥中断")?
 }
 
+#[tauri::command]
+pub async fn provider_headers(
+    app: AppHandle,
+    model: ModelConfig,
+    reveal: bool,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let dir = crate::data_dir(&app)?;
+    read_provider(Duration::from_secs(2), move || {
+        settings::provider_headers(&dir, &model, reveal)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reveal_provider_key(
+    app: AppHandle,
+    model: ModelConfig,
+    id: String,
+) -> Result<String, String> {
+    let dir = crate::data_dir(&app)?;
+    read_provider(Duration::from_secs(2), move || {
+        settings::reveal_provider_key(&dir, &model, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn update_provider_headers(
+    app: AppHandle,
+    model: ModelConfig,
+    patch: Option<settings::HeaderPatch>,
+) -> Result<(), String> {
+    let dir = crate::data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        settings::update_provider_headers(&dir, &model, patch)
+    })
+    .await
+    .map_err(|_| "更新供应商请求头中断")?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

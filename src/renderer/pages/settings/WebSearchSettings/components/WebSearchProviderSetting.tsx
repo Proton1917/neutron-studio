@@ -108,6 +108,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const persist = useWebSearchPersist()
+  const native = '__TAURI_INTERNALS__' in window
   const savedApiKeysInput = useMemo(() => apiKeysToInput(provider.apiKeys), [provider.apiKeys])
   const savedApiKeysSignature = useMemo(() => apiKeysToSignature(provider.apiKeys), [provider.apiKeys])
   const [apiKeysInput, setApiKeysInput] = useState(savedApiKeysInput)
@@ -135,11 +136,11 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const basicAuthPasswordDirty = normalizedBasicAuthPasswordInput !== basicAuthPasswordBaseline
 
   useEffect(() => {
-    if (!apiKeysDirty) {
+    if (!apiKeysDirty || (native && savedApiKeysSignature !== apiKeysBaseline)) {
       setApiKeysInput(savedApiKeysInput)
     }
     setApiKeysBaseline(savedApiKeysSignature)
-  }, [apiKeysDirty, savedApiKeysInput, savedApiKeysSignature])
+  }, [apiKeysDirty, savedApiKeysInput, savedApiKeysSignature, native, apiKeysBaseline])
 
   useEffect(() => {
     if (!apiHostDirty) {
@@ -156,11 +157,11 @@ export const WebSearchProviderSetting: FC<Props> = ({
   }, [basicAuthUsernameDirty, savedBasicAuthUsername])
 
   useEffect(() => {
-    if (!basicAuthPasswordDirty) {
+    if (!basicAuthPasswordDirty || (native && savedBasicAuthPassword !== basicAuthPasswordBaseline)) {
       setBasicAuthPasswordInput(savedBasicAuthPassword)
     }
     setBasicAuthPasswordBaseline(savedBasicAuthPassword)
-  }, [basicAuthPasswordDirty, savedBasicAuthPassword])
+  }, [basicAuthPasswordDirty, savedBasicAuthPassword, native, basicAuthPasswordBaseline])
 
   const providerCheck = useWebSearchProviderCheck({
     provider,
@@ -168,8 +169,8 @@ export const WebSearchProviderSetting: FC<Props> = ({
   })
   const apiKeyWebsite = getWebSearchProviderApiKeyWebsite(provider.id)
   const officialWebsite = getWebSearchProviderOfficialWebsite(provider.id)
-  const usesLlmProviderApiKey = provider.id === 'zhipu'
-  const syncsLlmProviderApiKey = provider.id === 'deepseek'
+  const usesLlmProviderApiKey = provider.id === 'zhipu' && !native
+  const syncsLlmProviderApiKey = provider.id === 'deepseek' && !native
   const { data: llmProviderApiKeyEntries } = useQuery('/providers/:providerId/api-keys', {
     params: { providerId: provider.id },
     query: { enabled: true },
@@ -195,9 +196,10 @@ export const WebSearchProviderSetting: FC<Props> = ({
     }
 
     await onSetApiKeys(provider.id, apiKeysDraft)
+    if (native) return
     setApiKeysInput(apiKeysToInput(apiKeysDraft))
     setApiKeysBaseline(apiKeysDraftSignature)
-  }, [apiKeysDirty, apiKeysDraft, apiKeysDraftSignature, onSetApiKeys, provider.id])
+  }, [apiKeysDirty, apiKeysDraft, apiKeysDraftSignature, onSetApiKeys, provider.id, native])
 
   const commitApiHostDraft = useCallback(async () => {
     if (!showApiHostSetting || !apiHostDirty) {
@@ -219,15 +221,16 @@ export const WebSearchProviderSetting: FC<Props> = ({
       password: normalizedBasicAuthPasswordInput
     })
     setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
-    setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
+    if (!native) setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
     setBasicAuthUsernameBaseline(normalizedBasicAuthUsernameInput)
-    setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
+    if (!native) setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
   }, [
     basicAuthPasswordDirty,
     basicAuthUsernameDirty,
     normalizedBasicAuthPasswordInput,
     normalizedBasicAuthUsernameInput,
     onSetBasicAuth,
+    native,
     provider.id
   ])
 
@@ -259,7 +262,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
     await onUpdateProvider(provider.id, patch)
 
-    if (apiKeysDirty) {
+    if (apiKeysDirty && !native) {
       setApiKeysInput(apiKeysToInput(apiKeysDraft))
       setApiKeysBaseline(apiKeysDraftSignature)
     }
@@ -269,9 +272,9 @@ export const WebSearchProviderSetting: FC<Props> = ({
     }
     if (basicAuthUsernameDirty || basicAuthPasswordDirty) {
       setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
-      setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
+      if (!native) setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
       setBasicAuthUsernameBaseline(normalizedBasicAuthUsernameInput)
-      setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
+      if (!native) setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
     }
   }, [
     apiHostDirty,
@@ -284,6 +287,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
     normalizedApiHostInput,
     normalizedBasicAuthPasswordInput,
     normalizedBasicAuthUsernameInput,
+    native,
     onUpdateProvider,
     provider.id,
     providerOverrides,

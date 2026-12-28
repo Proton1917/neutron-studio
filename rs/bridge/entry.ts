@@ -1,16 +1,24 @@
 import { invoke } from '@tauri-apps/api/core'
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 
 import { createBridge } from './runtime'
 import { install as installWebKit } from './webkit'
 
 async function boot() {
   console.time('init')
+  const quick = getCurrentWebviewWindow().label === 'quick'
+  if (quick) {
+    document.title = '快捷助手'
+    document.documentElement.dataset.rsWindow = 'quick'
+    document.querySelector('meta[name="logger-window-source"]')?.setAttribute('content', 'quickAssistant')
+  }
   const runtime = createBridge()
   installWebKit(runtime.bridge)
   const { installModules } = await import('./modules')
   installModules(runtime.bridge)
   await runtime.start()
-  await import('@renderer/windows/main/entryPoint')
+  if (quick) await import('./quick/entry')
+  else await import('@renderer/windows/main/entryPoint')
 }
 
 void boot().catch((error: unknown) => {

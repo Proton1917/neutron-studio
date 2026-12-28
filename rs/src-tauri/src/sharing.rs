@@ -49,7 +49,9 @@ fn formats(data: CopyData) -> Result<Vec<(&'static str, Vec<u8>)>, &'static str>
 
 #[tauri::command]
 pub async fn sharing_write(window: WebviewWindow, data: CopyData) -> Result<(), String> {
-    if window.label() != "main" {
+    if window.label() != "main"
+        && !(window.label() == "quick" && matches!(data, CopyData::Text { .. }))
+    {
         return Err("只有对话窗口可复制内容。".into());
     }
     let values = formats(data)?;

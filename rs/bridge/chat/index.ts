@@ -19,6 +19,7 @@ import { rootId, toUIMessage } from '../projection'
 import { getModelConfig } from '../providers'
 import { activeExecutions, activeMessages, receiveReservations, refreshProjection } from '../streams'
 import { abortTranslation } from '../utility'
+import { clientRoutes } from '../web'
 
 interface Reservation {
   questionId: string
@@ -107,6 +108,7 @@ async function open(bridge: Bridge, request: AiStreamOpenRequest): Promise<AiStr
       fastMode: request.fastMode,
       webSearch: assistant?.settings.enableWebSearch
         ? {
+            client: await clientRoutes(),
             maxResults: getPreference('chat.web_search.max_results'),
             excludeDomains: getPreference('chat.web_search.exclude_domains'),
             modelToolsPreferred: getPreference('chat.web_search.model_tools_preferred')

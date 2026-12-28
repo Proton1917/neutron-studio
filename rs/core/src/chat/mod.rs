@@ -154,8 +154,11 @@ pub fn build(req: &Request, key: &str) -> Result<WireRequest, String> {
     let model = &req.model;
     let mut body = json!({
         "model":model.model,"messages":messages(req)?,
-        "stream":true,"stream_options":{"include_usage":true}
+        "stream":!req.non_streaming
     });
+    if !req.non_streaming {
+        body["stream_options"] = json!({"include_usage":true});
+    }
     if model.tools && !req.tools.is_empty() {
         body["tools"] = Value::Array(
             req.tools

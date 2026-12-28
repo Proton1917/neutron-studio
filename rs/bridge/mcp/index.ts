@@ -7,8 +7,12 @@ import { changed } from '../library/relations'
 import { assistantMeta, getAssistant, getTopic, iso, readCatalog, save, serialized } from '../library/state'
 import { setSharedCache } from '../preferences'
 import { activeMessages } from '../streams'
+import { installApps } from './apps'
 import { installCalls } from './calls'
 import { Catalog } from './catalog'
+import { installInteractions } from './interaction'
+import { installPackages } from './packages'
+import { installProtocol } from './protocol'
 
 export { approvalId, getToolInfo, parseApprovalId } from './approval'
 
@@ -56,13 +60,20 @@ export async function selectedTools(
 
 export function install(bridge: Bridge) {
   catalog = new Catalog(bridge, setSharedCache)
-  bridge.ready(() => catalog.load())
+  bridge.ready(() => catalog.load(true))
   bridge.data(/^\/mcp-servers(?:\/([^/]+))?$/, (request, match) => catalog.data(request, match[1]))
 
-  installCalls(bridge, activeMessages, async (topicId, name) => {
+  const allowed = async (topicId: string, name: string) => {
     const { assistantId } = await getTopic(topicId)
     return !!assistantId && (await selectedTools(assistantId)).includes(name)
-  })
+  }
+  installCalls(bridge, activeMessages, allowed)
+  installApps(bridge, allowed)
+  if (document.documentElement.dataset.rsWindow !== 'quick') {
+    installInteractions(bridge, catalog)
+    installProtocol(bridge, catalog)
+    installPackages(bridge, catalog)
+  }
 
   bridge.rpc('mcp.server.remove', ({ serverId }) => serialized(() => removeServer(bridge, serverId)))
   bridge.rpc('mcp.server.refresh_tools', ({ serverId }) => catalog.refresh(serverId))
@@ -79,44 +90,19 @@ export function install(bridge: Bridge) {
     if (!text) return undefined
     return { serverId, serverName: row.name, text: text.slice(0, 32768), truncated: text.length > 32768 }
   })
-  bridge.rpc('mcp.server.list_resources', ({ serverId }) => {
-    const { server, row } = catalog.active(serverId)
-    return (
-      server?.resources.map((r) => ({
-        ...r,
-        description: r.description ?? undefined,
-        serverId,
-        serverName: row.name
-      })) ?? []
-    )
-  })
+  bridge.rpc('mcp.server.list_resources', ({ serverId }) => catalog.resources(serverId))
   bridge.rpc('mcp.server.read_resource_preview', ({ serverId, uri, maxChars, requestId }) =>
     catalog.preview(serverId, uri, maxChars, requestId)
   )
   bridge.rpc('mcp.catalog.observe', ({ serverId, requestId }) => catalog.observe(serverId, requestId))
-  bridge.rpc('mcp.resource.observe', ({ serverId, uri, requestId }) => {
-    catalog.active(serverId)
-    bridge.emit('mcp.resource.changed', { serverId, uri, requestId, state: 'unsupported' })
-  })
+  bridge.rpc('mcp.resource.observe', ({ serverId, uri, requestId }) =>
+    catalog.observeResource(serverId, uri, requestId)
+  )
   bridge.rpc('mcp.request.cancel', ({ requestId }) => catalog.cancel(requestId))
-  bridge.rpc('mcp.protocol_install.list_pending', () => [])
   bridge.rpc('mcp.server.list_prompts', ({ serverId }) => catalog.query(serverId, { kind: 'prompts' }))
   bridge.rpc('mcp.server.list_resource_templates', ({ serverId }) => catalog.query(serverId, { kind: 'templates' }))
   bridge.rpc('mcp.server.get_prompt', ({ serverId, name, args, requestId }) =>
     catalog.query(serverId, { kind: 'prompt', name, args }, requestId)
   )
-  bridge.rpc('mcp.interaction.respond', () => false)
-  for (const route of [
-    'mcp.app.open',
-    'mcp.app.close',
-    'mcp.package.upload_dxt',
-    'mcp.package.upload_mcpb',
-    'mcp.server.cancel_authorization',
-    'mcp.protocol_install.install',
-    'mcp.protocol_install.cancel'
-  ]) {
-    bridge.rpc(route, () => {
-      throw new Error('此版本暂不支持该 MCP 操作（' + route + '）。')
-    })
-  }
+  bridge.rpc('mcp.server.cancel_authorization', ({ serverId }) => catalog.stop(serverId))
 }

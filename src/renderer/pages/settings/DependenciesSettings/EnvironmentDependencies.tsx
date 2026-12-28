@@ -18,6 +18,7 @@ import {
 import type { FC } from 'react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import {
   Badge,
@@ -49,6 +50,7 @@ import {
   BinaryInstallingHint,
   type BinaryOperationError
 } from '@renderer/components/BinaryInstallErrorDialog'
+import CopyButton from '@renderer/components/CopyButton'
 import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -77,6 +79,7 @@ import type {
   BinaryToolSnapshot
 } from '@shared/types/binary'
 
+import { systemOptions, type SystemOptions } from '../systemOptions'
 import {
   GITHUB_MIRROR_PRESETS,
   type InstallSettingPreset,
@@ -121,8 +124,129 @@ interface EnvironmentDependenciesProps {
   mini?: boolean
 }
 
+const localCommands = [...PRESETS_BINARY_TOOLS.map(({ name }) => name), 'uvx', 'bunx', 'node', 'npx', 'python3']
+
+function LocalTools({ api }: { api: SystemOptions }) {
+  const { t } = useTranslation()
+  const [removing, setRemoving] = useState<string>()
+  const [saving, setSaving] = useState(false)
+  const { data, error, isValidating, mutate } = useSWR('macos.externalTools', () => api.inspect(localCommands), {
+    shouldRetryOnError: false,
+    dedupingInterval: 0
+  })
+  const busy = isValidating || saving
+  const change = async (remove?: string) => {
+    setSaving(true)
+    try {
+      if (remove) await api.remove(remove)
+      else if (!(await api.add())) return
+      await mutate()
+    } catch (cause) {
+      toast.error(formatErrorMessage(cause))
+    } finally {
+      setSaving(false)
+      setRemoving(undefined)
+    }
+  }
+  return (
+    <div className="flex flex-col gap-5">
+      <SettingsPageHeader
+        className="mb-0"
+        title={t('settings.dependencies.title')}
+        help={rsUnavailable('dependencies')}
+        action={
+          <>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={busy}
+              aria-label={t('common.refresh')}
+              onClick={() => void mutate()}>
+              <RefreshCw className={cn('size-3', isValidating && 'motion-safe:animate-spin')} />
+            </Button>
+            <Button disabled={busy} onClick={() => void change()}>
+              <Plus size={16} />
+              {t('settings.dependencies.addTool')}
+            </Button>
+          </>
+        }
+      />
+      <p className="text-sm text-muted-foreground">{t('tools', { ns: 'rsSystem' })}</p>
+      {error && <p role="alert">{formatErrorMessage(error)}</p>}
+      <div role="list" aria-busy={busy} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {data?.map(({ name, path, custom, available }) => {
+          const preset = PRESETS_BINARY_TOOLS.find((tool) => tool.name === name)
+          return (
+            <div
+              key={name}
+              role="listitem"
+              className="flex min-w-0 flex-col gap-2 rounded-xl border border-border p-4 hover:border-border-strong"
+              style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}>
+              <div className="flex items-center gap-2">
+                <ToolIcon name={name} className="shrink-0 text-muted-foreground" />
+                <span className="truncate text-sm" title={name}>
+                  {preset?.displayName ?? name}
+                </span>
+                {(custom || available) && (
+                  <Badge variant="outline" className="text-[11px]">
+                    {custom ? t('selected', { ns: 'rsSystem' }) : t('settings.dependencies.source.system')}
+                  </Badge>
+                )}
+                {custom && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="ml-auto"
+                    disabled={busy}
+                    aria-label={t('remove', { ns: 'rsSystem' })}
+                    onClick={() => setRemoving(name)}>
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                )}
+              </div>
+              {!available && <span className="text-xs text-muted-foreground">{t('missing', { ns: 'rsSystem' })}</span>}
+              {path && (
+                <div className="flex items-center gap-2">
+                  <code className="min-w-0 select-text break-all text-xs" title={path}>
+                    {path}
+                  </code>
+                  <CopyButton textToCopy={path} successFeedback="icon" />
+                </div>
+              )}
+              {preset && (
+                <button
+                  type="button"
+                  className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => void openExternalWebsite(preset.homepage ?? preset.repoUrl)}>
+                  <ExternalLink className="size-3 shrink-0" />
+                  <span className="truncate">{(preset.homepage ?? preset.repoUrl).replace(/^https?:\/\//, '')}</span>
+                </button>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      <ConfirmDialog
+        open={!!removing}
+        onOpenChange={(open) => !open && setRemoving(undefined)}
+        title={t('remove', { ns: 'rsSystem' })}
+        description={t('keepFiles', { ns: 'rsSystem', name: removing })}
+        confirmText={t('remove', { ns: 'rsSystem' })}
+        cancelText={t('common.cancel')}
+        onConfirm={() => (removing ? change(removing) : undefined)}
+      />
+    </div>
+  )
+}
+
 const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = false }) => {
-  const unavailable = rsUnavailable('dependencies')
+  const api = systemOptions()
+  if (api && !mini) return <LocalTools api={api} />
+  return <ManagedDependencies mini={mini} />
+}
+
+const ManagedDependencies: FC<EnvironmentDependenciesProps> = ({ mini = false }) => {
+  const unavailable = mini && systemOptions() ? undefined : rsUnavailable('dependencies')
   const [snapshots, setSnapshots] = useState<Record<string, BinaryToolSnapshot>>({})
   const [installedSizes, setInstalledSizes] = useState<BinaryToolInstalledSizes>({})
   const [sizeSnapshotGeneration, setSizeSnapshotGeneration] = useState(-1)

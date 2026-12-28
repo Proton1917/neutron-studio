@@ -21,6 +21,7 @@ import {
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { toast } from '@renderer/services/toast'
 
 const MarkdownExportSettings: FC = () => {
   const { t } = useTranslation()
@@ -45,14 +46,24 @@ const MarkdownExportSettings: FC = () => {
   )
 
   const handleSelectFolder = async () => {
-    const path = await window.api.file.selectFolder()
-    if (path) {
-      void setmarkdownExportPath(path)
+    try {
+      const path =
+        '__TAURI_INTERNALS__' in window
+          ? await window.electron.ipcRenderer.invoke('export:choose-markdown')
+          : await window.api.file.selectFolder()
+      if (path) await setmarkdownExportPath(path)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
     }
   }
 
-  const handleClearPath = () => {
-    void setmarkdownExportPath(null)
+  const handleClearPath = async () => {
+    try {
+      if ('__TAURI_INTERNALS__' in window) await window.electron.ipcRenderer.invoke('export:forget-markdown')
+      await setmarkdownExportPath(null)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    }
   }
 
   const handleToggleForceDollarMath = (checked: boolean) => {
@@ -98,6 +109,7 @@ const MarkdownExportSettings: FC = () => {
             {markdownExportPath && (
               <InputGroupAddon align="inline-end">
                 <InputGroupButton
+                  aria-label={t('common.clear')}
                   onClick={handleClearPath}
                   size="icon-sm"
                   className="text-destructive hover:text-destructive">

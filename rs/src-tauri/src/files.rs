@@ -20,7 +20,7 @@ use tauri::{
 };
 use uuid::Uuid;
 
-const LIMIT: usize = 16 * 1024 * 1024;
+use neutron_core::attachments::MAX_ATTACHMENT_BYTES as LIMIT;
 const BLOCKED: &str = "此窗口没有访问附件的权限。";
 
 pub(crate) fn main_only(window: &WebviewWindow) -> Result<(), String> {
@@ -115,7 +115,7 @@ fn image_slot<'a>(label: &str, request: &'a Request<Vec<u8>>) -> Option<(&'a str
 
 fn image_bytes(file: &Attachment) -> Result<Vec<u8>, String> {
     if file.data.len() > LIMIT.div_ceil(3) * 4 {
-        return Err("图片超过 16 MiB。".into());
+        return Err("图片超过 100 MiB。".into());
     }
     let bytes = STANDARD
         .decode(&file.data)
@@ -191,7 +191,7 @@ fn item(db: &Store, input: ItemRequest) -> Result<Value, String> {
         let mime = input.mime.as_deref().ok_or("文件格式缺失。")?;
         let data = input.data.ok_or("文件内容缺失。")?;
         if data.len() > LIMIT.div_ceil(3) * 4 {
-            return Err("文件超过 16 MiB。".into());
+            return Err("文件超过 100 MiB。".into());
         }
         let bytes = match mime {
             "application/pdf" => {
@@ -212,7 +212,7 @@ fn item(db: &Store, input: ItemRequest) -> Result<Value, String> {
             })?,
         };
         if bytes.is_empty() || bytes.len() > LIMIT {
-            return Err("文件为空或超过 16 MiB。".into());
+            return Err("文件为空或超过 100 MiB。".into());
         }
         return db.add_file_item(name, mime, &bytes);
     }
@@ -308,10 +308,10 @@ fn read_selected(paths: Vec<PathBuf>) -> Result<Value, String> {
             return Err(format!("「{name}」不是可读的非空文件。"));
         }
         if meta.len() > remaining as u64 {
-            return Err("附件合计不能超过 16 MiB。".into());
+            return Err("附件合计不能超过 100 MiB。".into());
         }
-        let mut bytes = Vec::new();
-        file.take(remaining as u64 + 1)
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        file.take(meta.len() + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| format!("「{name}」读取失败。"))?;
         if bytes.len() as u64 != meta.len() {
@@ -433,7 +433,7 @@ fn preview(profile: &Path, file: Attachment) -> Result<PathBuf, String> {
         _ => return Err("此文件格式无法安全打开。".into()),
     };
     if bytes.len() > LIMIT {
-        return Err("附件超过 16 MiB。".into());
+        return Err("附件超过 100 MiB。".into());
     }
     let dir = profile.join(format!(".preview-{}", Uuid::new_v4()));
     DirBuilder::new()
@@ -446,6 +446,24 @@ fn preview(profile: &Path, file: Attachment) -> Result<PathBuf, String> {
         let _ = fs::remove_dir(dir);
         return Err(error);
     }
+    Ok(path)
+}
+
+pub(crate) async fn preview_for_open(
+    window: &WebviewWindow,
+    file: Attachment,
+) -> Result<PathBuf, String> {
+    main_only(window)?;
+    let profile = crate::data_dir(window.app_handle())?;
+    let path = tokio::task::spawn_blocking(move || preview(&profile, file))
+        .await
+        .map_err(|_| "预览已中断。")??;
+    window
+        .state::<Previews>()
+        .0
+        .lock()
+        .map_err(|_| "预览记录中断。")?
+        .push(path.clone());
     Ok(path)
 }
 
@@ -485,19 +503,11 @@ pub async fn file_open(window: WebviewWindow, input: Open) -> Result<Value, Stri
                 return Ok(Value::Null);
             };
             crate::export::selected(&window, path);
+            crate::profile::selected(&window, path);
             Ok(json!(path))
         }
         Open::Preview { file, reveal } => {
-            let profile = crate::data_dir(window.app_handle())?;
-            let path = tokio::task::spawn_blocking(move || preview(&profile, file))
-                .await
-                .map_err(|_| "预览已中断。")??;
-            window
-                .state::<Previews>()
-                .0
-                .lock()
-                .map_err(|_| "预览记录中断。")?
-                .push(path.clone());
+            let path = preview_for_open(&window, file).await?;
             panel(&window, move |_| {
                 let url = NSURL::from_file_path(path).ok_or("无法定位预览文件。")?;
                 let desktop = NSWorkspace::sharedWorkspace();

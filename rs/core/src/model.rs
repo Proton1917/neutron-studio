@@ -78,6 +78,8 @@ pub struct Usage {
     pub output: u64,
     pub reasoning: u64,
     pub cached: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_written: Option<u64>,
     pub cost: Option<f64>,
 }
 
@@ -87,6 +89,12 @@ pub struct UsageModel {
     pub model: String,
     pub name: String,
     pub protocol: Protocol,
+    #[serde(
+        default,
+        rename = "usagePricing",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub usage_pricing: Option<Value>,
 }
 
 impl std::ops::AddAssign for Usage {
@@ -95,6 +103,9 @@ impl std::ops::AddAssign for Usage {
         self.output += other.output;
         self.reasoning += other.reasoning;
         self.cached += other.cached;
+        if let Some(written) = other.cache_written {
+            *self.cache_written.get_or_insert(0) += written;
+        }
         if let Some(cost) = other.cost {
             *self.cost.get_or_insert(0.0) += cost;
         }
@@ -202,6 +213,7 @@ pub struct Request {
     pub turns: Vec<Turn>,
     pub tools: Vec<Tool>,
     pub continuation: bool,
+    pub non_streaming: bool,
 }
 
 pub struct WireRequest {
@@ -315,6 +327,8 @@ pub struct Message {
     pub finish_reason: Option<String>,
     pub usage: Usage,
     pub round_usage: Vec<Usage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage_pricing: Option<Value>,
     /// Keyed by receipt index, since summaries can finish between two route calls.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub summary_models: BTreeMap<usize, UsageModel>,

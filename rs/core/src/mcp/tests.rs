@@ -1,7 +1,9 @@
 use super::*;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Child;
 mod approval;
+mod runtime;
 
 const SERVICE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/mcp/math_service.py");
 
@@ -10,6 +12,7 @@ fn config(endpoint: Endpoint) -> Config {
         name: "math".into(),
         endpoint,
         timeout_secs: 5,
+        long_running: false,
         fields: None,
     }
 }
@@ -60,6 +63,7 @@ async fn http_server() -> (Child, Server) {
 async fn stdio_pagination_visibility_parameters_and_progress() {
     let server = discover(
         config(Endpoint::Stdio {
+            registry_url: None,
             command: "/usr/bin/python3".into(),
             args: vec!["-B".into(), SERVICE.into()],
         }),
@@ -328,6 +332,7 @@ async fn persisted_permissions_survive_restart_and_cancel_is_per_answer() {
     std::fs::create_dir(&dir).unwrap();
     let mut server = discover(
         config(Endpoint::Stdio {
+            registry_url: None,
             command: "/usr/bin/python3".into(),
             args: vec!["-B".into(), SERVICE.into()],
         }),
@@ -372,6 +377,7 @@ fn credentials_are_not_accepted_as_public_config_or_echoed_in_errors() {
         "--access_token=sample-value",
     ] {
         let input = config(Endpoint::Stdio {
+            registry_url: None,
             command: "/usr/bin/python3".into(),
             args: vec!["-B".into(), SERVICE.into(), arg.into()],
         });
@@ -408,6 +414,7 @@ for line in sys.stdin:
 "#;
     let server = discover(
         config(Endpoint::Stdio {
+            registry_url: None,
             command: "/usr/bin/python3".into(),
             args: vec!["-B".into(), "-c".into(), script.into()],
         }),
@@ -454,6 +461,7 @@ for line in sys.stdin:
 "#;
     let mut server = discover(
         config(Endpoint::Stdio {
+            registry_url: None,
             command: "/usr/bin/python3".into(),
             args: vec!["-B".into(), "-c".into(), service.into()],
         }),
@@ -578,7 +586,7 @@ async fn configured_values_reach_only_the_selected_http_or_stdio_session() {
     );
     child.kill().await.unwrap();
 
-    let local=config(Endpoint::Stdio{command:"/usr/bin/python3".into(),args:vec!["-B".into(),"-c".into(),
+    let local=config(Endpoint::Stdio{registry_url:None,command:"/usr/bin/python3".into(),args:vec!["-B".into(),"-c".into(),
         "import os,runpy,sys;assert os.environ.get('EXAMPLE')=='数学';runpy.run_path(sys.argv[1],run_name='__main__')".into(),SERVICE.into()]});
     let session = Session::connect(
         &local,

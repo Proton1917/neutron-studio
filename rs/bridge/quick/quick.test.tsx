@@ -55,19 +55,24 @@ vi.mock('@renderer/services/voice', () => {
   }
 })
 vi.mock('@data/hooks/usePreference', () => ({
-  usePreference: (key: string) => [key === 'feature.quick_assistant.read_clipboard_at_startup']
+  usePreference: (key: string) => [key === 'feature.quick_assistant.read_clipboard_at_startup' && getPreference(key)]
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 afterEach(() => {
   cleanup()
+  delete document.documentElement.dataset.rsWindow
   window.dispatchEvent(new Event('pagehide'))
   clearMocks()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
-test('菜单与快捷键共用一份临时会话，隐藏保留草稿，关闭后释放，保存成功再切换话题', async () => {
+function setup(label: 'quick' | 'main', clipboard?: string) {
+  document.documentElement.dataset.rsWindow = label
+  const actions: string[] = []
+  let registered = false
+  let conflicts: string[] = []
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
   vi.stubGlobal(
     'ResizeObserver',
@@ -83,8 +88,13 @@ test('菜单与快捷键共用一份临时会话，隐藏保留草稿，关闭�
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText, writeText } })
   mockIPC(
     (command, input) => {
-      if (command === 'read_records')
-        return (input as { key?: string }).key ? null : { 'feature.quick_assistant.read_clipboard_at_startup': true }
+      if (command === 'read_records') return (input as { key?: string }).key ? null : {}
+      if (command === 'quick_assistant') {
+        const { action } = input as { action: { kind: string; id?: string; pinned?: boolean } }
+        if (action.kind === 'sync') return { active: registered ? ['shortcut.quick_assistant.toggle'] : [], conflicts }
+        actions.push([action.kind, action.id, action.pinned].filter((v) => v !== undefined).join(' '))
+        return action.kind === 'clipboard' ? (clipboard ?? null) : null
+      }
       if (command === 'get_settings')
         return {
           defaultModel: 'fixture',
@@ -102,6 +112,108 @@ test('菜单与快捷键共用一份临时会话，隐藏保留草稿，关闭�
   installPreferences(bridge)
   installCapabilities(bridge)
   install(bridge)
+  return {
+    runtime,
+    actions,
+    readText,
+    writeText,
+    setConflicts: (keys: string[]) => {
+      conflicts = keys
+    },
+    setRegistered: () => {
+      registered = true
+    }
+  }
+}
+
+test('热键关闭或录制时不唤起，系统注册成功后不重复处理本地按键，保存后由主窗口导航', async () => {
+  const { runtime, actions, setRegistered } = setup('main')
+  const opened: string[] = []
+  runtime.bridge.rpc('navigation.focus_or_open_conversation', ({ target }) => opened.push(target.conversationId))
+  await runtime.start()
+  render(<textarea aria-label="主输入" defaultValue="保留草稿" />)
+  const main = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '主输入' })
+  main.focus()
+  const shortcut = (event: KeyboardEventInit = {}) =>
+    fireEvent.keyDown(document.activeElement!, { code: 'KeyE', key: 'e', metaKey: true, ...event })
+  const openMenu = async () =>
+    act(async () => {
+      await emit('desktop-action', 'quick')
+    })
+  expect(getPreference('feature.quick_assistant.read_clipboard_at_startup')).toBe(false)
+  expect(shortcut()).toBe(true)
+  await setPreference('feature.quick_assistant.enabled', true)
+  expect(shortcut()).toBe(true)
+  await setPreference('shortcut.quick_assistant.toggle', { binding: ['CommandOrControl', 'E'], enabled: true })
+  expect(shortcut({ repeat: true })).toBe(true)
+  expect(shortcut({ isComposing: true })).toBe(true)
+  main.id = 'setting-shortcut-quick_assistant.toggle'
+  expect(shortcut()).toBe(true)
+  main.removeAttribute('id')
+  expect(actions).toEqual([])
+  expect(shortcut()).toBe(false)
+  expect(actions).toEqual(['toggle'])
+  setRegistered()
+  await act(async () => {
+    await setPreference('shortcut.quick_assistant.toggle', {
+      binding: ['CommandOrControl', 'Shift', 'E'],
+      enabled: true
+    })
+  })
+  expect(shortcut({ shiftKey: true })).toBe(true)
+  await openMenu()
+  expect(actions).toEqual(['toggle', 'toggle'])
+  await emit('quick-saved', { id: 'math', title: '证明' })
+  await waitFor(() => expect(opened).toEqual(['math']))
+  expect(main.value).toBe('保留草稿')
+})
+
+test('启动时已被占用的热键会在打开设置后显示冲突，换键后清除提示', async () => {
+  const { runtime, setConflicts } = setup('main')
+  const key = 'shortcut.quick_assistant.toggle'
+  setConflicts([key])
+  await runtime.start()
+  const events: boolean[] = []
+  const stop = window.api.shortcut.onRegistrationConflict((event) => {
+    if (event.key === key) events.push(event.hasConflict)
+  })
+  expect(events).toEqual([true])
+  setConflicts([])
+  await setPreference(key, { binding: ['CommandOrControl', 'Shift', 'J'], enabled: true })
+  await waitFor(() => expect(events).toEqual([true, false]))
+  stop()
+})
+
+test('打开快捷窗时仅按用户开关请求剪贴板预览，关闭开关后清除预览', async () => {
+  const { runtime, readText, actions } = setup('quick', '公开预览文字')
+  runtime.bridge.rpc('ai.temporary_topic.create', () => ({ id: 'preview' }))
+  runtime.bridge.rpc('ai.temporary_topic.delete', () => undefined)
+  await runtime.start()
+  const { QuickPanel } = await import('./panel')
+  const mounted = render(<QuickPanel />)
+  const shown = () =>
+    act(async () => {
+      await emit('quick-shown')
+    })
+  await shown()
+  expect(actions).toEqual(['ready'])
+  const key = 'feature.quick_assistant.read_clipboard_at_startup'
+  await setPreference(key, true)
+  mounted.rerender(<QuickPanel />)
+  expect(actions).toEqual(['ready'])
+  await shown()
+  expect(await screen.findByText('公开预览文字')).toBeTruthy()
+  await setPreference(key, false)
+  mounted.rerender(<QuickPanel />)
+  await shown()
+  expect(screen.queryByText('公开预览文字')).toBeNull()
+  expect(actions).toEqual(['ready', 'clipboard'])
+  expect(readText).not.toHaveBeenCalled()
+})
+
+test('独立窗口隐藏保留草稿，关闭后释放，保存成功再切换话题', async () => {
+  const { runtime, actions, readText, writeText } = setup('quick')
+  const { bridge } = runtime
   const trace: string[] = []
   let next = 0
   bridge.rpc('ai.temporary_topic.create', () => {
@@ -118,57 +230,36 @@ test('菜单与快捷键共用一份临时会话，隐藏保留草稿，关闭�
   bridge.data(/^\/topics\/(\d+)$/, ({ body }, [, id]) =>
     trace.push('title ' + id + ' ' + (body as { name: string }).name)
   )
-  bridge.rpc('navigation.focus_or_open_conversation', ({ target }) => trace.push('open ' + target.conversationId))
   await runtime.start()
-  const { PopupHost } = await import('@renderer/components/PopupHost')
-  render(
-    <>
-      <textarea aria-label="主输入" defaultValue="保留草稿" />
-      <PopupHost />
-    </>
-  )
-  const main = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '主输入' })
-  main.focus()
-  const shortcut = (event: KeyboardEventInit = {}) =>
-    fireEvent.keyDown(document.activeElement!, { code: 'KeyE', key: 'e', metaKey: true, ...event })
-  const openMenu = async () =>
+  await setPreference('feature.quick_assistant.read_clipboard_at_startup', true)
+  const { QuickPanel } = await import('./panel')
+  const mount = () => render(<QuickPanel />)
+  const shown = () =>
     act(async () => {
-      await emit('desktop-action', 'quick')
+      await emit('quick-shown')
     })
   const input = () => within(screen.getByRole('dialog')).getByRole<HTMLInputElement>('textbox')
-  expect(getPreference('feature.quick_assistant.read_clipboard_at_startup')).toBe(false)
-  expect(shortcut()).toBe(true)
-  await setPreference('feature.quick_assistant.enabled', true)
-  expect(shortcut()).toBe(true)
-  await setPreference('shortcut.quick_assistant.toggle', { binding: ['CommandOrControl', 'E'], enabled: true })
-  expect(shortcut({ repeat: true })).toBe(true)
-  expect(shortcut({ isComposing: true })).toBe(true)
-  main.id = 'setting-shortcut-quick_assistant.toggle'
-  expect(shortcut()).toBe(true)
-  main.removeAttribute('id')
-  expect(trace).toEqual([])
-  expect(shortcut()).toBe(false)
-  await screen.findByRole('dialog', { name: '快捷助手' }, { timeout: 5000 })
+  const first = mount()
+  expect(actions).toEqual(['ready'])
+  await shown()
   await waitFor(() => expect(document.activeElement).toBe(input()))
   fireEvent.change(input(), { target: { value: '临时草稿' } })
   fireEvent.keyDown(input(), { key: 'Escape', code: 'Escape' })
-  expect(screen.queryByRole('dialog')).toBeNull()
-  expect(document.activeElement).toBe(main)
-  expect(main.value).toBe('保留草稿')
-  await openMenu()
+  expect(actions).toEqual(['ready', 'clipboard', 'hide'])
+  await shown()
   expect(input().value).toBe('临时草稿')
   expect(trace).toEqual(['create 1'])
   const pin = screen.getByRole('button', { name: 'quickAssistant.tooltip.pin' })
   fireEvent.click(pin)
-  fireEvent.pointerDown(main)
-  expect(screen.getByRole('dialog')).toBeTruthy()
+  expect(pin.getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(pin)
-  fireEvent.pointerDown(main)
-  expect(screen.queryByRole('dialog')).toBeNull()
-  await openMenu()
+  expect(actions.slice(-2)).toEqual(['pin true', 'pin false'])
   fireEvent.click(screen.getByRole('button', { name: '结束临时会话' }))
+  expect(actions.at(-1)).toBe('close')
+  first.unmount()
   await waitFor(() => expect(trace).toEqual(['create 1', 'delete 1']))
-  await openMenu()
+  const second = mount()
+  await shown()
   expect(input().value).toBe('')
   fireEvent.change(input(), { target: { value: '问题' } })
   fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter' })
@@ -194,10 +285,12 @@ test('菜单与快捷键共用一份临时会话，隐藏保留草稿，关闭�
   reject = false
   fireEvent.click(save)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '结束临时会话' }).disabled).toBe(true)
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(trace).toEqual(['create 1', 'delete 1', 'create 2', 'persist 2', 'persist 2', 'title 2 问题', 'open 2'])
+  await waitFor(() => expect(actions.at(-1)).toBe('saved 2'))
+  second.unmount()
+  expect(trace).toEqual(['create 1', 'delete 1', 'create 2', 'persist 2', 'persist 2', 'title 2 问题'])
   expect(stream.sendMessage).toHaveBeenCalledOnce()
-  await openMenu()
+  const third = mount()
+  await shown()
   fireEvent.change(input(), { target: { value: '总结这段文字' } })
   for (let i = 0; i < 2; i++) fireEvent.keyDown(input(), { key: 'ArrowDown', code: 'ArrowDown' })
   fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter' })
@@ -229,8 +322,7 @@ test('菜单与快捷键共用一份临时会话，隐藏保留草稿，关闭�
   fireEvent.keyDown(document.activeElement!, { key: 'c', code: 'KeyC' })
   fireEvent.keyUp(document.activeElement!, { key: 'c', code: 'KeyC' })
   expect(writeText).toHaveBeenCalledOnce()
-  await openMenu()
-  expect(screen.queryByRole('dialog')).toBeNull()
+  third.unmount()
   fireEvent.keyDown(document.body, { key: 'c', code: 'KeyC' })
   expect(writeText).toHaveBeenCalledOnce()
   expect(readText).not.toHaveBeenCalled()

@@ -117,8 +117,8 @@ export function createTopicActionContext({
       void exportMarkdownToSiyuan(topic.name, markdown)
     },
     onExportWord: async (topic) => {
-      const { topicToMarkdown } = await import('@renderer/services/ExportService')
-      const markdown = await topicToMarkdown(topic)
+      const { topicToMarkdown, wordMarkdown } = await import('@renderer/services/ExportService')
+      const markdown = '__TAURI_INTERNALS__' in window ? await wordMarkdown(topic) : await topicToMarkdown(topic)
       void ipcApi.request('export.word.from_markdown', {
         markdown,
         fileName: removeSpecialCharactersForFileName(topic.name)

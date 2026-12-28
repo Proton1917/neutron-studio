@@ -31,7 +31,7 @@ def config():
 
 def check(*, tool=True, enabled=True, timeout=60):
     rows = config()
-    if len(rows) != 1 or rows[0]["config"] != dict(name=SERVICE, endpoint=ENDPOINT, timeoutSecs=timeout):
+    if len(rows) != 1 or rows[0]["config"] != dict(name=SERVICE, endpoint=ENDPOINT, timeoutSecs=timeout, longRunning=False):
         raise Missing("服务的名称、参数或时限与本次设置不符。")
     if rows[0]["enabled"] != enabled or [(t["name"], t["enabled"]) for t in rows[0]["tools"]] != [("gcd", tool)]:
         raise Missing("工具权限未按预期保存。")

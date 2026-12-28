@@ -1,5 +1,6 @@
 import { UriTemplate } from '@modelcontextprotocol/client'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { isEqual } from 'es-toolkit/compat'
 import { mutate } from 'swr'
 
@@ -13,16 +14,27 @@ import {
 } from '@shared/data/api/schemas/mcpServers'
 import type { DataRequest } from '@shared/data/api/types'
 import type { Assistant } from '@shared/data/types/assistant'
+import { ProtocolMcpServersInstallSchema, type ProtocolMcpServerInstall } from '@shared/data/types/mcpProtocolInstall'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpServerLogEntry } from '@shared/types/mcp'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import type { Bridge } from '../contract'
 import { list, patch } from '../records'
+import { resolveExecutable } from '../systemOptions'
 import { replaceToolInfo, type ToolInfo } from './approval'
 
-type Endpoint = { type: 'stdio'; command: string; args: string[] } | { type: 'http'; url: string }
-type Config = { name: string; endpoint: Endpoint; timeoutSecs: number; fields?: { revision: string; names: string[] } }
+type Endpoint =
+  | { type: 'stdio'; command: string; args: string[]; registryUrl?: string }
+  | { type: 'http'; url: string }
+  | { type: 'sse'; url: string }
+type Config = {
+  name: string
+  endpoint: Endpoint
+  timeoutSecs: number
+  longRunning?: boolean
+  fields?: { revision: string; names: string[] }
+}
 type Edit = { id: string; values: Record<string, string> }
 const MASK = '••••••••'
 type Tool = {
@@ -32,7 +44,7 @@ type Tool = {
   parameters: object
   enabled: boolean
   autoApprove?: boolean
-  policy?: object
+  policy?: object & { resourceUri?: string }
 }
 type Resource = { name: string; uri: string; description?: string | null; mimeType?: string }
 type Server = {
@@ -53,6 +65,9 @@ type Metadata = Pick<
   | 'providerUrl'
   | 'logoUrl'
   | 'installSource'
+  | 'installedAt'
+  | 'dxtPath'
+  | 'dxtVersion'
   | 'isTrusted'
   | 'trustedAt'
   | 'createdAt'
@@ -102,9 +117,13 @@ function entry(id: string, metadata: Metadata, server?: Server): Entry {
       ...missingDisabled.filter((name) => !tools.some((t) => t.name === name))
     ],
     disabledAutoApproveTools: tools.filter((t) => !t.autoApprove).map((t) => t.name),
-    ...(server && { timeout: server.config.timeoutSecs }),
-    ...(endpoint?.type === 'http'
-      ? { type: 'streamableHttp', baseUrl: endpoint.url, ...(values && { headers: values }) }
+    ...(server && { timeout: server.config.timeoutSecs, longRunning: server.config.longRunning ?? false }),
+    ...(endpoint?.type === 'http' || endpoint?.type === 'sse'
+      ? {
+          type: endpoint.type === 'sse' ? 'sse' : 'streamableHttp',
+          baseUrl: endpoint.url,
+          ...(values && { headers: values })
+        }
       : endpoint
         ? { ...endpoint, ...(values && { env: values }) }
         : { type: 'inMemory' })
@@ -121,6 +140,9 @@ function metadata(row: McpServer, tools: Tool[] = []): Metadata {
     providerUrl,
     logoUrl,
     installSource,
+    installedAt,
+    dxtPath,
+    dxtVersion,
     isTrusted,
     trustedAt,
     createdAt,
@@ -136,6 +158,9 @@ function metadata(row: McpServer, tools: Tool[] = []): Metadata {
     providerUrl,
     logoUrl,
     installSource,
+    installedAt,
+    dxtPath,
+    dxtVersion,
     isTrusted,
     trustedAt,
     createdAt,
@@ -149,15 +174,32 @@ function metadata(row: McpServer, tools: Tool[] = []): Metadata {
 
 function config(row: McpServer): Config {
   const name = row.name.trim()
+  const longRunning = !!row.longRunning
   const timeoutSecs = row.timeout ?? 60
   if (!Number.isInteger(timeoutSecs) || timeoutSecs < 1 || timeoutSecs > 4294967295) {
     throw new Error('MCP 请求时限应为正整数秒。')
   }
-  if (row.type === 'streamableHttp') {
-    return { name, timeoutSecs, endpoint: { type: 'http', url: row.baseUrl?.trim() ?? '' } }
+  if (row.type === 'streamableHttp' || row.type === 'sse') {
+    return {
+      name,
+      timeoutSecs,
+      longRunning,
+      endpoint: { type: row.type === 'sse' ? 'sse' : 'http', url: row.baseUrl?.trim() ?? '' }
+    }
   }
-  if (row.type && row.type !== 'stdio') throw new Error('请使用标准输入输出或可流式传输的 HTTP 服务。')
-  return { name, timeoutSecs, endpoint: { type: 'stdio', command: row.command?.trim() ?? '', args: row.args ?? [] } }
+  if (row.type && row.type !== 'stdio') throw new Error('请使用标准输入输出、SSE 或可流式传输的 HTTP 服务。')
+  const registryUrl = row.registryUrl?.trim()
+  return {
+    name,
+    timeoutSecs,
+    longRunning,
+    endpoint: {
+      type: 'stdio',
+      command: row.command?.trim() ?? '',
+      args: row.args ?? [],
+      ...(registryUrl && { registryUrl })
+    }
+  }
 }
 
 function permissions(tools: Tool[], row: McpServer, target?: string) {
@@ -169,9 +211,15 @@ function permissions(tools: Tool[], row: McpServer, target?: string) {
 }
 
 function sameEndpoint(a: Endpoint, b: Endpoint) {
-  if (a.type === 'http') return b.type === 'http' && a.url === b.url
-  return b.type === 'stdio' && a.command === b.command && JSON.stringify(a.args) === JSON.stringify(b.args)
+  if (a.type !== 'stdio') return b.type === a.type && a.url === b.url
+  return b.type === 'stdio' && a.command === b.command && a.registryUrl === b.registryUrl && isEqual(a.args, b.args)
 }
+
+type RuntimeEvent = {
+  serverId: string
+  change: { kind: 'tools' | 'prompts' | 'resources' | 'closed' } | { kind: 'updated'; uri: string }
+}
+type Observation = { serverId: string; uri: string }
 
 export class Catalog {
   private entries: Entry[] = []
@@ -181,6 +229,9 @@ export class Catalog {
   private readonly previews = new Map<string, string>()
   private readonly templates = new Map<string, string[]>()
   private readonly observers = new Map<string, string>()
+  private readonly subscriptions = new Map<string, Observation>()
+  private readonly subscribing = new Set<string>()
+  private readonly connected = new Set<string>()
   private readonly logs = new Map<string, McpServerLogEntry[]>()
 
   constructor(
@@ -188,12 +239,62 @@ export class Catalog {
     private cache: Cache
   ) {}
 
-  async load() {
+  async load(start = false) {
     // A damaged MCP profile must not prevent the renderer from opening unrelated conversations.
     try {
       await this.hydrate()
+      if (start && document.documentElement.dataset.rsWindow !== 'quick') {
+        const unlisten = await listen<RuntimeEvent>('mcp-runtime', ({ payload }) => this.onRuntimeEvent(payload), {
+          target: 'main'
+        })
+        window.addEventListener(
+          'pagehide',
+          () => {
+            unlisten()
+            for (const requestId of this.subscriptions.keys()) void this.cancel(requestId)
+          },
+          { once: true }
+        )
+        void this.prewarm()
+      }
     } catch (error) {
       this.loadError = new Error(String(error))
+    }
+  }
+
+  private async prewarm() {
+    const active = this.entries.filter(({ row, server }) => row.isActive && server)
+    for (let i = 0; i < active.length; i += 3) {
+      await Promise.allSettled(
+        active.slice(i, i + 3).map(async (item) => {
+          if (this.entries.includes(item)) await this.refresh(item.row.id)
+        })
+      )
+    }
+  }
+
+  private onRuntimeEvent({ serverId, change }: RuntimeEvent) {
+    if (!this.entries.some(({ row }) => row.id === serverId && row.isActive)) return
+    switch (change.kind) {
+      case 'tools':
+      case 'resources':
+        void this.refresh(serverId).catch(() => {})
+        break
+      case 'prompts':
+        if ([...this.observers.values()].includes(serverId))
+          this.bridge.emit('mcp.catalog.changed', { serverId, kind: 'prompts' })
+        break
+      case 'updated':
+        for (const [requestId, entry] of this.subscriptions) {
+          if (entry.serverId === serverId && entry.uri === change.uri)
+            this.bridge.emit('mcp.resource.changed', { ...entry, requestId, state: 'updated' })
+        }
+        break
+      case 'closed':
+        this.status(serverId, 'error', 'MCP 服务已断开。')
+        for (const [requestId, entry] of this.subscriptions) {
+          if (entry.serverId === serverId) void this.subscribe(entry, requestId)
+        }
     }
   }
 
@@ -219,7 +320,8 @@ export class Catalog {
     for (const { row, tools } of this.entries) {
       const descriptors = tools.map((t) => {
         const item = { serverId: row.id, serverName: row.name, name: t.name, description: t.description }
-        info.push([t.alias, item])
+        const resourceUri = t.policy?.resourceUri
+        info.push([t.alias, { ...item, ...(resourceUri && { resourceUri, serverKey: row.id + ':' + t.alias }) }])
         // Publish permissions together with the tool identity to avoid mixing two catalog revisions.
         return {
           ...item,
@@ -227,6 +329,7 @@ export class Catalog {
           id: t.alias,
           inputSchema: t.parameters,
           _meta: {
+            ...(resourceUri && { ui: { resourceUri } }),
             'neutron/enabled': t.enabled,
             'neutron/automatic': t.autoApprove === true,
             'neutron/canApprove':
@@ -240,6 +343,8 @@ export class Catalog {
   }
 
   private status(serverId: string, state: 'disabled' | 'connecting' | 'connected' | 'error', lastError?: string) {
+    if (state === 'connected') this.connected.add(serverId)
+    else if (state !== 'connecting') this.connected.delete(serverId)
     this.cache('mcp.status.' + serverId, { state, lastCheckedAt: Date.now(), lastError })
   }
 
@@ -276,6 +381,7 @@ export class Catalog {
   }
 
   private serialize<T>(action: () => Promise<T>): Promise<T> {
+    if (this.loadError) return Promise.reject(this.loadError)
     const task = this.writes.then(action)
     this.writes = task.then(
       () => {},
@@ -336,17 +442,16 @@ export class Catalog {
     row.name = row.name.trim()
     if (!row.name || this.entries.some((s) => s.row.id !== row.id && s.row.name === row.name))
       throw new Error('服务名称为空或重复。')
-    const remote = row.type === 'streamableHttp'
+    const remote = row.type === 'streamableHttp' || row.type === 'sse'
     const values = (remote ? row.headers : row.env) ?? {}
     const names = Object.keys(values).sort()
     if (
-      (names.length && (row.type === 'inMemory' || row.installSource !== 'manual')) ||
+      (names.length && (row.type === 'inMemory' || !['manual', 'protocol'].includes(row.installSource ?? ''))) ||
       Object.keys((remote ? row.env : row.headers) ?? {}).length
     ) {
-      throw new Error('请在手动配置的 HTTP 服务中填写请求头，或在标准输入输出服务中填写环境变量。')
+      throw new Error('请在 HTTP 服务中填写请求头，或在标准输入输出服务中填写环境变量。')
     }
     let edit: Edit | undefined
-    if (row.longRunning || row.registryUrl) throw new Error('当前版本仅支持按需连接，不支持常驻进程或自定义包源。')
     let target: string | undefined
     if (expectedAlias && current && body.disabledTools && Object.keys(body).length === 1) {
       const tool = current.tools.find((t) => t.alias === expectedAlias)
@@ -372,6 +477,9 @@ export class Catalog {
     } else {
       if (row.name === PYTHON || row.installSource === 'builtin') throw new Error('请通过内置工具添加 Python。')
       const cfg = config(row)
+      if (cfg.endpoint.type === 'stdio' && current?.row.command !== cfg.endpoint.command) {
+        cfg.endpoint.command = (await resolveExecutable(cfg.endpoint.command)) ?? cfg.endpoint.command
+      }
       const same = previous && sameEndpoint(cfg.endpoint, previous.config.endpoint)
       const saved = previous?.config.fields
       if (names.length) {
@@ -402,6 +510,7 @@ export class Catalog {
         previous &&
         (server.config.name !== previous.config.name ||
           server.config.timeoutSecs !== previous.config.timeoutSecs ||
+          !!server.config.longRunning !== !!previous.config.longRunning ||
           server.config.fields?.revision !== previous.config.fields?.revision ||
           !sameEndpoint(server.config.endpoint, previous.config.endpoint)))
     ) {
@@ -411,6 +520,39 @@ export class Catalog {
     else if (!server) this.status(row.id, 'connected')
     else if (!current?.row.isActive || !server.version) this.status(row.id, 'connecting')
     return item.row
+  }
+
+  install(input: CreateMcpServerDto) {
+    return this.serialize(() => this.put(CreateMcpServerSchema.parse({ ...input, isActive: false })))
+  }
+
+  importServers(input: ProtocolMcpServerInstall[]) {
+    return this.serialize(async () => {
+      const rows = ProtocolMcpServersInstallSchema.parse(input)
+      const names = new Set(this.entries.map((s) => s.row.name))
+      const endpoints = this.entries.flatMap((s) => (s.server ? [s.server.config.endpoint] : []))
+      for (const row of rows) {
+        const name = row.name.trim()
+        const cfg = config({ ...row, name, id: '' })
+        if (!name || names.has(name) || endpoints.some((ep) => sameEndpoint(ep, cfg.endpoint)))
+          throw new Error('服务器名称或启动配置重复。')
+        names.add(name)
+        endpoints.push(cfg.endpoint)
+      }
+      const before = this.entries
+      const added: McpServer[] = []
+      try {
+        for (const row of rows) added.push(await this.put(row))
+        return added
+      } catch (error) {
+        await this.commit(
+          before,
+          [],
+          added.map((row) => row.id)
+        )
+        throw error
+      }
+    })
   }
 
   data(req: DataRequest, id?: string) {
@@ -514,10 +656,12 @@ export class Catalog {
             }
           }
           const next = entry(serverId, metadata(active.row), { ...found, id: serverId, enabled: true })
-          await this.commit(
-            this.entries.map((s) => (s === active ? next : s)),
-            [next]
-          )
+          if (!isEqual(next.server, prior)) {
+            await this.commit(
+              this.entries.map((s) => (s === active ? next : s)),
+              [next]
+            )
+          }
           this.status(serverId, 'connected')
           this.log(serverId, '发现 ' + found.tools.length + ' 个工具、' + found.resources.length + ' 个资源。')
           if ([...this.observers.values()].includes(serverId))
@@ -540,12 +684,77 @@ export class Catalog {
   async version(serverId: string, connect = true) {
     const { row, server } = this.get(serverId)
     if (!row.isActive || !server) return null
-    if (connect && !this.logs.has(serverId)) await this.refresh(serverId)
-    return this.get(serverId).server?.version ?? null
+    if (connect && !this.connected.has(serverId)) await this.refresh(serverId)
+    return this.connected.has(serverId) ? (this.get(serverId).server?.version ?? null) : null
+  }
+
+  async resources(serverId: string) {
+    const current = this.active(serverId)
+    if (current.server && !this.connected.has(serverId)) await this.refresh(serverId)
+    const { server, row } = this.active(serverId)
+    return (
+      server?.resources.map((r) => ({
+        ...r,
+        description: r.description ?? undefined,
+        serverId,
+        serverName: row.name
+      })) ?? []
+    )
+  }
+
+  private checkObserver(serverId: string, requestId: string) {
+    this.active(serverId)
+    if (
+      this.observers.has(requestId) ||
+      this.subscriptions.has(requestId) ||
+      this.observers.size + this.subscriptions.size >= 256
+    )
+      throw new Error('订阅请求重复或已达上限。')
+  }
+
+  async observeResource(serverId: string, uri: string, requestId: string) {
+    this.checkObserver(serverId, requestId)
+    const { server } = this.active(serverId)
+    if (!server?.resources.some((r) => r.uri === uri)) throw new Error('请先发现该资源。')
+    const entry = { serverId, uri }
+    this.subscriptions.set(requestId, entry)
+    await this.subscribe(entry, requestId)
+  }
+
+  private async subscribe(entry: Observation, requestId: string) {
+    if (this.subscribing.has(requestId)) return
+    this.subscribing.add(requestId)
+    try {
+      await this.connectObservation(entry, requestId)
+    } finally {
+      this.subscribing.delete(requestId)
+    }
+  }
+
+  private async connectObservation(entry: Observation, requestId: string) {
+    const send = (state: string) => this.bridge.emit('mcp.resource.changed', { ...entry, requestId, state })
+    send('reconnecting')
+    for (const delay of [0, 500, 1000, 2000]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+      if (this.subscriptions.get(requestId) !== entry) return
+      try {
+        const supported = await invoke<boolean>('mcp_observe', { ...entry, id: requestId })
+        if (this.subscriptions.get(requestId) !== entry) return
+        send(supported ? 'subscribed' : 'unsupported')
+        if (!supported) this.subscriptions.delete(requestId)
+        else this.status(entry.serverId, 'connected')
+        return
+      } catch (error) {
+        if (this.subscriptions.get(requestId) !== entry) return
+        if (delay === 2000) this.log(entry.serverId, String(error), 'error')
+      }
+    }
+    this.subscriptions.delete(requestId)
+    send('closed')
   }
 
   observe(serverId: string, requestId: string) {
-    this.active(serverId)
+    this.checkObserver(serverId, requestId)
     this.observers.set(requestId, serverId)
   }
 
@@ -607,6 +816,11 @@ export class Catalog {
 
   async cancel(requestId: string) {
     this.observers.delete(requestId)
+    const subscription = this.subscriptions.get(requestId)
+    if (subscription) {
+      this.subscriptions.delete(requestId)
+      await invoke('mcp_unobserve', { serverId: subscription.serverId, id: requestId })
+    }
     if (this.previews.delete(requestId)) await invoke('mcp_stop', { id: requestId })
   }
 
@@ -616,7 +830,16 @@ export class Catalog {
     this.templates.delete(serverId)
     const requests = [...this.previews].filter(([, id]) => id === serverId).map(([id]) => this.cancel(id))
     if (job) requests.push(invoke<void>('mcp_stop', { id: job.id }))
-    await Promise.all(requests)
-    this.status(serverId, 'disabled')
+    for (const [requestId, entry] of this.subscriptions) {
+      if (entry.serverId !== serverId) continue
+      requests.push(this.cancel(requestId))
+      this.bridge.emit('mcp.resource.changed', { ...entry, requestId, state: 'closed' })
+    }
+    try {
+      await Promise.all(requests)
+    } finally {
+      if (this.get(serverId).server) await invoke('mcp_disconnect', { serverId })
+      this.status(serverId, 'disabled')
+    }
   }
 }

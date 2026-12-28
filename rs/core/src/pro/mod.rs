@@ -2,6 +2,7 @@
 mod budget;
 mod graph;
 mod policy;
+mod readback;
 mod runner;
 mod scanner;
 mod session;
@@ -796,11 +797,7 @@ impl ProCoordinator {
             }
         }
 
-        if self.stage == TurnStage::AwaitingSynthesis && self.all_routes_failed_without_progress() {
-            self.active_summary = None;
-            self.ws.summary_window.clear();
-            self.pending_interactions.clear();
-        } else if matches!(
+        if matches!(
             self.stage,
             TurnStage::Exploring | TurnStage::AwaitingSynthesis
         ) && let Some(action) = self.next_summary_action(now_ms, started_at)
@@ -1869,21 +1866,10 @@ impl ProCoordinator {
     fn abort_running_routes(&mut self, actions: &mut Vec<CoordinatorAction>, reason: &str) {
         let total = self.ws.route_count();
         let locale = self.cfg.locale;
-        let empty_timeout = reason == "explore_budget_reached"
-            && self.ws.claim_graph.is_empty()
-            && self.ws.interaction_log.is_empty()
-            && self.ws.scratchpad.is_empty()
-            && self.ws.routes.iter().all(|r| {
-                r.candidate.is_none()
-                    && r.step_digests.is_empty()
-                    && r.current_step_reasoning.is_empty()
-            });
         for idx in (0..total).map(RouteId) {
             let route = &mut self.ws.routes[idx.0];
             if route.phase == RoutePhase::RunningStep {
-                if !empty_timeout {
-                    let _ = route.scanner.finish_step();
-                }
+                let _ = route.scanner.finish_step();
                 route.current_step_reasoning_chars = 0;
                 let partial =
                     truncate_chars(&std::mem::take(&mut route.current_step_reasoning), 800);
@@ -1912,10 +1898,6 @@ impl ProCoordinator {
                     | RoutePhase::WaitingForPeers
             ) {
                 route.phase = RoutePhase::CandidateSubmitted;
-            }
-            if empty_timeout && route.phase != RoutePhase::Failed {
-                route.phase = RoutePhase::Failed;
-                route.last_error = Some("协同探索超时，尚无可汇总的结果，可继续生成".into());
             }
         }
     }
@@ -1963,19 +1945,18 @@ impl ProCoordinator {
 
         let locale = self.cfg.locale;
         let (material, interaction_kind) = if let Some(event) = interaction {
-            // Route delivery is immediate. Summarize the queued exchanges together so a burst
-            // cannot hold synthesis behind an unbounded sequence of model requests.
-            let mut msg = match locale {
-                PromptLocale::Zh => "请概括本轮核查的具体问题、反例和依据。",
-                PromptLocale::En => {
-                    "Summarize the questions, counterexamples and evidence exchanged in this round."
-                }
-            }
-            .to_owned();
-            for item in std::iter::once(&event).chain(self.pending_interactions.iter()) {
-                msg.push_str(&format!("\n[{}] {}", item.kind.label(), item.body));
-            }
-            self.pending_interactions.clear();
+            let msg = match locale {
+                PromptLocale::Zh => format!(
+                    "请聚焦这一次核查交流，概括其具体问题或依据：\n[{}] {}",
+                    event.kind.label(),
+                    event.body
+                ),
+                PromptLocale::En => format!(
+                    "Focus on this verification exchange and summarize the concrete question, counterexample, or evidence:\n[{}] {}",
+                    event.kind.label(),
+                    event.body
+                ),
+            };
             (msg, Some(event.kind))
         } else if progress_due {
             let window = self.ws.summary_window.take_snapshot();
@@ -2497,45 +2478,58 @@ mod tests {
     }
 
     #[test]
-    fn one_interaction_summary_per_debounce_window_then_one_final_flush() {
-        let mut coord = ProCoordinator::new(CoordinatorConfig {
-            user_question: "Every prime is odd. Is that true?".into(),
-            ..Default::default()
-        });
-        coord.poll_next_actions(0.);
-        let mut summaries = 0;
-        let mut synthesis = None;
-        for tick in 0..=480 {
-            let now = f64::from(tick) * 500.;
-            let mut actions = coord.poll_next_actions(now);
-            if tick < 480 {
-                actions.extend(coord.push_reasoning_batch(
+    fn queued_exchanges_are_published_in_order_before_synthesis() {
+        for flush in [false, true] {
+            let mut coord = ProCoordinator::new(CoordinatorConfig {
+                user_question: "求 6×7".into(),
+                communication_mode: Some("tools".into()),
+                ..Default::default()
+            });
+            coord.poll_next_actions(0.);
+            for (i, body) in ["E0", "E1", "E2"].into_iter().enumerate() {
+                let sent = coord.send_peer_message(
                     "A".into(),
                     0,
-                    format!(
-                        "<send to='B'>check {tick}</send><send to='C'>even prime {tick}</send>"
-                    ),
-                    now,
-                ));
+                    "B".into(),
+                    "evidence".into(),
+                    body.into(),
+                    1. + i as f64 * 100.,
+                );
+                assert!(sent.actions.is_empty());
             }
-            while let Some(action) = actions.pop() {
-                match action.kind.as_str() {
-                    "run_summary" => {
-                        summaries += 1;
-                        let prompt = action.prompt.unwrap();
-                        assert!(prompt.contains("check ") && prompt.contains("even prime "));
-                        coord.complete_summary(action.summary_seq.unwrap(), String::new(), now);
-                        actions.extend(coord.poll_next_actions(now));
-                    }
-                    "start_synthesis" => synthesis = action.prompt,
-                    _ => {}
+            coord.drain_route_inbox_appendix("B".into());
+            let settle = |c: &mut ProCoordinator, now| {
+                ["A", "B", "C", "D"]
+                    .into_iter()
+                    .flat_map(|id| c.complete_route_step(id.into(), 0, "42".into(), now))
+                    .collect::<Vec<_>>()
+            };
+            let mut actions = if flush {
+                settle(&mut coord, 300.)
+            } else {
+                assert!(coord.poll_next_actions(2500.).is_empty());
+                coord.poll_next_actions(2501.)
+            };
+            for seq in 1..=3 {
+                assert_eq!(actions.len(), 1);
+                assert_eq!(actions[0].summary_seq, Some(seq));
+                let text = actions[0].prompt.as_ref().unwrap();
+                for i in 0..3 {
+                    assert_eq!(text.contains(&format!("E{i}")), i == seq - 1);
                 }
+                let now = if flush { 300. } else { 3000. } + f64::from(seq) * 100.;
+                coord.complete_summary(seq, format!("**小节{seq}**\n\n乘积。"), now);
+                actions = coord.poll_next_actions(now);
             }
+            if !flush {
+                assert!(actions.is_empty());
+                actions = settle(&mut coord, 4100.);
+            }
+            assert_eq!(actions.len(), 1);
+            assert_eq!(actions[0].kind, "start_synthesis");
+            let prompt = actions[0].prompt.as_ref().unwrap();
+            assert!(["E0", "E1", "E2"].iter().all(|item| prompt.contains(item)));
         }
-        assert_eq!(summaries, 96);
-        let prompt = synthesis.unwrap();
-        assert_eq!(prompt.matches("A -> B").count(), 480);
-        assert_eq!(prompt.matches("A -> C").count(), 480);
     }
 
     #[test]

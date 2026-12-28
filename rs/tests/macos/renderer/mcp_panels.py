@@ -54,9 +54,9 @@ def _general(ui):
 def _open_row(ui, server_id):
     import flows
 
-    ui.wait(ADD, NAME, absent=(SAVE,))
+    ui.wait(ADD, "AXButton=" + SERVICE, absent=(SAVE,))
     _server(server_id)
-    flows.click(ui, SERVICE)
+    ui.press("AXButton=" + SERVICE)
     ui.wait(NAME, SAVE, DELETE, absent=(ADD,))
 
 
@@ -117,7 +117,8 @@ def _details(ui, items, server_id):
             return result
 
         if key in items:
-            ui.take(items[key], NAME, *markers, topic="math", note=note, verify=verify)
+            ui.take(items[key], NAME, *markers, topic="math", note=note, verify=verify,
+                    visible=("AXStaticText=~completed",) if key == "mcp-resource" else ())
 
     ui.wait(NAME, "=已禁用", SAVE)
     require(not _server(server_id)["enabled"], "快速创建后服务已启用。")
@@ -127,7 +128,8 @@ def _details(ui, items, server_id):
     stdio.check()
     flows.click(ui, "工具 (1)")
     ui.wait(TOOL, "AXButton=Expand row", condition=lambda: '"1"' in next(ui.lines(TOOL)))
-    ui.wait(TOOL, condition=lambda: len(list(ui.lines(TOOL))) == 1, timeout=2)
+    # WebKit may expose one checkbox in both AXRow and AXColumn. Require identical geometry and state.
+    ui.wait(TOOL, condition=lambda: len(set(ui.lines(TOOL))) == 1, timeout=2)
     ui.press("Expand row", 1)
     ui.wait("AXButton=Collapse row", "=~integer", "=~delay")
     shot("mcp-tools", TOOL, "AXButton=Collapse row", "=~integer", "=~delay", tool=True,
@@ -135,7 +137,7 @@ def _details(ui, items, server_id):
     if not set(KEYS[2:]).intersection(items):
         return
 
-    ui.press(TOOL)
+    ui.press(TOOL, 1)
     ui.wait(TOOL, condition=lambda: '"0"' in next(ui.lines(TOOL))
             and _server(server_id)["tools"][0]["enabled"] is False)
     _reopen(ui, server_id)

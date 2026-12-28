@@ -410,8 +410,10 @@ def check():
     common = dict(stream=True, stream_options={"include_usage": True}, max_tokens=512)
 
     def send(replay, name, turns, **fields):
-        event, _, _ = replay.prepare("chat", ROUTER if name == FLASH["model"] else {},
-                                     dict(common, model=name, messages=turns, **fields))
+        body = dict(common, model=name, messages=turns, **fields)
+        if not body["stream"]:
+            del body["stream_options"]
+        event, _, _ = replay.prepare("chat", ROUTER if name == FLASH["model"] else {}, body)
         return event["action"]
 
     parallel_case = Replay("parallel")
@@ -429,7 +431,7 @@ def check():
              for name in ("submit_candidate", "check_peers", "send_peer_message")]
     plan = [send(replay, flash, [prompt, question], tools=tools, **settings) for _ in range(4)]
     plan.append(send(replay, flash, [{"role":"user", "content":"请站在单一思考者的视角"}],
-                     reasoning={"effort": "none"}, max_tokens=480))
+                     reasoning={"effort": "none"}, stream=False, max_tokens=480))
     history = [prompt, question, {"role":"user","content":"多路并行深度探索 " + " ".join(legacy.EVIDENCE)}]
     plan.append(send(replay, flash, history, **settings))
     history.extend([{"role":"assistant","content":legacy.PREFIX}, {"role":"user","content":"继续"}])

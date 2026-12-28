@@ -57,6 +57,10 @@ impl State {
     }
 }
 
+pub fn has_activity() -> bool {
+    STATE.lock().unwrap().tasks != 0
+}
+
 pub fn set_enabled(enabled: bool) {
     let mut state = STATE.lock().unwrap();
     state.enabled = enabled;

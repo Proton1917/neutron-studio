@@ -98,7 +98,7 @@ where
 }
 
 pub(crate) async fn run_streamed<Fut>(
-    request: Request,
+    mut request: Request,
     answer: &mut Message,
     cancel: CancellationToken,
     invoke: impl Fn(Request, CancellationToken, DeltaSink) -> Fut + Sync + Send,
@@ -111,6 +111,7 @@ where
         return Err("已停止协同推理".into());
     }
     let mut session = Session::load(&request, answer)?;
+    session.readback = super::readback::Readback::prepare(&mut request);
     let mut thought = timing::Thought::default();
     let initial_usage = answer.usage;
     let prior_rounds = answer.round_usage.len();
@@ -232,6 +233,12 @@ where
                                 model: req.model.model.clone(),
                                 name: req.model.name.clone(),
                                 protocol: req.model.protocol,
+                                usage_pricing: req
+                                    .model
+                                    .options
+                                    .as_ref()
+                                    .and_then(|v| v.get("usagePricing"))
+                                    .cloned(),
                             }),
                             _ => None,
                         },

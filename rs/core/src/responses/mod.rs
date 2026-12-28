@@ -320,7 +320,7 @@ pub fn build(req: &Request, key: &str) -> Result<WireRequest, String> {
         }
         input.extend(continuation_input(req));
     }
-    let mut body = json!({"model":model.model,"stream":true,"store":false});
+    let mut body = json!({"model":model.model,"stream":!req.non_streaming,"store":false});
     body["input"] = Value::Array(input);
     if !tools.is_empty() {
         body["tools"] = Value::Array(tools);

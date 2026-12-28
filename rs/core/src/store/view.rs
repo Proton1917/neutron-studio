@@ -51,8 +51,8 @@ impl<'de> Visitor<'de> for Preview {
                 "id" | "topicId" | "parentId" | "role" | "createdAt" | "revision" | "attemptId"
                 | "sequence" | "groupId" | "model" | "status" | "usage" | "remainingRounds"
                 | "contextBoundary" | "awaitingInput" => input.next_value()?,
-                "segments" | "roundUsage" | "finishReason" | "error" | "translations"
-                | "timings"
+                "segments" | "roundUsage" | "usagePricing" | "summaryModels" | "finishReason"
+                | "error" | "translations" | "timings"
                     if self.selected =>
                 {
                     input.next_value()?

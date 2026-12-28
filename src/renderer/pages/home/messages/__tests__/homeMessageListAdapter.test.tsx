@@ -12,8 +12,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MessageListProviderValue, MessageListRuntime } from '@renderer/components/chat/messages/types'
 import type * as MessageListItemUtils from '@renderer/components/chat/messages/utils/messageListItem'
+import { SiblingsProvider } from '@renderer/hooks/SiblingsContext'
 import { isAbortError } from '@renderer/utils/error'
-import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import type { CherryMessagePart, CherryUIMessage, Message } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
 const eventMocks = vi.hoisted(() => ({
@@ -32,6 +33,7 @@ const leafCapabilitiesMock = vi.hoisted(() => ({
 
 const chatWriteMock = vi.hoisted(() => ({
   canStartNewContext: true,
+  regenerate: vi.fn(),
   editMessage: vi.fn(),
   setActiveNode: vi.fn(),
   startNewContext: vi.fn()
@@ -344,6 +346,39 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
         }
       }
     })
+  })
+
+  it('keeps saved branch navigation and adds fold labels to the regenerated question in the current view', async () => {
+    const topic = createTopic('topic-1')
+    const replies: Message[] = ['first', 'second'].map((id) => ({
+      id,
+      topicId: topic.id,
+      parentId: 'user',
+      role: 'assistant',
+      data: { parts: [] },
+      searchableText: '',
+      status: 'success',
+      siblingsGroupId: 1,
+      modelId: 'provider::model',
+      createdAt: topic.createdAt,
+      updatedAt: topic.createdAt
+    }))
+    let adapter!: MessageListProviderValue
+    const view = () => (
+      <SiblingsProvider value={{ siblingsMap: { second: replies }, activeNodeId: 'second' }}>
+        <MessageListAdapterHarness topic={topic} onValue={(value) => (adapter = value)} />
+      </SiblingsProvider>
+    )
+    const mounted = render(view())
+    const current = () => adapter.state.getMessageSiblings?.('second')
+    expect(current()?.activeIndex).toBe(1)
+    expect(current()?.regeneratedReplies).toBeUndefined()
+    await act(async () => adapter.actions.regenerateMessage?.('first'))
+    expect(current()?.regeneratedReplies?.map((row) => row.id)).toEqual(['first', 'second'])
+    mounted.unmount()
+    render(view())
+    expect(current()?.activeIndex).toBe(1)
+    expect(current()?.regeneratedReplies).toBeUndefined()
   })
 
   it('exposes generated image reference actions only to normal message interactions', () => {

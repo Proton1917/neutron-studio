@@ -7,7 +7,8 @@ import re
 from tempfile import TemporaryDirectory
 import time
 
-from chat import frame, region
+from chat import frame
+from frame_check import measure, relative
 from driver import Missing
 from electron import model_id
 from evidence import HOME, IDS
@@ -38,7 +39,7 @@ TOPIC_MARKERS = {
     "attachments": ("=~01", "=~03", "=~甲行", "=~乙行"),
 }
 GROUPS = [
-    ("math", "reasoning", "sidebar-hidden", "usage"),
+    ("math", "reasoning", "sidebar-hidden"),
     ("branches", "branch-prev"),
     ("long", "long-scroll"),
     ("tool", "tool-open"),
@@ -46,7 +47,7 @@ GROUPS = [
     ("assistant-edit",),
     ("topic-edit",),
     ("archive",),
-    ("hover-user", "hover-assistant"),
+    ("code",),
     message_actions.KEYS,
     ("draft", "draft-multiline"),
     ("search", "search-results", "search-empty"),
@@ -56,6 +57,8 @@ GROUPS = [
     mcp_panels.KEYS,
 ]
 GROUPS += [(key,) for key in TOPIC_MARKERS if not any(key in g for g in GROUPS)]
+HOVER = ("usage", "hover-user", "hover-assistant")
+GROUPS.extend((key,) for key in HOVER)
 AUTOMATIC = {k for group in GROUPS for k in group}
 
 
@@ -120,22 +123,26 @@ def hover_message(ui, role, shot):
     dates = [line for line in ui.lines("AXStaticText") if re.search(r'"\d\d/\d\d \d\d:\d\d"', line)]
     if len(dates) != 2:
         raise Missing("未定位到同一问答的两处时间。")
-    left, top, _, _ = frame(next(ui.lines("AXWindow")))
-    x, y, w, h = frame(dates[1 if role == "assistant" else 0])
+    target = dates[1 if role == "assistant" else 0]
+    area = relative(ui.tree, target)
     ui.folder.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=ui.folder) as work:
         before = Path(work) / "before.png"
         initial = json.loads(ui.ax("capture", before))
-        area = [n * initial["scale"] for n in (x - left, y - top, w, h)]
+        if not initial.get("onscreen") or initial["pid"] != int(ui.pid):
+            raise Missing("未取得目标窗口的悬停前图像。")
 
         def check(image, info):
             if any(initial[k] != info[k] for k in ("pid", "window", "scale", "viewport")):
-                raise Missing("悬停期间窗口或倍率发生变化。")
-            a, b = region(before, area), region(image, area)
-            changed = sum(abs(a1 - b1) > 16 for a1, b1 in zip(a, b))
-            if len(a) != len(b) or changed < 20:
-                raise Missing("目标时间区域未见悬停反馈。")
-            info["hover"] = dict(region=area, changedChannels=changed)
+                raise ValueError("悬停期间窗口或倍率发生变化。")
+            if target not in ui.tree:
+                raise Missing("悬停前后的消息时间位置不一致。")
+            a, b = [row[0]["ink"] for row in measure([
+                dict(path=str(path), scale=info["scale"], regions=[area]) for path in (before, image)
+            ])]
+            if b - a < 12:
+                raise Missing("目标时间区域未见悬停后新增的文字。")
+            info["hover"] = dict(region=area, beforeInk=a, afterInk=b)
 
         ui.action("hover", "AXStaticText=" + (QUESTION if role == "user" else FLASH["name"]))
         try:
@@ -226,6 +233,80 @@ def enter_text(ui, field, value):
     ui.wait(field, condition=lambda: any("[焦点]" in line for line in ui.lines(field)))
 
 
+def draft_files(ui, items):
+    """Select the three public originals once. Keep the same unsent draft for all sizes."""
+    from attachments import draft_controls
+    from evidence import profile, require
+    from sample import FILES, originals
+
+    require(not ui.replay and profile() == ui.db, "仅允许独立静态资料。")
+    prepare(ui, dict(theme=items[0]["theme"], viewport=[1160, 780]))
+    topic(ui, "math")
+    field, send = "AXTextArea", "AXButton=发送"
+    shortcut = "AXButton=输入快捷面板"
+    ui.wait(field, send, shortcut)
+    require(len(list(ui.lines(field))) == 1 and "[不可用]" in next(ui.lines(send)) and
+            not draft_controls(ui.tree), "输入框已有内容。")
+    before = ui.state()
+
+    def verify():
+        require(ui.state()["leaf"] == before["leaf"] and draft_controls(ui.tree) == list(FILES)
+                and "[不可用]" not in next(ui.lines(send)), "草稿附件顺序或发送状态有误。")
+        return {"files": list(FILES), "source": "NSOpenPanel"}
+
+    with TemporaryDirectory(prefix="composer-", dir=ui.db.parent) as directory:
+        path = Path(directory)
+        for name, _, raw in originals():
+            with (path / name).open("xb") as out:
+                out.write(raw)
+        ui.ax("check-fixtures", directory)
+        ui.press(shortcut)
+        pick = control(ui, "上传附件")
+        require(len(list(ui.lines(pick))) == 1, "上传附件入口不唯一。")
+        require(all((path / n).read_bytes() == data for n, _, data in originals()), "附件原件不符。")
+        ui.press(pick)
+        ui.ax("pick-fixtures", directory)
+        markers = tuple("=" + name for name in FILES)
+        ui.wait(*markers, send, condition=lambda: draft_controls(ui.tree) == list(FILES), timeout=12)
+        try:
+            for item in items:
+                require(item["input"] == "、".join(FILES), "附件名称与基准不符。")
+                prepare(ui, item)
+                ui.take(item, field, send, *markers, topic="math", verify=verify, visible=markers,
+                        note="原版拖入三份文件，RS 从输入快捷面板选择同三份文件，均未发送。")
+        finally:
+            ui.wait(field, send)
+            verify()
+            clear_draft(ui, field)
+            profile()
+
+
+def clear_draft(ui, field):
+    try:
+        enter_text(ui, field, "")
+    except Missing as error:
+        # Empty contenteditable may expose its placeholder as AXValue.
+        if "回读输入框内容与目标值不一致" not in str(error):
+            raise
+    ui.wait(field, "AXStaticText=输入消息，输入 / 选择工具或操作，输入 @ 引用话题", "AXButton=发送",
+            condition=lambda: len(list(ui.lines(field))) == 1 and "[不可用]" in next(ui.lines("AXButton=发送")))
+
+
+def reveal_message(ui, target):
+    """Keep the result above the composer even when WebKit exposes scrolled-out text."""
+    def readable():
+        _, top, _, _ = frame(next(ui.lines("AXWebArea")))
+        edge = next(ui.lines("AXSplitter=调整输入框高度"), None) or next(ui.lines("AXTextArea"))
+        _, bottom, _, _ = frame(edge)
+        _, y, _, h = frame(next(ui.lines(target)))
+        return top + 88 <= y and y + h <= bottom
+
+    ui.wait(target, "AXTextArea", "AXWebArea")
+    if not readable():
+        ui.action("scroll", target)
+        ui.wait(target, "AXTextArea", condition=readable)
+
+
 def collect(ui, group, items):
     if group == message_actions.KEYS:
         message_actions.collect(ui, items)
@@ -247,7 +328,8 @@ def collect(ui, group, items):
         prefs = ui.state()["preferences"]
         if prefs.get("chat.code.execution.enabled") or prefs.get("chat.code.collapsible"):
             raise Missing("原版展开代码时执行和折叠均关闭。请使用对应的展示样本。")
-        shot("code", *TOPIC_MARKERS[key], absent=("AXButton=运行代码", "AXButton=展开"))
+        reveal_message(ui, message_actions.LAST)
+        shot("code", *TOPIC_MARKERS[key], visible=(message_actions.LAST,), absent=("AXButton=运行代码", "AXButton=展开"))
     elif key == "math":
         if ui.has(REASONING):
             ui.press(THOUGHT)
@@ -255,7 +337,7 @@ def collect(ui, group, items):
         if "reasoning" in items:
             ui.press(THOUGHT)
             try:
-                shot("reasoning", REASONING, THOUGHT)
+                shot("reasoning", REASONING, THOUGHT, visible=(REASONING,))
             finally:
                 ui.press(THOUGHT)
                 ui.wait(THOUGHT, absent=(REASONING,))
@@ -266,13 +348,26 @@ def collect(ui, group, items):
             finally:
                 click(ui, "显示侧边栏")
                 ui.wait("=隐藏侧边栏")
-        if "usage" in items:
-            ui.action("hover", "AXButton=34 Tokens")
-            time.sleep(.55)
+    elif key == "usage":
+        target, marker = "AXButton=34 Tokens", "AXStaticText=~缓存读取"
+        hovered = False
+        try:
             try:
-                shot("usage", "=~输入", "=~输出", "=~缓存读取")
-            finally:
+                ui.action("hover", target)
+                hovered = True
+                ui.wait(marker, timeout=1)
+                note = "悬停在用量数字上展开详情。"
+            except Missing:
+                # Radix HoverCard also opens on keyboard focus.
+                ui.action("focus", target)
+                ui.wait(marker)
+                note = "悬停未确认，通过聚焦用量数字展开详情。"
+            shot(key, "=~输入", "=~输出", marker, visible=(marker,), note=note)
+        finally:
+            ui.ax("focus", "AXTextArea")
+            if hovered:
                 ui.ax("hover-title")
+            ui.wait(*HOME, absent=(marker,))
     elif key == "branches":
         from revisit import select_branch
         if ui.has("=~分支一"):
@@ -306,13 +401,13 @@ def collect(ui, group, items):
                 if not ui.has("=~permutations"):
                     ui.press("AXButton=~python_execute")
                 ui.wait("=~permutations", condition=lambda: sum('"120' in line for line in ui.lines("AXStaticText")) > 1)
-                shot("tool-open", "=~python_execute", "=~permutations", "AXStaticText=120")
+                reveal_message(ui, "AXStaticText=120")
+                shot("tool-open", "=~python_execute", "=~permutations", "AXStaticText=120",
+                     visible=("AXStaticText=120",))
             finally:
                 ui.press(button)
-    elif key == "hover-user":
-        for role in ("user", "assistant"):
-            if "hover-" + role in items:
-                hover_message(ui, role, shot)
+    elif key in ("hover-user", "hover-assistant"):
+        hover_message(ui, key.split("-")[1], shot)
     elif key == "assistant-edit":
         ui.press("编辑助手: 数学家")
         try:
@@ -323,11 +418,13 @@ def collect(ui, group, items):
         name = TOPICS["math"]
         row = "AXStaticText=" + name + " 归档"
         ui.wait(row)
-        ui.action("rename-topic", row)
+        ui.action("focus", row)
+        ui.wait(row, condition=lambda: "[焦点]" in next(ui.lines(row)) and "[已选]" in next(ui.lines(row)))
+        ui.ax("menu", "重命名话题…")
         ui.wait("AXTextField", condition=lambda: any("[焦点]" in line and "搜索对话" not in line
                                                      for line in ui.lines("AXTextField")))
         try:
-            shot(key, "AXTextField", note="在选中话题按 F2 进入编辑，未提交名称更改。")
+            shot(key, "AXTextField", note="选中话题后用「对话 → 重命名话题」进入行内编辑，未改名。")
         finally:
             ui.ax("focus", "AXTextArea")
             ui.wait(row)
@@ -358,16 +455,10 @@ def collect(ui, group, items):
                 if name in items:
                     enter_text(ui, field, items[name]["input"])
                     ui.wait("AXButton=发送", condition=lambda: "[不可用]" not in next(ui.lines("AXButton=发送")))
-                    shot(name, field, "AXButton=发送")
+                    lines = tuple("AXStaticText=~" + text for text in items[name]["input"].splitlines())
+                    shot(name, field, "AXButton=发送", visible=lines if all(map(ui.has, lines)) else (field,))
         finally:
-            try:
-                enter_text(ui, field, "")
-            except Missing as error:
-                # An empty contenteditable may expose the placeholder instead of an empty AXValue.
-                if "回读输入框内容与目标值不一致" not in str(error):
-                    raise
-            ui.wait(field, "AXStaticText=输入消息，输入 / 选择工具或操作，输入 @ 引用话题", "AXButton=发送",
-                    condition=lambda: len(list(ui.lines(field))) == 1 and "[不可用]" in next(ui.lines("AXButton=发送")))
+            clear_draft(ui, field)
     elif key == "search":
         ui.press("打开全局搜索")
         field = SEARCH
@@ -430,10 +521,19 @@ def collect(ui, group, items):
     elif key == "settings":
         with settings(ui):
             click(ui, "模型服务")
-            shot("settings", "=~API 地址", "=~OpenRouter")
+            if "settings" in items:
+                # The 2.3.5 reference kept the last selected provider for all but its first frame.
+                name = "硅基流动" if items["settings"]["slug"] == "settings-light-1160" else "OpenRouter"
+                heading = "AXHeading=~" + name
+                ui.wait("AXButton=" + name)
+                if not ui.has(heading):
+                    ui.press("AXButton=" + name)
+                ui.wait(heading, "=~API 地址")
+                shot("settings", "=~API 地址", heading, note=f"与旧版参考图同选{name}。")
             if "settings-provider" in items:
                 ui.wait("AXButton=OpenRouter")
-                ui.press("AXButton=OpenRouter")
+                if not ui.has("AXHeading=~OpenRouter"):
+                    ui.press("AXButton=OpenRouter")
                 page = ("AXHeading=~OpenRouter", "=~API 地址", "AXButton=deepseek", "AXButton=openai")
                 flash, astra = "AXStaticText=~DeepSeek Flash 1214", "AXStaticText=~GPT-6.3 Astra"
                 ui.wait(*page, flash, astra)

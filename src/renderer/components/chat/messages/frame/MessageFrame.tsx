@@ -298,7 +298,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const assistantFooter = showAssistantFooterActions ? (
     <div
       className={cn(
-        'MessageFooter mt-1 flex min-h-6.5 shrink-0 items-center justify-between gap-1.5 text-xs leading-none',
+        'MessageFooter mt-1 flex min-h-6.5 shrink-0 flex-wrap items-center justify-between gap-1.5 text-xs leading-none',
         assistantFooterVisibilityClass
       )}>
       <HorizontalScrollContainer
@@ -318,7 +318,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           onSelectContext={onSelectContext}
         />
       </HorizontalScrollContainer>
-      <SiblingNavigator messageId={message.id} />
+      <SiblingNavigator messageId={message.id} foldDisplayMode={renderConfig.multiModelFoldDisplayMode} />
     </div>
   ) : undefined
 

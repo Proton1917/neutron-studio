@@ -17,7 +17,18 @@ import {
   supported,
   toModelId
 } from './identity'
-import { config, configs, metadata, model, provider, providerOrder, replaceKeys, transact, type State } from './state'
+import {
+  config,
+  configs,
+  metadata,
+  model,
+  provider,
+  providerOrder,
+  replaceKeys,
+  transact,
+  updateHeaders,
+  type State
+} from './state'
 
 function checkEndpoints(endpoints: Provider['endpointConfigs']) {
   for (const value of Object.values(endpoints ?? {})) {
@@ -44,8 +55,7 @@ function mergeSettings(previous: unknown, patch: unknown): unknown {
 function providerSettings(previous: unknown, patch: unknown) {
   const result = ProviderSettingsSchema.safeParse(mergeSettings(previous, patch))
   if (!result.success) throw new Error('供应商参数无效')
-  if (Object.keys(result.data.extraHeaders ?? {}).length)
-    throw new Error('RS 不会将自定义请求头写入普通设置。请使用 API 密钥。')
+  delete result.data.extraHeaders
   return result.data
 }
 
@@ -68,6 +78,7 @@ export async function createProvider(s: State, dto: CreateProviderDto) {
     settings: providerSettings({}, dto.providerSettings ?? {})
   }
   checkPrimary(provider(s, id), dto.defaultChatEndpoint)
+  await updateHeaders(s, id, dto.providerSettings?.extraHeaders)
   if (dto.apiKeys?.length) await replaceKeys(s, id, dto.apiKeys)
   return provider(s, id)
 }
@@ -95,7 +106,7 @@ function route(provider: Provider, type: EndpointType, original?: ModelConfig) {
   return { protocol, endpoint: apiBase(provider, type), options: Object.keys(options).length ? options : undefined }
 }
 
-export function updateProvider(s: State, id: string, patch: UpdateProviderDto) {
+export async function updateProvider(s: State, id: string, patch: UpdateProviderDto) {
   const old = provider(s, id)
   const { providerSettings: delta, authConfig, ...fields } = patch
   if (authConfig && authConfig.type !== 'api-key') throw new Error('仅支持 API 密钥认证')
@@ -115,15 +126,30 @@ export function updateProvider(s: State, id: string, patch: UpdateProviderDto) {
     })
   )
   const primaryChanged = primary !== previous || changed.has(primary)
-  const scope = primaryChanged || changed.size ? crypto.randomUUID() : undefined
-  if (primaryChanged) {
-    meta.scope = scope
-    meta.apiKeys = []
+  // Switching between configured endpoints preserves both accounts. Replacing a URL retires its account.
+  const scopes = { ...meta.inactiveEndpoints }
+  if (primary !== previous) scopes[previous] = { scope: meta.scope, apiKeys: meta.apiKeys }
+  for (const type of changed) {
+    if (next.endpointConfigs?.[type]?.baseUrl) scopes[type] = { scope: crypto.randomUUID(), apiKeys: [] }
+    else delete scopes[type]
   }
+  if (primaryChanged) {
+    const target = route(next, primary)
+    const saved = scopes[primary]
+    const same =
+      !changed.has(primary) &&
+      current.find((m) => m.protocol === target.protocol && checkedAddress(m.endpoint) === target.endpoint)
+    meta.scope = saved ? saved.scope : same ? scopeOf(same.id) : crypto.randomUUID()
+    meta.apiKeys = saved?.apiKeys ?? []
+    delete scopes[primary]
+  }
+  if (Object.keys(scopes).length) meta.inactiveEndpoints = scopes
+  else delete meta.inactiveEndpoints
   for (const m of current) {
     const uid = toModelId(m)
     const type = s.extra.models[uid]?.endpointTypes?.[0] ?? primary
-    if (primaryChanged || changed.has(type)) {
+    if ((primaryChanged && type === primary) || changed.has(type)) {
+      const scope = type === primary ? meta.scope : scopes[type]?.scope
       const updated = { ...m, id: scopedId(scope, uid), ...route(next, type, m) }
       if (updated.protocol !== 'openRouter') updated.provider = null
       if (m.id === s.settings.defaultModel) s.settings.defaultModel = updated.id
@@ -135,6 +161,7 @@ export function updateProvider(s: State, id: string, patch: UpdateProviderDto) {
       if (meta.settings?.openRouterUpstreams) delete meta.settings.openRouterUpstreams[m.model]
     }
   }
+  await updateHeaders(s, id, delta?.extraHeaders)
   return provider(s, id)
 }
 
@@ -167,11 +194,14 @@ function setCapabilities(cfg: ModelConfig, tags: Model['capabilities'], inputs?:
   cfg.pdf = tags.includes('file-input') && cfg.protocol !== 'deepSeek' && cfg.protocol !== 'xai'
 }
 
-function routeScope(s: State, id: string, route: Pick<ModelConfig, 'protocol' | 'endpoint'>) {
+function routeScope(s: State, id: string, type: EndpointType, route: Pick<ModelConfig, 'protocol' | 'endpoint'>) {
   const same = configs(s, id).find(
     (m) => m.protocol === route.protocol && checkedAddress(m.endpoint) === route.endpoint
   )
-  return same ? scopeOf(same.id) : (metadata(s, id).scope ?? crypto.randomUUID())
+  if (same) return scopeOf(same.id)
+  const meta = metadata(s, id)
+  const inactive = meta.inactiveEndpoints?.[type]
+  return inactive ? inactive.scope : (meta.scope ?? crypto.randomUUID())
 }
 
 export function createModel(s: State, dto: CreateModelDto) {
@@ -183,9 +213,10 @@ export function createModel(s: State, dto: CreateModelDto) {
   const details = (s.extra.models[unique] = modelMetadata(dto))
   const base = projectModel(p, dto.modelId, details)
   const raw = dto.modelId
-  const destination = route(p, dto.endpointTypes?.[0] ?? p.defaultChatEndpoint ?? chat)
+  const type = dto.endpointTypes?.[0] ?? p.defaultChatEndpoint ?? chat
+  const destination = route(p, type)
   const cfg: ModelConfig = {
-    id: scopedId(routeScope(s, p.id, destination), unique),
+    id: scopedId(routeScope(s, p.id, type, destination), unique),
     name: dto.name?.trim() || base.name,
     model: raw,
     ...destination,
@@ -221,7 +252,7 @@ export function updateModel(s: State, id: string, patch: UpdateModelDto) {
     const target = route(p, type, cfg)
     if (target.protocol !== cfg.protocol || target.endpoint !== checkedAddress(cfg.endpoint)) {
       const previousId = cfg.id
-      cfg.id = scopedId(routeScope(s, p.id, target), uid)
+      cfg.id = scopedId(routeScope(s, p.id, type, target), uid)
       if (s.settings.defaultModel === previousId) s.settings.defaultModel = cfg.id
     }
     Object.assign(cfg, target)

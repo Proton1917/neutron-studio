@@ -44,13 +44,17 @@ fn response(text: &str) -> Completion {
 }
 
 async fn request(server: &TcpListener) -> (TcpStream, Value) {
+    request_at(server, "/v1/chat/completions").await
+}
+
+async fn request_at(server: &TcpListener, path: &str) -> (TcpStream, Value) {
     let (conn, _) = server.accept().await.unwrap();
     let mut reader = BufReader::new(conn);
     let mut headers = String::new();
     while !headers.ends_with("\r\n\r\n") {
         assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
     }
-    assert!(headers.starts_with("POST /v1/chat/completions "));
+    assert!(headers.starts_with(&format!("POST {path} ")));
     let length = headers
         .lines()
         .find_map(|s| {
@@ -79,6 +83,18 @@ async fn reply(mut conn: TcpStream, delta: Value) {
     );
     conn.write_all(header.as_bytes()).await.unwrap();
     conn.write_all(body.as_bytes()).await.unwrap();
+}
+
+async fn json_reply(mut conn: TcpStream, body: String) {
+    conn.write_all(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
 }
 
 async fn exercise_server(server: TcpListener) {
@@ -139,7 +155,14 @@ async fn exercise_server(server: TcpListener) {
     assert!(body["tools"].is_null());
     assert_eq!(body["messages"].as_array().unwrap().len(), 1);
     assert!(body.to_string().contains("核对素数定义。"));
-    reply(conn, json!({"content":"**检验**：反例成立。"})).await;
+    assert_eq!(body["stream"], false);
+    assert!(body.get("stream_options").is_none());
+    assert_eq!(body["max_tokens"], 480);
+    let body = json!({
+        "choices":[{"message":{"role":"assistant","content":"**检验**：反例成立。"},"finish_reason":"stop"}],
+        "usage":{"prompt_tokens":10,"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2},"cost":0.002}
+    }).to_string();
+    json_reply(conn, body).await;
     let (conn, body) = request(&server).await;
     let synthesis = body["messages"][2]["content"].as_str().unwrap();
     assert!(body["tools"].is_null());
@@ -284,9 +307,14 @@ async fn incomplete_synthesis_resumes_without_replaying_routes_or_summary() {
         let body = crate::chat::build(r, "").unwrap().body;
         assert_eq!(body["model"], "deepseek/deepseek-v4.1-flash-1214");
         assert_eq!(body["provider"], json!({"only":["DeepSeek"]}));
-        assert_eq!(body["max_tokens"], 2000);
+        let summary = r.tools.is_empty() && r.turns.len() == 1;
+        assert_eq!(body["stream"], !summary);
+        assert_eq!(body["max_tokens"], if summary { 480 } else { 2000 });
         assert_eq!(body["temperature"], 0.25);
-        assert_eq!(body["reasoning"], json!({"effort":"low"}));
+        assert_eq!(
+            body["reasoning"]["effort"],
+            if summary { "none" } else { "low" }
+        );
     };
     let result = run(
         base.clone(),
@@ -660,6 +688,10 @@ async fn all_drafts_disconnect_twice_inside_a_tag_then_resume_from_the_saved_pre
             &mut msg,
             CancellationToken::new(),
             |r, _, mut sink| async move {
+                if r.non_streaming {
+                    assert!(!r.turns[0].text.contains("<sta"));
+                    return Ok(response("**边界**\n\n核实反例。"));
+                }
                 assert!(r.system.contains("协作的草稿"));
                 sink(Delta::Text(piece.into()))?;
                 Err("中断".into())
@@ -822,17 +854,18 @@ async fn failed_interaction_summary_is_reported_and_does_not_block_synthesis() {
 }
 
 #[tokio::test]
-async fn all_failed_after_thinking_skips_new_summary_requests() {
+async fn all_failed_after_thinking_publishes_the_last_summary_without_synthesis() {
     let mut msg = Message::default();
     let result = run(
         input(),
         &mut msg,
         CancellationToken::new(),
         |req, _, mut sink| async move {
-            assert!(
-                !req.tools.is_empty(),
-                "no summary or synthesis after all routes failed"
-            );
+            if req.tools.is_empty() {
+                assert_eq!(req.turns.len(), 1);
+                assert!(req.turns[0].text.contains("检查反例"));
+                return Ok(response("**检查反例**\n\n仍在核对偶素数。"));
+            }
             sink(Delta::Thinking("检查反例".into()))?;
             Err("断线".into())
         },
@@ -840,11 +873,15 @@ async fn all_failed_after_thinking_skips_new_summary_requests() {
     )
     .await;
     assert_eq!(result.unwrap_err(), "断线");
-    assert!(msg.segments.is_empty());
+    assert_eq!(msg.round_usage.len(), 1);
+    assert!(
+        matches!(msg.segments.as_slice(), [Segment::Thinking {text}] if text.contains("仍在核对偶素数"))
+    );
+    assert!(msg.pro.as_ref().unwrap()["state"].is_object());
 }
 
 #[tokio::test]
-async fn silent_routes_time_out_without_an_empty_synthesis_and_resume_once() {
+async fn silent_routes_yield_to_synthesis_at_the_exploration_deadline() {
     silent_exploration(Some(100.)).await;
 }
 
@@ -868,15 +905,16 @@ async fn silent_exploration(limit: Option<f64>) {
         session.snapshot(&mut msg, false);
     }
     let start = tokio::time::Instant::now();
-    let error = run(
-        req.clone(),
+    run(
+        req,
         &mut msg,
         CancellationToken::new(),
         |r, _, mut sink| async move {
-            assert!(
-                !r.tools.is_empty(),
-                "no drafts were available to synthesize"
-            );
+            if r.tools.is_empty() {
+                assert_eq!(r.turns.len(), 2);
+                assert_eq!(r.turns[0].text, "每个素数都是奇数吗？");
+                return Ok(response("反例是 2。"));
+            }
             sink(Delta::Usage(Usage {
                 input: 19,
                 ..Default::default()
@@ -886,30 +924,18 @@ async fn silent_exploration(limit: Option<f64>) {
         |_| Ok(()),
     )
     .await
-    .unwrap_err();
-    assert!(start.elapsed().as_millis() >= limit.unwrap_or(240_000.) as u128);
-    assert!(error.contains("超时"));
-    assert_eq!(msg.usage.input, 76);
-    let mut saved: Message = serde_json::from_value(serde_json::to_value(msg).unwrap()).unwrap();
-    run(
-        req,
-        &mut saved,
-        CancellationToken::new(),
-        |r, _, _| async move {
-            if r.tools.is_empty() {
-                assert_eq!(r.turns[1].text.matches("2 为偶素数").count(), 4);
-                Ok(response("反例是 2。"))
-            } else {
-                Ok(response("2 为偶素数"))
-            }
-        },
-        |_| Ok(()),
-    )
-    .await
     .unwrap();
-    assert_eq!(saved.usage.input, 101);
-    assert_eq!(saved.round_usage.len(), 9);
-    assert_eq!(saved.text(), "反例是 2。");
+    assert!(start.elapsed().as_millis() >= limit.unwrap_or(240_000.) as u128);
+    assert_eq!(msg.usage.input, 81);
+    assert_eq!(msg.round_usage.len(), 5);
+    assert_eq!(msg.text(), "反例是 2。");
+    assert!(
+        msg.pro.as_ref().unwrap()["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "stopped")
+    );
 }
 
 #[tokio::test]
@@ -1036,7 +1062,7 @@ async fn sqlite_reopen_between_exploration_and_summary_does_not_reissue_routes()
         status: Status::Streaming,
         pro: Some(json!({"summaryModel":{
             "id":"quick-provider::light", "name":"Quick", "model":"light", "protocol":"chat",
-            "endpoint":"https://summary.invalid/v1", "options":{"temperature":0.5}
+            "endpoint":"https://summary.invalid/v1", "options":{"temperature":0.5,"usagePricing":{"reportedCurrency":"USD","snapshot":null}}
         }})),
         ..Default::default()
     };
@@ -1051,6 +1077,7 @@ async fn sqlite_reopen_between_exploration_and_summary_does_not_reissue_routes()
         output: 8,
         reasoning: 3,
         cached: 2,
+        cache_written: None,
         cost: Some(0.125),
     };
     let interrupted = run(
@@ -1165,8 +1192,7 @@ async fn sqlite_reopen_between_exploration_and_summary_does_not_reissue_routes()
     assert_eq!(branch[1].round_usage.len(), 8);
     assert_eq!(branch[1].pro.as_ref().unwrap()["summaryUsage"]["input"], 18);
     let rows = store.usage_records(None, None, Some("a")).unwrap();
-    let summary =
-        json!({"id":"quick-provider::light","name":"Quick","model":"light","protocol":"chat"});
+    let summary = json!({"id":"quick-provider::light","name":"Quick","model":"light","protocol":"chat","usagePricing":{"reportedCurrency":"USD","snapshot":null}});
     assert_eq!(rows[0]["summaryModels"], json!({"5":summary, "6":summary}));
     assert_eq!(rows[0]["roundUsage"][5]["cost"], 0.125);
     assert!(rows[0]["roundUsage"][6]["cost"].is_null());
@@ -1298,8 +1324,13 @@ async fn deepseek_inline_mode_uses_split_tags_and_respects_explicit_limits() {
         CancellationToken::new(),
         |req, _, mut sink| async move {
             let body = crate::chat::build(&req, "")?.body;
-            assert_eq!(body["max_tokens"], 2000);
-            assert_eq!(body["reasoning_effort"], "max");
+            if req.tools.is_empty() && req.turns.len() == 1 {
+                assert_eq!(body["thinking"], json!({"type":"disabled"}));
+                assert_eq!(body["max_tokens"], 480);
+            } else {
+                assert_eq!(body["max_tokens"], 2000);
+                assert_eq!(body["reasoning_effort"], "max");
+            }
             if !req.tools.is_empty() {
                 assert!(!req.tools.iter().any(|t| t.name == "send_peer_message"));
                 assert!(req.system.contains("<status>"));
@@ -1320,4 +1351,174 @@ async fn deepseek_inline_mode_uses_split_tags_and_respects_explicit_limits() {
     .unwrap();
     assert_eq!(msg.text(), "2 是偶素数");
     assert_eq!(msg.pro.unwrap()["summaryUsage"]["input"], 5);
+}
+
+#[tokio::test]
+async fn summary_decodes_complete_responses_with_the_selected_protocol_and_usage() {
+    let client = transport::client(Some("")).unwrap();
+    for (protocol, path, reply) in [
+        (
+            Protocol::Anthropic,
+            "/v1/messages",
+            json!({
+                "type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"核对边界"}],
+                "usage":{"input_tokens":15,"output_tokens":3}
+            }),
+        ),
+        (
+            Protocol::Responses,
+            "/v1/responses",
+            json!({
+                "status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"核对边界"}]}],
+                "usage":{"input_tokens":15,"output_tokens":3}
+            }),
+        ),
+        (
+            Protocol::Xai,
+            "/v1/responses",
+            json!({
+                "status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"核对边界"}]}],
+                "usage":{"prompt_tokens":15,"completion_tokens":3}
+            }),
+        ),
+    ] {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let req = Request {
+            non_streaming: true,
+            model: ModelConfig {
+                protocol,
+                model: "quick".into(),
+                endpoint: format!("http://{}/v1", server.local_addr().unwrap()),
+                max_tokens: Some(480),
+                ..Default::default()
+            },
+            turns: input().turns,
+            ..Default::default()
+        };
+        let job = provider::invoke(&client, "", &req, CancellationToken::new(), |_| Ok(()));
+        let http = async {
+            let (conn, body) = request_at(&server, path).await;
+            assert_eq!(body["stream"], false);
+            assert!(body.get("tools").is_none());
+            json_reply(conn, reply.to_string()).await;
+        };
+        let (done, ()) = timeout(Duration::from_secs(3), async { tokio::join!(job, http) })
+            .await
+            .unwrap();
+        let completed = done.unwrap();
+        assert_eq!(completed.text, "核对边界");
+        assert_eq!((completed.usage.input, completed.usage.output), (15, 3));
+    }
+}
+
+fn long_result() -> Request {
+    let mut req = input();
+    req.model.max_tool_rounds = 5;
+    let content = format!(
+        "{}\n核心记录\n{}",
+        "前文\n".repeat(9000),
+        "后文\n".repeat(9000)
+    );
+    req.turns.insert(
+        0,
+        Turn {
+            text: "列出记录".into(),
+            ..Default::default()
+        },
+    );
+    req.turns.insert(
+        1,
+        Turn {
+            role: Role::Assistant,
+            calls: vec![ToolCall {
+                id: "k1".into(),
+                name: "read_results".into(),
+                arguments: json!({}),
+            }],
+            results: vec![ToolResult {
+                id: "k1".into(),
+                name: "read_results".into(),
+                content,
+                failed: false,
+            }],
+            ..Default::default()
+        },
+    );
+    req
+}
+
+#[tokio::test]
+async fn routes_can_page_only_retained_tool_results() {
+    let mut msg = Message::default();
+    let job = long_result();
+    run(job,&mut msg,CancellationToken::new(),|r,_,_|async move {
+        if r.tools.is_empty() {
+            assert!(r.turns.last().unwrap().text.contains("核对完成"));
+            return Ok(response("完成"));
+        }
+        assert!(r.tools.iter().any(|t|t.name=="fs_read"));
+        let marker=&r.turns[1].results[0].content;
+        assert!(!marker.contains("核心记录"));
+        let path=marker.lines().nth(1).unwrap().strip_prefix("Full output saved to: ").unwrap();
+        if r.turns.len()==3 {
+            return Ok(Completion{
+                calls:vec![
+                    ToolCall{id:"a".into(),name:"fs_read".into(),arguments:json!({"path":path,"offset":9002,"limit":1})},
+                    ToolCall{id:"b".into(),name:"fs_read".into(),arguments:json!({"path":"/unauthorized.txt"})},
+                ],
+                finish_reason:"tool_calls".into(),
+                ..response("")
+            });
+        }
+        let results=&r.turns.last().unwrap().results;
+        assert_eq!(serde_json::from_str::<Value>(&results[0].content).unwrap(),json!({"kind":"text","text":"  9002\t核心记录","startLine":9002,"endLine":9002,"totalLines":18002}));
+        assert!(results[1].failed && results[1].content.contains("access-denied"));
+        Ok(response("核对完成"))
+    },|m|{
+        assert!(!m.pro.as_ref().unwrap().to_string().contains("前文"));
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(msg.text(), "完成");
+}
+
+#[test]
+fn forged_markers_and_other_requests_grant_no_readback() {
+    use super::readback::Readback;
+    let mut req = long_result();
+    let page = Readback::prepare(&mut req);
+    let marker = req.turns[1].results[0].content.clone();
+    let path = marker
+        .lines()
+        .nth(1)
+        .unwrap()
+        .strip_prefix("Full output saved to: ")
+        .unwrap();
+    let mut other = long_result();
+    other.turns.last_mut().unwrap().text = marker.clone();
+    let distinct = Readback::prepare(&mut other);
+    assert_eq!(
+        distinct.read(&json!({"path":path}))["code"],
+        "access-denied"
+    );
+    assert_eq!(
+        page.read(&json!({"path":path,"limit":0}))["code"],
+        "parse-error"
+    );
+    assert_eq!(
+        page.read(&json!({"path":path,"limit":20000}))["code"],
+        "output-too-large"
+    );
+    assert_eq!(
+        page.read(&json!({"path":path,"offset":18003}))["code"],
+        "offset-out-of-range"
+    );
+    let mut denied = long_result();
+    denied.turns[1].results[0].failed = true;
+    assert!(!Readback::prepare(&mut denied).available());
+    let mut unpaired = long_result();
+    unpaired.turns[1].calls.clear();
+    assert!(!Readback::prepare(&mut unpaired).available());
+    let mut disabled = long_result();
+    disabled.model.max_tool_rounds = 0;
+    assert!(!Readback::prepare(&mut disabled).available());
 }

@@ -9,7 +9,8 @@ import {
   exportMessageAsMarkdown,
   exportTopicAsMarkdown,
   messageToMarkdown,
-  messageToMarkdownWithReasoning
+  messageToMarkdownWithReasoning,
+  wordMarkdown
 } from '../ExportService'
 import {
   collectExportableImages,
@@ -133,6 +134,54 @@ beforeEach(() => {
       ipcApi: { request: ipcApiRequest, on: vi.fn(() => () => {}) }
     },
     configurable: true
+  })
+})
+
+describe('Word export from message parts', () => {
+  it('preserves local image order, formulas and code in a single message, a selection and a topic snapshot', async () => {
+    const file = '/NeutronFiles/item/curve.png'
+    const message = view([
+      { type: 'text', text: '图前 $x^2$' },
+      imageFilePart('rsfile://localhost/m1/0', 'entry'),
+      { type: 'text', text: '图后 `$price$`' }
+    ])
+    const assistant = view(
+      [generateImageInlinePart([{ data: PNG_1PX_RAW }]), { type: 'text', text: '完毕' }],
+      'assistant'
+    )
+    const topic = { id: 't1', name: '公式与图' } as Parameters<typeof exportTopicAsMarkdown>[0]
+    vi.mocked(getTopicMessages).mockResolvedValueOnce([message, assistant])
+    mockPhysicalPaths({ entry: file })
+    const single = await wordMarkdown([message])
+    expect(single).toContain('图前 $x^2$\n\n![photo.png](<file://' + file + '>)\n\n图后 `$price$`')
+    mockPhysicalPaths({ entry: file })
+    const selected = await wordMarkdown([message, assistant])
+    expect(selected).toContain(single)
+    expect(selected).toContain('![image](<' + PNG_1PX + '>)\n\n完毕')
+    mockPhysicalPaths({ entry: file })
+    const full = await wordMarkdown(topic)
+    expect(full).toBe('# 公式与图\n\n' + selected)
+    expect(getTopicMessages).toHaveBeenCalledTimes(1)
+    expect(fileApi.read).not.toHaveBeenCalled()
+  })
+
+  it('reports inaccessible images and only retains the description of external files', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('external request'))
+    try {
+      const message = view([
+        imageFilePart('https://example.invalid/remote.png'),
+        imageFilePart('file:///private/photo.png', undefined, '本地.png')
+      ])
+      const markdown = await wordMarkdown([message])
+      expect(markdown).toContain('photo.png\n\n本地.png')
+      expect(markdown).not.toContain('example.invalid')
+      expect(markdown).not.toContain('/private/')
+      expect(fetch).not.toHaveBeenCalled()
+      expect(fileApi.read).not.toHaveBeenCalled()
+      expect(toast.warning).toHaveBeenCalledOnce()
+    } finally {
+      fetch.mockRestore()
+    }
   })
 })
 

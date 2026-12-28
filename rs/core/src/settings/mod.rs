@@ -1,4 +1,9 @@
+mod headers;
 pub(crate) mod keychain;
+pub use headers::{
+    HeaderPatch, ProviderAuth, provider_auth, provider_headers, reveal_provider_key,
+    update_provider_headers,
+};
 
 use crate::model::{ModelConfig, Protocol};
 use base64::{Engine, engine::general_purpose::STANDARD};

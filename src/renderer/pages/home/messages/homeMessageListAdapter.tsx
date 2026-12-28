@@ -50,6 +50,7 @@ import { formatErrorMessageWithPrefix, isAbortError } from '@renderer/utils/erro
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
 import { translateText } from '@renderer/utils/translate'
 import type { TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { CherryUIMessage } from '@shared/data/types/message'
@@ -676,13 +677,22 @@ export function useHomeMessageListProviderValue({
     [requireChatWrite]
   )
 
+  const [regeneratedSource, setRegeneratedSource] = useState<string>()
   const getMessageSiblings = useCallback(
     (messageId: string) => {
       const group = siblingsContext?.siblingsMap[messageId]
       if (!group || group.length < 2) return null
 
       const activeIndex = group.findIndex((message) => message.id === messageId)
+      // Only same-model alternatives reach the assistant pager. A newly regenerated group also exposes fold tabs.
+      const showTabs =
+        regeneratedSource &&
+        group[0].role === 'assistant' &&
+        (group[0].parentId === regeneratedSource || group.some((message) => message.id === regeneratedSource))
       return {
+        regeneratedReplies: showTabs
+          ? group.map((message) => toMessageListItem(sharedMessageToUIMessage(message), { topicId }))
+          : undefined,
         group: group.map((message) => ({
           id: message.id,
           preview: getComposerTextFromParts(message.data.parts ?? [])
@@ -692,7 +702,7 @@ export function useHomeMessageListProviderValue({
         activeIndex: activeIndex >= 0 ? activeIndex : 0
       }
     },
-    [siblingsContext]
+    [regeneratedSource, siblingsContext, topicId]
   )
 
   const editMessage = useCallback<NonNullable<MessageListActions['editMessage']>>(
@@ -758,16 +768,15 @@ export function useHomeMessageListProviderValue({
     [deleteMessageGroup, t]
   )
 
-  const regenerateMessage = useCallback<NonNullable<MessageListActions['regenerateMessage']>>(
-    (messageId) => requireChatWrite('regenerateMessage').regenerate(messageId),
+  const regenerateMessage = useCallback(
+    async (messageId: string, modelId?: UniqueModelId) => {
+      await requireChatWrite('regenerateMessage').regenerate(messageId, modelId ? { modelId } : undefined)
+      setRegeneratedSource(messageId)
+    },
     [requireChatWrite]
   )
 
-  const regenerateMessageUsingModel = useCallback(
-    (messageId: string, modelId: UniqueModelId) =>
-      requireChatWrite('regenerateMessageUsingModel').regenerate(messageId, { modelId }),
-    [requireChatWrite]
-  )
+  const regenerateMessageUsingModel = regenerateMessage
 
   const renderRegenerateModelPicker = useCallback<NonNullable<MessageListActions['renderRegenerateModelPicker']>>(
     ({ message, messageParts, trigger, onOpenChange }) => {

@@ -169,6 +169,8 @@ class Protocols(Live):
             require(markers[-1].removeprefix("=~") in (answer["error"] or ""), "界面与保存的异常原因不符")
         receipts = [dict(e["usage"], cost=None) for e in (events[-1:] if more else events) if "usage" in e]
         total = {k: sum(u[k] for u in receipts) for k in ("input", "output", "cached", "reasoning")}
+        if any("cacheWritten" in u for u in receipts):
+            total["cacheWritten"] = sum(u.get("cacheWritten", 0) for u in receipts)
         require(answer["roundUsage"] == receipts and answer["usage"] == dict(total, cost=None),
                 f"分轮或合计用量不符 {answer['roundUsage']}")
         if receipts:

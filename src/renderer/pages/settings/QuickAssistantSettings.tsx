@@ -39,12 +39,10 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
-import { rsUnavailable } from '@renderer/utils/rsAvailability'
 import { cn } from '@renderer/utils/style'
 import type { Model } from '@shared/data/types/model'
 
 const QuickAssistantSettings: FC = () => {
-  const clipboardNotice = rsUnavailable('clipboard')
   const [enableQuickAssistant, setEnableQuickAssistant] = usePreference('feature.quick_assistant.enabled')
   const [readClipboardAtStartup, setReadClipboardAtStartup] = usePreference(
     'feature.quick_assistant.read_clipboard_at_startup'
@@ -116,13 +114,7 @@ const QuickAssistantSettings: FC = () => {
             <SettingDivider />
             <SettingRow>
               <SettingRowTitle>{t('settings.quickAssistant.read_clipboard_at_startup')}</SettingRowTitle>
-              {clipboardNotice ? (
-                <span role="status" className="text-xs text-muted-foreground">
-                  {clipboardNotice}
-                </span>
-              ) : (
-                <Switch checked={readClipboardAtStartup} onCheckedChange={handleClickReadClipboardAtStartup} />
-              )}
+              <Switch checked={readClipboardAtStartup} onCheckedChange={handleClickReadClipboardAtStartup} />
             </SettingRow>
           </>
         )}

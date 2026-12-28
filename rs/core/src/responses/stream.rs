@@ -35,6 +35,7 @@ fn usage(u: &Value) -> Usage {
         reasoning: u["output_tokens_details"]["reasoning_tokens"]
             .as_u64()
             .unwrap_or_default(),
+        cache_written: None,
         cost: u["cost"].as_f64(),
     }
 }
@@ -249,12 +250,25 @@ impl Decoder {
 
     pub fn push(&mut self, frame: SseFrame) -> Result<Vec<Delta>, String> {
         let data = frame.data.trim();
-        let mut out = vec![];
         if self.is_terminal() || data == "[DONE]" || data.is_empty() {
-            return Ok(out);
+            return Ok(Vec::new());
         }
         let e: Value = serde_json::from_str(data).map_err(|_| "Responses 流中包含无效 JSON")?;
-        let event = e["type"].as_str().or(frame.event.as_deref()).unwrap_or("");
+        self.read_event(&e, frame.event.as_deref())
+    }
+
+    pub(crate) fn load_message(&mut self, body: Value) -> Result<Vec<Delta>, String> {
+        let event = match body["status"].as_str() {
+            Some("completed") => "response.completed",
+            Some("incomplete") => "response.incomplete",
+            _ => "response.failed",
+        };
+        self.read_event(&serde_json::json!({"response":body}), Some(event))
+    }
+
+    fn read_event(&mut self, e: &Value, name: Option<&str>) -> Result<Vec<Delta>, String> {
+        let mut out = Vec::new();
+        let event = e["type"].as_str().or(name).unwrap_or("");
         let r = &e["response"];
         let cancelled = event == "response.cancelled" || r["status"] == "cancelled";
         let raw_usage = [&r["usage"], &e["usage"]]
@@ -263,7 +277,7 @@ impl Decoder {
         let receipt = || raw_usage.map(self.read_usage);
         if cancelled
             || matches!(event, "response.failed" | "error" | "response.error")
-            || frame.event.as_deref() == Some("error")
+            || name == Some("error")
             || r["status"] == "failed"
             || !r["error"].is_null()
             || !e["error"].is_null()
@@ -273,10 +287,10 @@ impl Decoder {
                 return Err("供应商已取消 Responses 请求".into());
             }
             // Providers may echo the Authorization header in an error message.
-            let error = [&r["error"], &e["error"], &e]
+            let error = [&r["error"], &e["error"], e]
                 .into_iter()
                 .find(|v| !v.is_null())
-                .unwrap_or(&e);
+                .unwrap_or(e);
             let detail = match error["code"].as_str() {
                 Some("context_length_exceeded") => "输入超出上下文上限，请缩短对话或调低输出上限",
                 Some("invalid_api_key") => "API 密钥无效，请检查当前供应商的密钥",

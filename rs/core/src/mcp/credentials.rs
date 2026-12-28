@@ -10,7 +10,7 @@ use uuid::Uuid;
 const INVALID: &str = "MCP 连接配置已变化，请重新填写请求头或环境变量。";
 pub type Values = BTreeMap<String, String>;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fields {
     pub revision: String,
     pub names: Vec<String>,
@@ -59,7 +59,7 @@ fn validate(endpoint: &Endpoint, values: &Values) -> Result<(), String> {
         return Err(INVALID.into());
     }
     match endpoint {
-        Endpoint::Http { url } => {
+        Endpoint::Http { url } | Endpoint::Sse { url } => {
             let url = reqwest::Url::parse(url).map_err(|_| INVALID)?;
             if url.scheme() != "https"
                 && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
@@ -257,6 +257,7 @@ mod tests {
             .is_err()
         );
         let endpoint = Endpoint::Stdio {
+            registry_url: None,
             command: "example".into(),
             args: vec![],
         };

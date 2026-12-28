@@ -889,6 +889,7 @@ fn branch_copy_is_an_independent_snapshot_without_a_live_job_or_duplicate_usage(
             model: "light".into(),
             name: "Quick".into(),
             protocol: crate::model::Protocol::Chat,
+            usage_pricing: None,
         },
     );
     a.attempt_id = "original".into();

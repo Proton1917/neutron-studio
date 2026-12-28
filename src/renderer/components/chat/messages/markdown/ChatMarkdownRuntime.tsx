@@ -1,5 +1,5 @@
 import { isEmpty } from 'es-toolkit/compat'
-import { type FC, useCallback, useMemo } from 'react'
+import { type FC, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Pluggable } from 'unified'
 
@@ -8,6 +8,7 @@ import {
   useOptionalMessageRenderConfig
 } from '@renderer/components/chat/messages/MessageListProvider'
 import { AppMarkdown, MarkdownHostProvider } from '@renderer/components/markdown'
+import { getCachedMessageUiState, updateCachedMessageUiState } from '@renderer/services/messageUiStateCache'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import { removeSvgEmptyLines } from '@renderer/utils/formats'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
@@ -15,6 +16,7 @@ import { isWin } from '@renderer/utils/platform'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { toFileUrl } from '@shared/utils/file'
 
+import { useMessagePartsScopeId } from '../blocks/MessagePartsContext'
 import type { ChatMarkdownProps } from './ChatMarkdown'
 import { ChatMarkdownRenderProvider } from './ChatMarkdownRenderContext'
 import { CHAT_MARKDOWN_COMPONENTS } from './ChatMarkdownRenderers'
@@ -38,6 +40,13 @@ const ChatMarkdownRuntime: FC<ChatMarkdownProps> = ({
   const { mathEnableSingleDollar } = useOptionalMessageRenderConfig()
   const actions = useOptionalMessageListActions()
   const isStreaming = block.status === 'streaming'
+  const messageId = useMessagePartsScopeId()
+  // A stopped answer can remount as history when the live projection is retired.
+  useEffect(() => {
+    if (messageId && isStreaming) updateCachedMessageUiState(messageId, { streamedInWindow: true })
+  }, [messageId, isStreaming])
+  const recoveredPause =
+    block.status === 'paused' && (!messageId || !getCachedMessageUiState(messageId).streamedInWindow)
   const content =
     block.status === 'paused' && isEmpty(block.content) ? t('message.chat.completion.paused') : block.content
   const transformSource = useCallback(
@@ -133,7 +142,7 @@ const ChatMarkdownRuntime: FC<ChatMarkdownProps> = ({
         <AppMarkdown
           id={block.id}
           isStreaming={isStreaming}
-          isInterrupted={block.status === 'paused' || block.status === 'error'}
+          isInterrupted={block.status === 'error' || recoveredPause}
           singleDollarMath={mathEnableSingleDollar}
           components={mergedComponents}
           remarkPlugins={remarkPlugins}

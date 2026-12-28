@@ -72,7 +72,13 @@ export function CommandProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const handleMenu = (event: Event) => {
       const command: unknown = (event as CustomEvent).detail
-      if (command !== 'app.search' && command !== 'app.sidebar.toggle' && command !== 'topic.create') return
+      if (
+        command !== 'app.search' &&
+        command !== 'app.sidebar.toggle' &&
+        command !== 'topic.create' &&
+        command !== 'topic.rename'
+      )
+        return
       // A native menu command follows the focused scope even if the user remapped its keys.
       const scope = host.registry.resolve(event as KeyboardEvent, host.rootScope)
       const entry = findScopeHandler(scope, command)

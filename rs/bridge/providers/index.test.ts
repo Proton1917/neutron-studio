@@ -27,6 +27,7 @@ import {
 const backend = vi.hoisted(() => ({
   settings: { defaultModel: 'router-flash', models: [] as ModelConfig[], proxy: null as string | null },
   records: null as unknown,
+  headers: new Map<string, Record<string, string>>(),
   entries: new Map<string, unknown[]>(),
   writes: [] as unknown[]
 }))
@@ -44,6 +45,17 @@ vi.mock('@tauri-apps/api/core', () => ({
     if (name === 'patch_records') {
       backend.writes.push(args)
       backend.records = copyForIpc(args.updates.metadata)
+      return
+    }
+    if (name === 'update_provider_headers' || name === 'provider_headers') {
+      const target = [args.model.id.split('/')[1], args.model.protocol, args.model.endpoint].join('/')
+      const current = backend.headers.get(target) ?? {}
+      if (name === 'provider_headers') return copyForIpc(current)
+      for (const [key, value] of Object.entries(args.patch as Record<string, string | null>)) {
+        if (value === null) delete current[key]
+        else current[key] = value
+      }
+      backend.headers.set(target, current)
       return
     }
     if (name === 'update_provider_keys' || name === 'provider_keys') {
@@ -100,6 +112,7 @@ const base: ModelConfig = {
 beforeEach(async () => {
   backend.records = null
   backend.entries.clear()
+  backend.headers.clear()
   backend.writes = []
   backend.settings = {
     defaultModel: base.id,
@@ -245,7 +258,7 @@ test('批量更新中途失败不提交，拒绝明文凭据、跨供应商同�
   expect((await getModel(uid)).name).toBe(base.name)
   for (const patch of [
     { endpointConfigs: { [endpoint]: { baseUrl: 'https://host.invalid/?token=private-input' } } },
-    { providerSettings: { extraHeaders: { Authorization: 'private-input' } } }
+    { providerSettings: { extraHeaders: { Authorization: ['private-input'] } } }
   ]) {
     const failure = await request('PATCH', '/providers/openrouter', patch)
     expect(failure.status).toBe(400)
@@ -462,4 +475,48 @@ test('OpenRouter 次要端点的相同模型请求保持同一凭据范围，重
   expect(await getModelConfig('openrouter::primary')).toMatchObject({ id: 'openrouter::primary', endpoint: router })
   expect((await request('PATCH', '/models/' + uid, { endpointTypes: [endpoint] })).status).toBe(200)
   expect(await getModelConfig(uid)).toMatchObject({ id: uid, endpoint: router })
+})
+
+test('切换已配置的首选端点时分别取回密钥与请求头，更换地址时不继承', async () => {
+  const alternate = 'openai-responses'
+  const id = 'split'
+  const path = '/providers/' + id
+  const a = 'https://one.invalid/v1'
+  const b = 'https://two.invalid/v1'
+  const { credentials } = await import('./state')
+  const first = await request('POST', '/providers', {
+    providerId: id,
+    name: '独立端点',
+    defaultChatEndpoint: endpoint,
+    endpointConfigs: { [endpoint]: { baseUrl: a }, [alternate]: { baseUrl: b } },
+    apiKeys: [{ id: 'first', key: 'isolated-one', isEnabled: true }],
+    providerSettings: { extraHeaders: { 'X-Route': 'isolated-a' } }
+  })
+  expect(first.status).toBe(201)
+  expect(JSON.stringify(first)).not.toContain('isolated-')
+  await request('POST', '/models', [
+    { providerId: id, modelId: 'a', endpointTypes: [endpoint] },
+    { providerId: id, modelId: 'b', endpointTypes: [alternate] }
+  ])
+  const model = await getModelConfig('split::a')
+  const switchTo = (defaultChatEndpoint: string) => request('PATCH', path, { defaultChatEndpoint })
+  expect((await switchTo(alternate)).status).toBe(200)
+  expect(await credentials.headers(id, true)).toEqual({})
+  expect((await request('GET', path + '/api-keys')).data).toEqual({ keys: [] })
+  await request('PUT', path + '/api-keys', { keys: [{ id: 'second', key: 'isolated-two', isEnabled: true }] })
+  await request('PATCH', path, { providerSettings: { extraHeaders: { 'X-Route': 'isolated-b' } } })
+  await open()
+  expect((await switchTo(endpoint)).status).toBe(200)
+  expect(await getModelConfig('split::a')).toEqual(model)
+  expect((await request('GET', path + '/api-keys')).data).toMatchObject({ keys: [{ id: 'first' }] })
+  expect(await credentials.headers(id, true)).toEqual({ 'X-Route': 'isolated-a' })
+  await switchTo(alternate)
+  expect(await credentials.headers(id, true)).toEqual({ 'X-Route': 'isolated-b' })
+  for (const baseUrl of ['https://changed.invalid/v1', b]) {
+    await request('PATCH', path, { endpointConfigs: { [endpoint]: { baseUrl: a }, [alternate]: { baseUrl } } })
+    await open()
+    expect(await credentials.headers(id, true)).toEqual({})
+    expect((await request('GET', path + '/api-keys')).data).toEqual({ keys: [] })
+  }
+  expect(JSON.stringify(backend.writes)).not.toContain('isolated-')
 })

@@ -264,13 +264,16 @@ test('布局和上次选中话题可重开，临时话题、历史及已过期�
   })
 })
 
-test('快捷助手不自动读取剪贴板，忽略已有的启用值且不能通过批量设置重新启用', async () => {
+test('快捷助手剪贴板默认关闭，用户主动开启后重开保留，关闭后不再读取', async () => {
   const key = 'feature.quick_assistant.read_clipboard_at_startup'
-  profile.records.preferences = { [key]: true }
   await open()
-  expect((await window.api.preference.getAll())[key]).toBe(false)
-  await expect(window.api.preference.setMultiple({ [key]: true })).rejects.toThrow('剪贴板')
   expect(await window.api.preference.get(key)).toBe(false)
+  await window.api.preference.set(key, true)
+  window.dispatchEvent(new Event('pagehide'))
+  await open()
+  expect(await window.api.preference.get(key)).toBe(true)
+  await window.api.preference.set(key, false)
+  expect(profile.records.preferences[key]).toBe(false)
 })
 
 test('助手推荐的隐藏选择跨非持久化窗口恢复', async () => {

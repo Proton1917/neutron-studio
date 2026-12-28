@@ -11,6 +11,8 @@ use super::{
     RoutePhase, TurnStage,
 };
 
+const MAX_ROUTE_ROUNDS: u32 = 8;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Job {
     Route(RouteId, u32, u32),
@@ -20,6 +22,8 @@ pub(super) enum Job {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Session {
+    #[serde(skip)]
+    pub readback: super::readback::Readback,
     pub coord: ProCoordinator,
     pub elapsed: f64,
     system: String,
@@ -126,6 +130,7 @@ impl Session {
             ..Default::default()
         });
         Ok(Self {
+            readback: Default::default(),
             system: coord.shared_system_prompt(),
             coord,
             elapsed: 0.,
@@ -228,6 +233,9 @@ impl Session {
                     format!("{}\n\n{}", base.system, self.system)
                 };
                 req.tools = self.coord.tools();
+                if self.readback.available() && route.round + 1 < MAX_ROUTE_ROUNDS {
+                    req.tools.push(super::readback::Readback::tool());
+                }
                 req.turns.clone_from(&base.turns);
                 req.turns.extend_from_slice(&route.history);
             }
@@ -237,14 +245,15 @@ impl Session {
                     req.model = serde_json::from_value::<Option<ModelConfig>>(target.clone())
                         .map_err(|_| "无法读取摘要模型")?
                         .ok_or("未设置可用的摘要模型")?;
-                    req.model.max_tokens = Some(req.model.max_tokens.unwrap_or(480).min(480));
-                    if req.model.effort.is_some() || req.model.protocol == Protocol::DeepSeek {
-                        req.model.effort = Some("none".into());
-                    }
-                    req.model.tools = false;
-                    req.model.max_tool_rounds = 0;
-                    req.model.retries = 0;
                 }
+                req.non_streaming = true;
+                req.model.max_tokens = Some(req.model.max_tokens.unwrap_or(480).min(480));
+                if req.model.effort.is_some() || req.model.protocol == Protocol::DeepSeek {
+                    req.model.effort = Some("none".into());
+                }
+                req.model.tools = false;
+                req.model.max_tool_rounds = 0;
+                req.model.retries = 0;
                 req.turns.push(question(self.summary_prompt.clone()));
             }
             Job::Synthesis => {
@@ -329,7 +338,7 @@ impl Session {
                 output_tokens: usage.output,
                 reasoning_tokens: usage.reasoning,
                 cache_read_input_tokens: usage.cached,
-                cache_creation_input_tokens: 0,
+                cache_creation_input_tokens: usage.cache_written.unwrap_or_default(),
             },
         );
     }
@@ -359,6 +368,16 @@ impl Session {
         let mut results = Vec::new();
         let label = id.as_str();
         for call in &result.calls {
+            if call.name == "fs_read" && self.readback.available() && round + 1 < MAX_ROUTE_ROUNDS {
+                let page = self.readback.read(&call.arguments);
+                results.push(ToolResult {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    failed: page["kind"] == "error",
+                    content: page.to_string(),
+                });
+                continue;
+            }
             let (content, ok) =
                 self.coord
                     .internal_call(label, step, call, self.elapsed, &mut actions)?;
@@ -388,7 +407,7 @@ impl Session {
             results,
             ..Default::default()
         });
-        if has_tools && !accepted && round + 1 < 8 {
+        if has_tools && !accepted && round + 1 < MAX_ROUTE_ROUNDS {
             route.round += 1;
             let actions = self.coord.poll_next_actions(self.elapsed);
             self.actions(actions)?;
@@ -440,7 +459,7 @@ impl Session {
                 self.summary_prompt.clear();
                 let raw = result
                     .ok()
-                    .filter(|v| !v.truncated)
+                    .filter(|v| !v.truncated && v.calls.is_empty())
                     .map(|v| v.text)
                     .unwrap_or_default();
                 let summary = self.coord.complete_summary(seq, raw, self.elapsed);

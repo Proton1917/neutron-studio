@@ -1,5 +1,7 @@
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+export const MISSING_ATTACHMENT_NOTICE = '未能导入旧版附件：'
+
 const HIDDEN_PART_TYPES = new Set([
   'step-start',
   'source-url',

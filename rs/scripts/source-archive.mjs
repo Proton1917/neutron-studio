@@ -125,6 +125,7 @@ const files = [
   'rs/src-tauri/Cargo.toml',
   'rs/src-tauri/build.rs',
   'rs/src-tauri/tauri.conf.json',
+  'rs/src-tauri/Info.plist',
   'rs/tests/compare/fixtures/03.pdf',
   'rs/tests/macos/renderer/fixtures/combined.ax',
   'rs/tests/macos/renderer/fixtures/model.ax',

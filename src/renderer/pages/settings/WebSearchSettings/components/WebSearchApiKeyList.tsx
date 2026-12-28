@@ -28,6 +28,7 @@ interface WebSearchApiKeyItemProps {
 
 const WebSearchApiKeyItem: FC<WebSearchApiKeyItemProps> = ({ item, onUpdate, onRemove }) => {
   const { t } = useTranslation()
+  const keychainOnly = '__TAURI_INTERNALS__' in window && item.key.startsWith('RS-WEB-KEY-')
   const [isEditing, setIsEditing] = useState(item.isNew || !item.key.trim())
   const [editValue, setEditValue] = useState(item.key)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -128,24 +129,30 @@ const WebSearchApiKeyItem: FC<WebSearchApiKeyItemProps> = ({ item, onUpdate, onR
         </>
       ) : (
         <>
-          <Tooltip content={t('common.copy')} delay={500}>
-            <button
-              type="button"
-              className="min-w-0 cursor-help truncate text-left text-xs leading-tight text-muted-foreground"
-              onClick={handleCopy}>
-              {maskApiKey(item.key)}
-            </button>
-          </Tooltip>
+          {keychainOnly ? (
+            <span className="truncate text-xs text-muted-foreground">{maskApiKey(item.key)}</span>
+          ) : (
+            <Tooltip content={t('common.copy')} delay={500}>
+              <button
+                type="button"
+                className="min-w-0 cursor-help truncate text-left text-xs leading-tight text-muted-foreground"
+                onClick={handleCopy}>
+                {maskApiKey(item.key)}
+              </button>
+            </Tooltip>
+          )}
           <div className="flex shrink-0 items-center gap-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('common.copy')}
-              onClick={handleCopy}
-              className="text-muted-foreground">
-              <Copy className="size-3.5" />
-            </Button>
+            {!keychainOnly && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('common.copy')}
+                onClick={handleCopy}
+                className="text-muted-foreground">
+                <Copy className="size-3.5" />
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"

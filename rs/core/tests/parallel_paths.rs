@@ -102,6 +102,7 @@ async fn stopping_one_stream_preserves_live_peers_and_per_model_receipts() {
             output: 7,
             cached: 3,
             reasoning: 2,
+            cache_written: None,
             cost: Some(cost),
         };
         assert_eq!(answer.usage, usage);

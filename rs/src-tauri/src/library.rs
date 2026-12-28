@@ -8,7 +8,7 @@ use neutron_core::{
     },
 };
 use serde::Deserialize;
-use tauri::State;
+use tauri::{Manager, State};
 
 #[tauri::command]
 pub async fn library_index(
@@ -199,6 +199,8 @@ pub enum TemporaryAction {
 
 #[tauri::command]
 pub(crate) async fn temporary_topic(
+    window: tauri::WebviewWindow,
+    quick: State<'_, crate::quick::Quick>,
     store: State<'_, Arc<Store>>,
     temporary: State<'_, crate::Temporary>,
     action: TemporaryAction,
@@ -223,14 +225,23 @@ pub(crate) async fn temporary_topic(
                 ..Default::default()
             };
             memory.create_temporary_topic(&topic, assistant.as_ref())?;
+            let floating = window.label() == "quick";
+            quick.track(&topic.id, floating);
+            if floating && window.get_webview_window("quick").is_none() {
+                quick.release(&topic.id);
+                temporary.engine.discard_temporary(&topic.id)?;
+                return Err("快捷助手已关闭。".into());
+            }
             return Ok(Some(memory.topic(&topic.id)?));
         }
         TemporaryAction::Get { id } => return Ok(Some(memory.topic(&id)?)),
         TemporaryAction::Delete { id } => {
             temporary.engine.discard_temporary(&id)?;
+            quick.release(&id);
         }
         TemporaryAction::Persist { id, extras } => {
-            store.persist_temporary_topic(memory, &id, &extras)?
+            store.persist_temporary_topic(memory, &id, &extras)?;
+            quick.release(&id);
         }
     }
     Ok(None)

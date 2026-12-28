@@ -99,6 +99,7 @@ interface FreezeAnchor {
   element: HTMLElement | null
   /** Element top relative to the scroller viewport at capture time. */
   elementViewportTop: number | null
+  collapsedToolHeight?: number
 }
 
 interface ExplicitNavigationBase {
@@ -173,8 +174,10 @@ const AUTOSCROLL_IDLE_MS = 250
 // anchor when a layout change drifts it by more than this. Kept above
 // subpixel/rounding noise so an already-stable viewport never churns.
 const FREEZE_REASSERT_TOLERANCE_PX = 2
+const TOOL_CARD_SELECTOR = '[data-ui~="chat.tool-call-card"]'
 const FREEZE_SEMANTIC_ANCHOR_SELECTOR =
-  'button,[role="button"],a,input,textarea,select,h1,h2,h3,h4,h5,h6,.block-wrapper,[data-message-id],p,pre,li,table'
+  TOOL_CARD_SELECTOR +
+  ',button,[role="button"],a,input,textarea,select,h1,h2,h3,h4,h5,h6,.block-wrapper,[data-message-id],p,pre,li,table'
 
 function getScrollDirection(delta: number): ScrollDirection {
   return delta < 0 ? 'up' : delta > 0 ? 'down' : 'none'
@@ -318,7 +321,7 @@ export function useChatVirtualizerRuntime<T>({
         return
       }
       suppressNextAutoscrollConfirm()
-      bottomScrollAnimatingRef.current = behavior === 'smooth'
+      bottomScrollAnimatingRef.current = behavior === 'smooth' && !document.hidden
       if (bottomScrollAnimatingRef.current) {
         handle.scrollToIndex(itemsRef.current.length - 1, { align: 'end', smooth: true })
         if (Math.abs(getDistanceToBottom(el)) <= FREEZE_REASSERT_TOLERANCE_PX) {
@@ -392,11 +395,18 @@ export function useChatVirtualizerRuntime<T>({
       }
       const scrollerTop = el.getBoundingClientRect().top
       const element = semantic?.element ?? null
+      const rect = element?.getBoundingClientRect()
+      const openingLastTool =
+        element === preferredAnchor &&
+        element?.matches(TOOL_CARD_SELECTOR) &&
+        itemIndex === itemsRef.current.length - 1 &&
+        getDistanceToBottom(el) <= FREEZE_REASSERT_TOLERANCE_PX
       freezeAnchorRef.current = {
         itemKey,
         offsetInItem: el.scrollTop - (Math.max(0, topPadding) + handle.getItemOffset(itemIndex)),
         element,
-        elementViewportTop: element ? element.getBoundingClientRect().top - scrollerTop : null
+        elementViewportTop: rect ? rect.top - scrollerTop : null,
+        collapsedToolHeight: openingLastTool ? rect?.height : undefined
       }
     },
     [findDataIndexByKey, getDataKeyAtIndex, resolveSemanticAnchor, topPadding]
@@ -435,7 +445,16 @@ export function useChatVirtualizerRuntime<T>({
       frozen.element.getClientRects().length > 0 &&
       elementItemKey === frozen.itemKey
     ) {
-      const currentTop = frozen.element.getBoundingClientRect().top - el.getBoundingClientRect().top
+      const rect = frozen.element.getBoundingClientRect()
+      const currentTop = rect.top - el.getBoundingClientRect().top
+      if (frozen.collapsedToolHeight !== undefined && rect.height > frozen.collapsedToolHeight) {
+        // Reveal the expanded result once, stopping at its header even for a very tall output.
+        const growth = rect.height - frozen.collapsedToolHeight
+        const shift = Math.max(0, Math.min(growth, frozen.elementViewportTop, getDistanceToBottom(el)))
+        frozen.elementViewportTop -= shift
+        frozen.offsetInItem += shift
+        frozen.collapsedToolHeight = undefined
+      }
       const drift = currentTop - frozen.elementViewportTop
       if (Math.abs(drift) > FREEZE_REASSERT_TOLERANCE_PX) {
         suppressNextAutoscrollConfirm()
@@ -1002,7 +1021,7 @@ export function useChatVirtualizerRuntime<T>({
         takeUserControl('navigation', getPreferredAnchor?.() ?? null)
       }
 
-      if (behavior === 'smooth') {
+      if (behavior === 'smooth' && !document.hidden) {
         readNavigationActiveRef.current = true
         smoothScroll.scrollTo(resolveTarget, { onComplete: finish })
       } else {

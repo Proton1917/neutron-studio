@@ -8,18 +8,35 @@ import {
   ChevronsLeft,
   ChevronsRight,
   List,
+  Paperclip,
   RefreshCw,
   Wrench
 } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type ComponentProps,
+  type ReactNode,
+  type SyntheticEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
+import { useTranslation } from 'react-i18next'
 
+import type { PreviewSource } from '@cherrystudio/file-preview/core'
+import { Preview, type PreviewResources } from '@cherrystudio/file-preview/react'
 import { Button, Input } from '@cherrystudio/ui'
 import ThinkingEffect from '@renderer/components/chat/messages/blocks/ThinkingEffect'
 import { ProModeTag } from '@renderer/components/tags/Model/ProModeTag'
+import { ipcApi } from '@renderer/ipc'
 import { getReasoningDisplayText } from '@renderer/utils/message/reasoningSummary'
 import type { ThinkingTokenCount } from '@shared/data/types/message'
 import { isOpenAIProModelId } from '@shared/utils/openAIProMode'
 
+import { decode } from '../../bridge/files/registry'
+import type { Attachment } from '../types'
 import { ReadOnlyMarkdown } from './ReadOnlyMarkdown'
 
 import './legacy.css'
@@ -34,9 +51,18 @@ type Entry = {
   modelName: string | null
 }
 type Catalog = { assistants: Entry[]; topics: Entry[]; wal: boolean }
+export type ImportSelection = {
+  title: string
+  wal: boolean
+  archived?: boolean
+  branch?: number
+  request: { topicId: string | null; assistantId: string | null; branchId: string | null }
+}
+type ImportProps = { onImport?: (selection: ImportSelection) => void }
 type Part =
   | { kind: 'text'; text: string }
   | { kind: 'thinking'; text: string; summary: boolean; thinkingMs?: number }
+  | { kind: 'attachment'; name: string; index: number }
   | { kind: 'note'; label: string; text: string }
   | {
       kind: 'tool'
@@ -200,7 +226,112 @@ function ProReasoning({ part, message }: { part: Extract<Part, { kind: 'thinking
   )
 }
 
-function Piece({ part, message }: { part: Part; message: HistoryMessage }) {
+const previewResources: PreviewResources = {
+  async readPdfResource(kind, name) {
+    return (await ipcApi.request('pdfjs.resource.read', { kind, name })).content
+  }
+}
+
+function blockPreviewLink(event: SyntheticEvent) {
+  if (event.target instanceof Element && event.target.closest('a[href]')) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
+function AttachmentPreview({
+  part,
+  topicId,
+  messageId
+}: {
+  part: Extract<Part, { kind: 'attachment' }>
+  topicId: string
+  messageId: string
+}) {
+  const { t, i18n } = useTranslation('rsLegacy')
+  const id = useId()
+  const [file, setFile] = useState<Attachment>()
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const open = loading || !!file || !!error
+  const pdf = useMemo<PreviewSource | undefined>(() => {
+    if (file?.mime !== 'application/pdf') return
+    return {
+      id,
+      name: file.name,
+      mediaType: file.mime,
+      async open(signal) {
+        signal?.throwIfAborted()
+        const bytes = decode(file.data)
+        return {
+          revision: id,
+          size: bytes.length,
+          async readRange(offset, length, signal) {
+            signal?.throwIfAborted()
+            return bytes.subarray(offset, offset + length)
+          },
+          async close() {}
+        }
+      }
+    }
+  }, [file, id])
+
+  async function toggle() {
+    if (open) {
+      setFile(undefined)
+      setError('')
+      return
+    }
+    setLoading(true)
+    try {
+      setFile(await invoke<Attachment>('legacy_attachment', { topicId, messageId, index: part.index }))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setLoading(false)
+    }
+  }
+  const fail = () => {
+    setFile(undefined)
+    setError(t('previewError'))
+  }
+  return (
+    <div className="legacy-attachment">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        aria-controls={id}
+        title={t(open ? 'collapseFile' : 'previewFile', { name: part.name })}
+        disabled={loading}
+        onClick={toggle}>
+        <Paperclip size={14} />
+        <span>{part.name}</span>
+      </Button>
+      <div id={id} hidden={!open}>
+        {loading && <span role="status">{t('previewLoading')}</span>}
+        {error && <span role="alert">{error}</span>}
+        {file?.mime.startsWith('text/') && <pre>{file.data}</pre>}
+        {file?.mime.startsWith('image/') && (
+          <img alt={part.name} src={`data:${file.mime};base64,${file.data}`} onError={fail} />
+        )}
+        {pdf && (
+          <div
+            className="legacy-pdf"
+            onClickCapture={blockPreviewLink}
+            onAuxClickCapture={blockPreviewLink}
+            onContextMenuCapture={blockPreviewLink}
+            onDragStartCapture={blockPreviewLink}>
+            <Preview source={pdf} resources={previewResources} locale={i18n.language} onError={fail} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Piece({ part, message, topicId }: { part: Part; message: HistoryMessage; topicId: string }) {
   switch (part.kind) {
     case 'text':
       return <ReadOnlyMarkdown source={part.text} />
@@ -211,6 +342,8 @@ function Piece({ part, message }: { part: Part; message: HistoryMessage }) {
           <ReadOnlyMarkdown source={part.text} />
         </Disclosure>
       )
+    case 'attachment':
+      return <AttachmentPreview part={part} topicId={topicId} messageId={message.id} />
     case 'note':
       return (
         <div className="legacy-note">
@@ -259,7 +392,9 @@ function Piece({ part, message }: { part: Part; message: HistoryMessage }) {
   }
 }
 
-function History({ topicId, wal }: { topicId: string; wal: boolean }) {
+function History({ topic, wal, onImport }: ImportProps & { topic: Entry; wal: boolean }) {
+  const topicId = topic.id
+  const { t } = useTranslation('rsLegacy')
   const history = useRef<HTMLElement>(null)
   const [branchId, selectBranch] = useState<string | null>(null)
   const [page, setPage] = useState(0)
@@ -297,6 +432,8 @@ function History({ topicId, wal }: { topicId: string; wal: boolean }) {
   const { branches, messages, active, selected, total, pages } = result.data
   const index = branches.findIndex((b) => b.id === selected)
   const changeBranch = (id: string) => {
+    if (selected === id) return
+    setResult(null)
     selectBranch(id)
     setPage(0)
   }
@@ -378,7 +515,7 @@ function History({ topicId, wal }: { topicId: string; wal: boolean }) {
             )}
             <div className="msg-parts">
               {m.parts.length ? (
-                m.parts.map((part, i) => <Piece key={i} part={part} message={m} />)
+                m.parts.map((part, i) => <Piece key={i} part={part} message={m} topicId={topicId} />)
               ) : (
                 <p>无可显示的内容</p>
               )}
@@ -396,6 +533,22 @@ function History({ topicId, wal }: { topicId: string; wal: boolean }) {
           </article>
         ))}
       </section>
+      {onImport && (
+        <div className="legacy-actions">
+          <Button
+            onClick={() =>
+              onImport({
+                title: t('topicTitle', { name: entryLabel(topic) }),
+                wal: wal || result.wal,
+                archived: topic.archived,
+                branch: branches.length > 1 ? index + 1 : undefined,
+                request: { topicId, assistantId: null, branchId: selected ?? null }
+              })
+            }>
+            {t('continue')}
+          </Button>
+        </div>
+      )}
     </>
   )
 }
@@ -404,7 +557,8 @@ function entryLabel(entry: Entry) {
   return (entry.archived ? '已归档 · ' : '') + (entry.name || '未命名话题')
 }
 
-export function Legacy() {
+export function Legacy({ onImport }: ImportProps) {
+  const { t } = useTranslation('rsLegacy')
   const [generation, refresh] = useState(0)
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
@@ -501,7 +655,7 @@ export function Legacy() {
           )}
         </div>
       )}
-      {catalog && selected && <History key={selected.id} topicId={selected.id} wal={catalog.wal} />}
+      {catalog && selected && <History key={selected.id} topic={selected} wal={catalog.wal} onImport={onImport} />}
       {catalog && !selected && (
         <>
           <div className="legacy-catalog">
@@ -535,7 +689,40 @@ export function Legacy() {
               {!topics.length && <p className="legacy-note">{filter ? '没有匹配的话题' : '暂无话题'}</p>}
             </nav>
           </div>
-          <p className="legacy-note">选择话题查看历史消息和工具记录。附件仅显示名称。</p>
+          <div className="legacy-actions">
+            <p className="legacy-note">{t('browse')}</p>
+            {onImport && (
+              <>
+                {owner && (
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      onImport({
+                        title: t('assistantTitle', {
+                          name: owner.name,
+                          total: catalog.topics.filter((item) => item.assistantId === owner.id).length
+                        }),
+                        wal: catalog.wal,
+                        request: { assistantId: owner.id, topicId: null, branchId: null }
+                      })
+                    }>
+                    {t('assistant')}
+                  </Button>
+                )}
+                <Button
+                  disabled={!catalog.assistants.length && !catalog.topics.length}
+                  onClick={() =>
+                    onImport({
+                      title: t('allTitle', { total: catalog.topics.length }),
+                      wal: catalog.wal,
+                      request: { assistantId: null, topicId: null, branchId: null }
+                    })
+                  }>
+                  {t('all')}
+                </Button>
+              </>
+            )}
+          </div>
         </>
       )}
     </div>

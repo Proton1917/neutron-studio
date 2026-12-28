@@ -7,6 +7,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { useWebSearchSettings } from '@renderer/hooks/useWebSearch'
 
 import { useWebSearchPersist } from '../hooks/useWebSearchPersist'
+import { ClientWebSettings } from './ClientWebSettings'
 
 /**
  * Which side serves web tools when both are available. It governs every capability section, so it
@@ -38,6 +39,7 @@ export const ToolSourceSettings: FC = () => {
           }
         />
       </SettingTitle>
+      {'__TAURI_INTERNALS__' in window && <ClientWebSettings />}
     </SettingGroup>
   )
 }

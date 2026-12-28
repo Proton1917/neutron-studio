@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { type ReactNode, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Input } from '@cherrystudio/ui'
@@ -12,6 +12,7 @@ interface WebdavModalProps {
   backuping: boolean
   customFileName: string
   setCustomFileName: (value: string) => void
+  description?: ReactNode
   customLabels?: {
     modalTitle?: string
     filenamePlaceholder?: string
@@ -60,6 +61,7 @@ export function WebdavBackupModal({
   backuping,
   customFileName,
   setCustomFileName,
+  description,
   customLabels
 }: WebdavModalProps) {
   const { t } = useTranslation()
@@ -70,14 +72,16 @@ export function WebdavBackupModal({
         <DialogHeader>
           <DialogTitle>{customLabels?.modalTitle || t('settings.data.webdav.backup.modal.title')}</DialogTitle>
         </DialogHeader>
+        {description}
         <Input
+          disabled={backuping}
           autoFocus
           value={customFileName}
           onChange={(e) => setCustomFileName(e.target.value)}
           placeholder={customLabels?.filenamePlaceholder || t('settings.data.webdav.backup.modal.filename.placeholder')}
         />
         <DialogFooter>
-          <Button variant="outline" onClick={handleCancel}>
+          <Button variant="outline" disabled={backuping} onClick={handleCancel}>
             {t('common.cancel')}
           </Button>
           <Button loading={backuping} onClick={handleBackup}>

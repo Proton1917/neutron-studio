@@ -1,6 +1,6 @@
 //! Single, tool-free requests for translation and explicit text actions. No chat turns are saved.
 use neutron_core::{
-    invoke_model,
+    invoke_with_auth,
     model::{Completion, Delta, ModelConfig, Request, Role, Turn, Usage},
     settings,
     store::Store,
@@ -95,20 +95,21 @@ async fn generate(
     let dir = crate::data_dir(&app)?;
     let mut model = input.model;
     model.tools = false;
-    let (client, key, model) = crate::settings::read_provider(Duration::from_secs(30), move || {
-        let saved = settings::load(&dir)?;
-        validate_model(&model, &saved)?;
-        let rules = store.record("preferences", "app.proxy.bypass_rules")?;
-        let (client, _) = transport::client_for(
-            saved.proxy.as_deref(),
-            rules.as_ref().and_then(|v| v.as_str()).unwrap_or_default(),
-            &model.endpoint,
-        )
-        .map_err(|error| error.to_string())?;
-        let key = settings::api_key(&dir, &model)?;
-        Ok::<_, String>((client, key, model))
-    })
-    .await?;
+    let (client, auth, model) =
+        crate::settings::read_provider(Duration::from_secs(30), move || {
+            let saved = settings::load(&dir)?;
+            validate_model(&model, &saved)?;
+            let rules = store.record("preferences", "app.proxy.bypass_rules")?;
+            let (client, _) = transport::client_for(
+                saved.proxy.as_deref(),
+                rules.as_ref().and_then(|v| v.as_str()).unwrap_or_default(),
+                &model.endpoint,
+            )
+            .map_err(|error| error.to_string())?;
+            let auth = settings::provider_auth(&dir, &model, None)?;
+            Ok::<_, String>((client, auth, model))
+        })
+        .await?;
     let request = Request {
         model,
         system: input.system,
@@ -123,7 +124,7 @@ async fn generate(
             .collect(),
         ..Default::default()
     };
-    let response = invoke_model(&client, &key, &request, cancel, |delta| {
+    let response = invoke_with_auth(&client, &auth, &request, cancel, |delta| {
         if let Delta::Text(text) = delta
             && input.stream
         {

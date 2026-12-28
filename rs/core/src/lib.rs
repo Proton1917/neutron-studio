@@ -16,7 +16,9 @@ pub mod settings;
 #[path = "../../../native/storage-ops/src/snippet.rs"]
 pub mod snippet;
 pub mod store;
+pub mod web;
 pub mod xai;
 pub use provider::invoke as invoke_model;
+pub use provider::invoke_with_auth;
 pub mod attachments;
 pub mod engine;

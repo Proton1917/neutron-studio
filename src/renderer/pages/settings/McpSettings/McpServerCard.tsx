@@ -208,7 +208,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   return (
     <ErrorBoundary fallbackComponent={Fallback}>
       <CardContainer onClick={handleRowClick} data-slot="mcp-server-row">
-        <ServerNameCell>
+        <ServerNameCell aria-label={server.name}>
           {runtimeStatus.state === 'error' && server.isActive ? (
             <Tooltip content={runtimeStatus.lastError || t('settings.mcp.runtimeStatus.error', 'Error')}>
               <ActiveDot $state="error" />
@@ -242,6 +242,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
         <ToolbarWrapper onClick={handleToolbarClick}>
           <Switch
+            aria-label={t('library.action.enable') + ' ' + server.name}
             checked={server.isActive}
             key={server.id}
             disabled={isLoading}
@@ -265,8 +266,15 @@ const CardContainer = ({ className, ...props }: React.ComponentPropsWithoutRef<'
   />
 )
 
-const ServerNameCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('flex min-w-0 flex-1 items-center gap-2.5', className)} {...props} />
+const ServerNameCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'button'>) => (
+  <button
+    type="button"
+    className={cn(
+      'flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 self-stretch rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring',
+      className
+    )}
+    {...props}
+  />
 )
 
 const ServerNameText = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (

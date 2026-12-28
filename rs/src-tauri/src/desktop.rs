@@ -32,10 +32,11 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
     let files = SubmenuBuilder::new(app, "文件")
         .text("files", "文件库")
-        .text("legacy", "旧版资料（只读）…")
+        .text("legacy", "旧版资料与导入…")
         .build()?;
     let chat = SubmenuBuilder::new(app, "对话")
         .text("new-topic", "新建话题")
+        .text("rename-topic", "重命名话题…")
         .text("search", "搜索消息…")
         .text("quick", "快捷助手…")
         .build()?;
@@ -82,7 +83,9 @@ fn local_url(url: &Url, dev: bool) -> bool {
 pub fn configure(builder: Builder<Wry>) -> Builder<Wry> {
     let fullscreen = AtomicBool::new(false);
     let navigation = tauri::plugin::Builder::<Wry>::new("navigation")
-        .on_navigation(|_, url| local_url(url, tauri::is_dev()))
+        .on_navigation(|view, url| {
+            local_url(url, tauri::is_dev()) || crate::mcp_packages::allows_frame(view.label(), url)
+        })
         .on_window_ready(geometry::restore)
         .on_event(geometry::on_exit)
         .build();
@@ -100,6 +103,7 @@ pub fn configure(builder: Builder<Wry>) -> Builder<Wry> {
                 action,
                 "settings"
                     | "new-topic"
+                    | "rename-topic"
                     | "search"
                     | "quick"
                     | "toggle-sidebar"

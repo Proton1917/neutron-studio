@@ -304,7 +304,7 @@ async function isOverEmbedLimit(url: string): Promise<boolean> {
  */
 export async function serializeMessagesWithImages(
   messages: ExportableMessage[],
-  mode: 'embed' | 'folder',
+  mode: 'embed' | 'folder' | 'word',
   refs: ExportableImageRef[]
 ): Promise<ImageSerializationResult> {
   const overrides = new Map<string, string>()
@@ -353,8 +353,16 @@ export async function serializeMessagesWithImages(
     return `![${altText(ref)}](assets/${fileName})`
   }
 
-  const renderRef = (ref: ExportableImageRef): Promise<string | null> =>
-    mode === 'embed' ? renderEmbed(ref) : Promise.resolve(renderFolder(ref))
+  const renderRef = async (ref: ExportableImageRef): Promise<string | null> => {
+    if (mode === 'word') {
+      // The Word writer resolves managed handles; this step must not fetch linked images.
+      const local = /^(?:rsfile:\/\/localhost\/|file:\/\/\/NeutronFiles\/|data:image\/)/i.test(ref.url)
+      const alt = altText(ref) || 'image'
+      if (!local) skipped.count += 1
+      return local ? `![${alt}](<${ref.url.replace(/[<>\r\n]/g, encodeURIComponent)}>)` : alt
+    }
+    return mode === 'embed' ? renderEmbed(ref) : renderFolder(ref)
+  }
 
   for (const message of messages) {
     const segments: string[] = []

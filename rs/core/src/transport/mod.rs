@@ -9,7 +9,7 @@ mod tests;
 use crate::model::WireRequest;
 pub(crate) use diagnostic::stream_error;
 use reqwest::{Client, Proxy, Url, header, redirect, retry};
-use sse::SseDecoder;
+pub(crate) use sse::SseDecoder;
 pub use sse::SseFrame;
 use std::time::Duration;
 use thiserror::Error;
@@ -179,6 +179,81 @@ fn configured_client(address: Option<&str>, bypass_rules: &str) -> Result<Client
     })
 }
 
+async fn post(
+    client: &Client,
+    request: WireRequest,
+    accept: &'static str,
+) -> Result<reqwest::Response, TransportError> {
+    let mut post = client.post(request.url);
+    if !request
+        .headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("accept"))
+    {
+        post = post.header(header::ACCEPT, accept);
+    }
+    for (name, value) in request.headers {
+        let mut header =
+            header::HeaderValue::from_str(&value).map_err(|_| TransportError::Request)?;
+        header.set_sensitive(true);
+        post = post.header(name, header);
+    }
+    let post = post.json(&request.body);
+    drop(request.body);
+    let response = post.send().await.map_err(TransportError::network)?;
+    let mime = response.headers().get(header::CONTENT_TYPE).map(|v| {
+        v.to_str()
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+    });
+    if !response.status().is_success()
+        || accept == "text/event-stream"
+            && mime.is_some_and(|mime| {
+                ![
+                    "text/event-stream",
+                    "text/plain",
+                    "application/octet-stream",
+                ]
+                .iter()
+                .any(|ty| mime.eq_ignore_ascii_case(ty))
+            })
+    {
+        let json = mime.is_some_and(|m| {
+            m.eq_ignore_ascii_case("application/json")
+                || m.eq_ignore_ascii_case("application/problem+json")
+        });
+        return Err(diagnostic::rejection(response, json).await);
+    }
+    Ok(response)
+}
+
+pub(crate) async fn json(
+    client: &Client,
+    request: WireRequest,
+    cancel: CancellationToken,
+) -> Result<serde_json::Value, TransportError> {
+    let send = async {
+        let mut response = post(client, request, "application/json").await?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(TransportError::network)? {
+            if bytes.len() + chunk.len() > sse::MAX_FRAME_BYTES {
+                return Err(TransportError::FrameTooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes)
+            .map_err(|_| TransportError::Protocol("供应商未返回完整的 JSON 响应".into()))
+    };
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(TransportError::Cancelled),
+        result = send => result,
+    }
+}
+
 /// Delivers complete frames, including terminal and provider error frames, in wire order.
 /// A clean HTTP EOF still requires the protocol decoder's finish check.
 pub async fn stream(
@@ -203,43 +278,7 @@ pub(crate) async fn stream_until(
     mut on_frame: impl FnMut(SseFrame) -> Result<bool, String> + Send,
 ) -> Result<bool, TransportError> {
     let send = async {
-        let mut post = client
-            .post(request.url)
-            .header(header::ACCEPT, "text/event-stream");
-        for (name, value) in request.headers {
-            let mut header =
-                header::HeaderValue::from_str(&value).map_err(|_| TransportError::Request)?;
-            header.set_sensitive(true);
-            post = post.header(name, header);
-        }
-        let post = post.json(&request.body);
-        drop(request.body);
-        let mut response = post.send().await.map_err(TransportError::network)?;
-        let mime = response.headers().get(header::CONTENT_TYPE).map(|v| {
-            v.to_str()
-                .unwrap_or("")
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-        });
-        if !response.status().is_success()
-            || mime.is_some_and(|mime| {
-                ![
-                    "text/event-stream",
-                    "text/plain",
-                    "application/octet-stream",
-                ]
-                .iter()
-                .any(|ty| mime.eq_ignore_ascii_case(ty))
-            })
-        {
-            let json = mime.is_some_and(|m| {
-                m.eq_ignore_ascii_case("application/json")
-                    || m.eq_ignore_ascii_case("application/problem+json")
-            });
-            return Err(diagnostic::rejection(response, json).await);
-        }
+        let mut response = post(client, request, "text/event-stream").await?;
         let mut decoder = SseDecoder::default();
         while let Some(chunk) = response.chunk().await.map_err(TransportError::network)? {
             for &byte in chunk.iter() {

@@ -80,7 +80,8 @@ export const useWebSearchProviders = () => {
   )
   const { data: zhipuModelApiKeys, isLoading } = useQuery('/providers/:providerId/api-keys', {
     params: { providerId: 'zhipu' },
-    query: { enabled: true }
+    query: { enabled: true },
+    enabled: !('__TAURI_INTERNALS__' in window)
   })
   const providers = useMemo<WebSearchProvider[]>(() => {
     if (isLoading) {
@@ -93,7 +94,10 @@ export const useWebSearchProviders = () => {
 
       return {
         ...preset,
-        apiKeys: preset.id === 'zhipu' ? trimStringList(zhipuModelApiKeys?.keys.map(({ key }) => key) ?? []) : apiKeys,
+        apiKeys:
+          preset.id === 'zhipu' && !('__TAURI_INTERNALS__' in window)
+            ? trimStringList(zhipuModelApiKeys?.keys.map(({ key }) => key) ?? [])
+            : apiKeys,
         capabilities: preset.capabilities.map((capability) => {
           const capabilityOverride = override?.capabilities?.[capability.feature]
 
@@ -122,10 +126,13 @@ export const useWebSearchProviders = () => {
 
   const updateProvider = useCallback(
     async (providerId: WebSearchProviderId, patch: WebSearchProviderOverride) => {
-      await setProviderOverrides({
+      const next = {
         ...providerOverrides,
         [providerId]: { ...providerOverrides[providerId], ...patch }
-      })
+      }
+      // Native writes broadcast Keychain references. Caching the submitted form would retain raw keys.
+      if ('__TAURI_INTERNALS__' in window) await window.api.preference.set('chat.web_search.provider_overrides', next)
+      else await setProviderOverrides(next)
     },
     [providerOverrides, setProviderOverrides]
   )

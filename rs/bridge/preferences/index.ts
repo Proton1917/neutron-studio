@@ -8,6 +8,7 @@ import type {
   UnifiedPreferenceType as Preferences
 } from '@shared/data/preference/preferenceTypes'
 import { BOOT_CONFIG_PREFIX, isPublicBootConfigKey, toBootConfigKey } from '@shared/data/preference/preferenceUtils'
+import { WebSearchProviderOverridesSchema } from '@shared/data/presets/webSearchProviders'
 import { Sequencer } from '@shared/utils/async/Sequencer'
 
 import type { Bridge } from '../contract'
@@ -73,7 +74,6 @@ async function applyAppearance(next: Preferences) {
 }
 
 function notify(changes: Updates, broadcast = true) {
-  if (clipboardAtStartup in changes) changes[clipboardAtStartup] = false
   Object.assign(options, changes)
   if (broadcast) channel.postMessage(changes)
   for (const key of Object.keys(changes) as Key[]) {
@@ -112,10 +112,14 @@ async function commit(updates: Updates) {
   const changes: Updates = {}
   for (const [key, value] of Object.entries(updates)) {
     checkKey(key)
-    if (key === clipboardAtStartup && value !== false) throw new Error('RS 不会在打开快捷助手时读取剪贴板。')
     if (key === remoteDebugging && value !== false) throw new Error('WKWebView 不支持 CDP。')
     if (value === undefined) throw new Error('偏好值不能为空。')
     if (isEqual(options[key], value)) continue
+    if (key === 'chat.web_search.provider_overrides') {
+      const overrides = WebSearchProviderOverridesSchema.parse(value)
+      changes[key] = await invoke<Preferences[typeof key]>('set_web_credentials', { overrides })
+      continue
+    }
     if (containsCredential(key, value)) throw new Error('凭据不能保存到普通偏好中。')
     if (isPublicBootConfigKey(key)) bootConfigSchema.shape[toBootConfigKey(key)].parse(value)
     Object.assign(changes, { [key]: value })
@@ -130,6 +134,7 @@ async function commit(updates: Updates) {
   const model = changes['chat.default_model_id']
   if (model !== undefined && !model) throw new Error('请选择可用的默认模型。')
   delete stored['chat.default_model_id']
+  delete stored['chat.web_search.provider_overrides']
 
   // The active endpoint belongs to Rust settings. Keep only an inactive custom URL
   // or the distinction between an empty custom form and an explicit direct connection.
@@ -215,7 +220,6 @@ export function install(target: Bridge) {
       ...defaults,
       ...stored,
       ...providerFields(model, proxy, stored),
-      [clipboardAtStartup]: false,
       [remoteDebugging]: false
     }
     if (options['app.developer_mode.enabled'] && !options['app.user.id']) {

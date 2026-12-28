@@ -136,6 +136,10 @@ export default function ComposerDockTransitionFrame({
     }
 
     const scheduleUpdateInset = () => {
+      if (document.hidden) {
+        updateInset()
+        return
+      }
       if (rafId !== 0) return
       rafId = requestAnimationFrame(() => {
         rafId = 0

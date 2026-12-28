@@ -335,7 +335,11 @@ class SyntheticService(unittest.TestCase):
                     for path in paths if path]
         prompt = chat(names=())
         prompt["messages"] = [dict(role="user", content="请站在单一思考者")]
-        self.send(CHAT, prompt, ROUTER)
+        prompt["stream"] = False
+        stream_options = prompt.pop("stream_options")
+        summary = self.send(CHAT, prompt, ROUTER)
+        self.assertIn("核对素数定义", summary["choices"][0]["message"]["content"])
+        prompt.update(stream=True, stream_options=stream_options)
         prompt["messages"] = [USER, dict(role="user", content="多路并行深度探索" + "".join(evidence))]
         part = chat_text(self.send(CHAT, prompt, ROUTER, drop=True))
         prompt["messages"] += [dict(role="assistant", content=part), CONTINUE]
@@ -354,6 +358,8 @@ class SyntheticService(unittest.TestCase):
             summary = chat("rs-fast", names=())
             summary["messages"] = [dict(role="user", content="请站在单一思考者的视角")]
             summary["max_tokens"] = cap
+            summary["stream"] = False
+            del summary["stream_options"]
             self.send(CHAT, summary)
             self.send(CHAT, route, ROUTER)
             self.verify("path", "summary", "path")

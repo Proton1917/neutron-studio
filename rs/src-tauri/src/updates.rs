@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 pub struct Feed(Mutex<HashMap<String, Cursor>>);
@@ -86,9 +86,22 @@ impl Feed {
     }
 
     pub fn publish(&self, app: &AppHandle, message: &Message) {
+        self.send(app, message, "main");
+    }
+
+    pub fn publish_temporary(&self, app: &AppHandle, message: &Message) {
+        // Cancellation can finish after a discarded draft has lost its window.
+        if let Some(owner) = app.state::<crate::quick::Quick>().owner(&message.topic_id) {
+            self.send(app, message, owner);
+        } else {
+            self.0.lock().unwrap().remove(&message.id);
+        }
+    }
+
+    fn send(&self, app: &AppHandle, message: &Message, target: &str) {
         let result = match self.append(message) {
-            Some(tail) => app.emit("answer", tail),
-            None => app.emit("answer", Update::from(message)),
+            Some(tail) => app.emit_to(target, "answer", tail),
+            None => app.emit_to(target, "answer", Update::from(message)),
         };
         if result.is_err() {
             self.0.lock().unwrap().remove(&message.id);

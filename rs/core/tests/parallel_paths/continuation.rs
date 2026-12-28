@@ -32,6 +32,7 @@ async fn compaction_keeps_approved_tool_across_disconnect_and_strips_metadata_on
             name: "math".into(),
             endpoint: mcp::Endpoint::Http { url },
             timeout_secs: 5,
+            long_running: false,
             fields: None,
         },
         CancellationToken::new(),

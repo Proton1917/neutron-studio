@@ -97,6 +97,32 @@ impl Engine {
                     }
                 });
         }
+        if let Some(model) = answer.model.as_ref()
+            && crate::web::enabled(model, &call.name).is_some()
+        {
+            let assistant = self.store.topic(&answer.topic_id)?.assistant_id;
+            let model = model.clone();
+            let lookup = crate::web::execute(
+                &self.preferences,
+                &self.dir,
+                &assistant,
+                &model,
+                call,
+                |event| {
+                    if let Segment::Tool { progress, .. } = &mut answer.segments[index] {
+                        *progress = Some(event);
+                    }
+                    answer.sequence += 1;
+                    (self.emit)(answer);
+                },
+            );
+            return tokio::select! {
+                biased;
+                _ = control.cancel.cancelled() => Err(mcp::CallError::Cancelled("已停止网络工具".into())),
+                result = lookup => result.map(|text| PythonOutput { text, image: None, failed: false })
+                    .map_err(mcp::CallError::Failed),
+            };
+        }
         // Re-read the user's permissions after the decision; revoking a tool takes effect immediately.
         let servers = mcp::load(&self.dir)?;
         let topic_id = answer.topic_id.clone();
@@ -148,15 +174,23 @@ impl Engine {
                 self.checkpoint(answer)?;
                 continue;
             }
-            let enabled = answer.model.as_ref().is_some_and(|m| m.tools)
+            let web = answer.pro.is_none()
                 && answer
-                    .tool_names
+                    .model
                     .as_ref()
-                    .is_none_or(|names| names.contains(&call.name));
+                    .is_some_and(|m| crate::web::enabled(m, &call.name).is_some());
+            let enabled = web
+                || answer.model.as_ref().is_some_and(|m| m.tools)
+                    && answer
+                        .tool_names
+                        .as_ref()
+                        .is_none_or(|names| names.contains(&call.name));
             if !enabled || !call.arguments.is_object() {
                 return Err("未启用该工具或参数无效，未执行调用".into());
             }
-            let automatic = if call.name == PYTHON {
+            let automatic = if web {
+                true
+            } else if call.name == PYTHON {
                 false
             } else {
                 let servers = mcp::load(&self.dir)?;
@@ -259,3 +293,7 @@ impl Engine {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../web/roundtrip.rs"]
+mod web_roundtrip;

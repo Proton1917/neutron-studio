@@ -142,6 +142,32 @@ impl Decoder {
         Ok(out)
     }
 
+    pub(crate) fn load_message(&mut self, body: &Value) -> Result<Vec<Delta>, String> {
+        let choice = &body["choices"][0];
+        let mut out = Vec::new();
+        self.pending_usage = self.update_usage(&body["usage"]);
+        if !body["error"].is_null() || !choice["error"].is_null() {
+            return Err(crate::transport::stream_error(
+                body.get("error").unwrap_or(&choice["error"]),
+            ));
+        }
+        let message = &choice["message"];
+        if !message.is_object()
+            || message["tool_calls"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+        {
+            return Err("阶段摘要缺失或包含工具调用".into());
+        }
+        self.reason = choice["finish_reason"].as_str().map(String::from);
+        self.done = true;
+        self.content(message, &mut out);
+        if let Some(usage) = self.pending_usage.take() {
+            out.push(Delta::Usage(usage));
+        }
+        Ok(out)
+    }
+
     fn update_usage(&mut self, usage: &Value) -> Option<Usage> {
         usage.as_object()?;
         // Each frame reports a snapshot for this invocation, not an increment.

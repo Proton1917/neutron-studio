@@ -9,6 +9,9 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub(crate) mod convert;
+pub mod files;
+pub(crate) mod snapshot;
 #[cfg(test)]
 mod tests;
 
@@ -212,6 +215,10 @@ enum Part {
         #[serde(rename = "thinkingMs", skip_serializing_if = "Option::is_none")]
         thinking_ms: Option<f64>,
     },
+    Attachment {
+        name: String,
+        index: usize,
+    },
     Note {
         label: String,
         text: String,
@@ -278,7 +285,7 @@ fn tool(p: &Value, kind: &str) -> Part {
     }
 }
 
-fn part(p: &Value, stats: &Value) -> Option<Part> {
+fn part(index: usize, p: &Value, stats: &Value) -> Option<Part> {
     let kind = p["type"].as_str().unwrap_or_default();
     let data = &p["data"];
     let note = |label: &str, text: Option<String>| Part::Note {
@@ -301,10 +308,10 @@ fn part(p: &Value, stats: &Value) -> Option<Part> {
         "text" => Part::Text {
             text: text(&p["text"])?,
         },
-        "file" => note(
-            "附件",
-            text(&p["filename"]).or_else(|| text(&p["mediaType"])),
-        ),
+        "file" => Part::Attachment {
+            name: files::display_name(p).to_owned(),
+            index,
+        },
         "data-clear" => note("上下文已清空", None),
         "source-url" | "source-document" => {
             note("引用", text(&p["title"]).or_else(|| text(&p["url"])))
@@ -322,6 +329,23 @@ fn part(p: &Value, stats: &Value) -> Option<Part> {
 }
 
 fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
+    let data =
+        serde_json::from_slice(row.get_ref(7)?.as_bytes().map_err(rusqlite::Error::from)?).ok();
+    project_message(row, data.as_ref(), &statistics(row)?)
+}
+
+fn statistics(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    Ok(row
+        .get::<_, Option<String>>(9)?
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default())
+}
+
+fn project_message(
+    row: &rusqlite::Row<'_>,
+    data: Option<&Value>,
+    stats: &Value,
+) -> rusqlite::Result<Message> {
     let snapshot: Value = row
         .get::<_, Option<String>>(4)?
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -340,17 +364,15 @@ fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
             m["id"].as_str()?
         ))
     });
-    let data = row.get::<_, String>(7)?;
     let mut pro_mode = None;
     let mut thinking_tokens = None;
-    let parts = match serde_json::from_str::<Value>(&data) {
-        Ok(v) => {
+    let parts = match data {
+        Some(v) => {
             let parts = v["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
             let summary = parts.iter().any(|p| {
                 p["type"] == "reasoning"
                     && p["providerMetadata"]["cherry"]["reasoningKind"] == "summary"
             });
-            let mut stats = Value::Null;
             if role == "assistant" {
                 let selected = model_id
                     .as_ref()
@@ -359,10 +381,6 @@ fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
                     .as_bool()
                     .or((summary || selected).then_some(true));
                 if parts.iter().any(|p| p["type"] == "reasoning") {
-                    stats = row
-                        .get::<_, Option<String>>(9)?
-                        .and_then(|s| serde_json::from_str(&s).ok())
-                        .unwrap_or_default();
                     let saved = &v["thinkingTokens"];
                     thinking_tokens = match (saved["count"].as_u64(), saved["estimated"].as_bool())
                     {
@@ -378,11 +396,12 @@ fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
             }
             parts
                 .iter()
-                .filter_map(|p| part(p, &stats))
+                .enumerate()
+                .filter_map(|(index, p)| part(index, p, stats))
                 .filter(|p| !summary || !matches!(p, Part::Thinking { summary: false, .. }))
                 .collect()
         }
-        Err(_) => vec![Part::Note {
+        None => vec![Part::Note {
             label: "消息格式异常".into(),
             text: String::new(),
         }],

@@ -115,6 +115,8 @@ function partInput(part: CherryMessagePart) {
       return { kind: 'thinking', text: part.text }
     case 'data-compact':
       return { kind: 'notice', text: part.data.content }
+    case 'data-imported-status':
+      return { kind: 'notice', text: part.data.status }
     case 'file':
     case 'step-start':
     case 'data-clear':

@@ -188,6 +188,12 @@ class Topic {
     const isTopicDone = (finished || started || old?.raw.status !== raw.status) && this.status()
     this.structural(row)
     emitToolProgress(bridge, raw)
+    for (const part of raw.segments) {
+      if (part.kind !== 'tool' || part.status !== 'running' || !part.progress?.startsWith('web-fallback:')) continue
+      if (part.call.name !== 'web_search' && part.call.name !== 'web_fetch') continue
+      const [, primaryProviderId, fallbackProviderId, capability] = part.progress.split(':')
+      bridge.emit('web_search.fallback', { primaryProviderId, fallbackProviderId, capability })
+    }
     if (finished || raw.status === 'approval') void onAnswer(raw, isTopicDone, this.turnId)
     if (!finished) return
 
@@ -266,7 +272,8 @@ class Topic {
 export function install(target: Bridge) {
   bridge = target
   bridge.ready(async () => {
-    await listen<AnswerFrame>('answer', ({ payload }) => topic(payload.topicId).receive(payload))
+    const target = document.documentElement.dataset.rsWindow === 'quick' ? 'quick' : 'main'
+    await listen<AnswerFrame>('answer', ({ payload }) => topic(payload.topicId).receive(payload), { target })
   })
   bridge.rpc('ai.projection.attach', async ({ target, subscriptionId }: Subscription) => {
     const entry = topic(target.topicId)

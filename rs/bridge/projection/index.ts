@@ -1,12 +1,12 @@
 import * as z from 'zod'
 
+import { MISSING_ATTACHMENT_NOTICE } from '@renderer/components/chat/messages/blocks/messagePartPresentation'
 import { getMessageListPartId } from '@renderer/components/chat/messages/utils/messageListItem'
 import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
 import type {
   CherryMessagePart,
   CherryUIMessage,
   AssistantTurnOptions,
-  DynamicToolUIPart,
   FileUIPart,
   Message,
   MessageSnapshot,
@@ -22,6 +22,7 @@ import type { Bridge } from '../contract'
 import { fileParts } from '../files/registry'
 import { approvalId, getToolInfo, toolOutput, type ToolSegment } from '../mcp/approval'
 import { toModelId } from '../providers/identity'
+import { messageCosts } from './pricing'
 import { proThinkingTokens, toProDetails } from './pro'
 import { performanceStats, thoughtMetadata } from './timing'
 
@@ -62,27 +63,38 @@ export function toStatus(status: Status): MessageStatus {
   return statuses[status]
 }
 
-export function toStats(usage: Usage, rounds: readonly Usage[] = []): MessageStats {
+export function toStats(
+  usage: Usage,
+  rounds: readonly Usage[] = [],
+  message?: Pick<RustMessage, 'usagePricing' | 'summaryModels'>
+): MessageStats {
   const { input, output, cached, reasoning, cost } = usage
   const stats: MessageStats = {
     inputTokens: input,
     outputTokens: output,
     totalTokens: input + output,
-    inputTokenDetails: { cacheReadTokens: cached },
+    inputTokenDetails: {
+      cacheReadTokens: cached,
+      ...(usage.cacheWritten != null && { cacheWriteTokens: usage.cacheWritten })
+    },
     outputTokenDetails: { reasoningTokens: reasoning }
   }
   if (rounds.length) stats.requestCount = rounds.length
-  if (cost != null) {
+  const pricing = message?.usagePricing
+  if (rounds.length && pricing) {
+    Object.assign(stats, messageCosts(rounds, pricing, message?.summaryModels))
+  } else if (cost != null) {
     const reported = rounds.filter((round) => round.cost != null).length
     stats.costs = [{ currency: 'USD', amount: cost, providerReportedRequestCount: reported, computedRequestCount: 0 }]
   }
   return stats
 }
 
-function toolPart(message: RustMessage, segment: ToolSegment, waiting: boolean): DynamicToolUIPart {
+function toolPart(message: RustMessage, segment: ToolSegment, waiting: boolean): CherryMessagePart {
   const { call, approved, status, result, progress } = segment
   const id = approvalId(message.id, call.id)
-  const tool = { ...getToolInfo(call.name), type: 'mcp' }
+  const web = call.name === 'web_search' || call.name === 'web_fetch'
+  const tool = web ? { id: call.name, name: call.name, type: 'builtin' } : { ...getToolInfo(call.name), type: 'mcp' }
   const common = {
     type: 'dynamic-tool' as const,
     toolCallId: call.id,
@@ -92,7 +104,16 @@ function toolPart(message: RustMessage, segment: ToolSegment, waiting: boolean):
   }
   const approval = approved === true ? { id, approved: true as const } : undefined
   if (waiting) return { ...common, state: 'approval-requested', approval: { id } }
-  if (status === 'success') return { ...common, state: 'output-available', output: toolOutput(segment), approval }
+  if (status === 'success') {
+    if (web && result) {
+      try {
+        return { ...common, type: `tool-${call.name}`, state: 'output-available', output: JSON.parse(result) }
+      } catch {
+        return { ...common, state: 'output-available', output: result }
+      }
+    }
+    return { ...common, state: 'output-available', output: toolOutput(segment), approval }
+  }
   if (status === 'rejected') {
     return { ...common, state: 'output-denied', approval: { id, approved: false, reason: result ?? undefined } }
   }
@@ -153,6 +174,10 @@ export function toParts(message: RustMessage, options: ProjectionOptions = {}): 
     if (part.kind === 'tool') {
       parts.push(toolPart(message, part, i === waiting))
     } else if (part.kind === 'notice') {
+      if (part.text.startsWith(MISSING_ATTACHMENT_NOTICE)) {
+        parts.push({ type: 'data-imported-status', data: { status: part.text } })
+        continue
+      }
       const retry = /重试（(\d+)\/\d+）$/.exec(part.text)
       if (retry) {
         if (i === segments.length - 1 && status === 'streaming' && message.model) {
@@ -286,7 +311,7 @@ export function toMessage(message: RustMessage, options: ProjectionOptions = {})
     status: toStatus(message.status),
     messageSnapshot: snapshot,
     searchableText: searchableText(message),
-    stats: measured ? { ...toStats(usage, roundUsage), ...performance } : (performance ?? null),
+    stats: measured ? { ...toStats(usage, roundUsage, message), ...performance } : (performance ?? null),
     data: {
       parts: toParts(message, options),
       ...(role === 'assistant' && { canResume }),

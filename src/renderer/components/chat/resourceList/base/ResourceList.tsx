@@ -81,6 +81,18 @@ function useResourceListPresentation() {
   return use(ResourceListPresentationContext)
 }
 
+function focusedItem(target: HTMLElement) {
+  const row =
+    target.role === 'listbox'
+      ? Array.from(target.querySelectorAll<HTMLElement>('[role="option"]')).find(
+          (option) => option.id === target.getAttribute('aria-activedescendant')
+        )
+      : target
+  if (row?.role !== 'option') return
+  const id = row.closest<HTMLElement>('[data-resource-menu-item]')?.dataset.resourceMenuItem
+  return id ? { id, row } : undefined
+}
+
 function Frame({
   className,
   presentation = 'left-panel',
@@ -106,6 +118,20 @@ function Frame({
   const enabled =
     active && !props.hidden && !props.inert && props['aria-hidden'] !== true && props['aria-hidden'] !== 'true'
 
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root || !enabled || meta.variant !== 'topic') return
+    function rename(event: Event) {
+      if ((event as CustomEvent).detail !== 'topic.rename' || !(event.target instanceof HTMLElement)) return
+      const item = focusedItem(event.target)
+      if (!item || !actions.startRename) return
+      event.stopPropagation()
+      actions.startRename(item.id)
+    }
+    root.addEventListener('neutron:menu-command', rename)
+    return () => root.removeEventListener('neutron:menu-command', rename)
+  }, [actions, enabled, meta.variant])
+
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     props.onKeyDown?.(event)
     const rename = event.key === 'F2' && !event.shiftKey
@@ -122,16 +148,11 @@ function Frame({
       !event.currentTarget.contains(target)
     )
       return
-    const row =
-      target.role === 'listbox'
-        ? Array.from(target.querySelectorAll<HTMLElement>('[role="option"]')).find(
-            (option) => option.id === target.getAttribute('aria-activedescendant')
-          )
-        : target
-    if (row?.role !== 'option') return
-    const id = row.closest<HTMLElement>('[data-resource-menu-item]')?.dataset.resourceMenuItem
+    const item = focusedItem(target)
+    if (!item) return
+    const { id, row } = item
     const edit = meta.variant === 'topic' ? actions.startRename : onEditItem
-    if (!id || (rename && !edit)) return
+    if (rename && !edit) return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat) return

@@ -12,7 +12,8 @@ sys.dont_write_bytecode = True
 TESTS = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(TESTS / path) for path in ("compare", "compare/fixtures", "macos/matrix")]
 
-from evidence import REFERENCE, Renderer, check_report, manifest, prepare, profile, report, require, snapshot
+from evidence import HOME, REFERENCE, Renderer, check_report, manifest, prepare, profile, report, require, snapshot
+from driver import Missing
 import flows
 from observe import STAGES, replay_profile, watch
 from manual import MANUAL, hold
@@ -65,7 +66,7 @@ def main():
         check_report(ui.build, cases)
         return hold(ui, cases)
     if args.only and args.run is not None:
-        invalid = set(args.only) - flows.AUTOMATIC
+        invalid = set(args.only) - flows.AUTOMATIC if args.only != ["draft-files"] else set()
         require(not invalid, f"以下状态需单独采集或名称不符：{sorted(invalid)}")
     groups = {}
     for case in cases:
@@ -78,6 +79,8 @@ def main():
         if args.list:
             old = capture(REFERENCE, case, "old")
             how = "自动" if key in flows.AUTOMATIC else "观察回放" if key in STAGES else "专项" if key in MANUAL else "未覆盖"
+            if key == "draft-files":
+                how = "单独选取附件"
             print(case["slug"], "原版" if "size" in old else "仅 RS" if width == 560 else "缺原版", how,
                   case["title"], sep="\t")
         groups.setdefault((width, theme), {})[key] = case
@@ -86,6 +89,13 @@ def main():
         return
     ui = Renderer(args.run)
     check_report(ui.build, cases)
+    if args.only == ["draft-files"]:
+        pending = [group["draft-files"] for group in groups.values()
+                   if not args.resume or not (ui.folder / "rs" / (group["draft-files"]["slug"] + ".png")).is_file()]
+        if pending:
+            flows.draft_files(ui, pending)
+        return check_report(ui.build, cases)
+    missed = []
     for pair, items in groups.items():
         pending = {k: item for k, item in items.items() if k in flows.AUTOMATIC and
                    (not args.resume or not (ui.folder / "rs" / (item["slug"] + ".png")).is_file())}
@@ -96,9 +106,17 @@ def main():
         for group in flows.GROUPS:
             if any(k in pending for k in group):
                 print("操作", *[k for k in group if k in pending], flush=True)
-                flows.collect(ui, group, pending)
+                try:
+                    flows.collect(ui, group, pending)
+                except Missing as error:
+                    if group[0] not in flows.HOVER:
+                        raise
+                    ui.wait(*HOME)
+                    missed.append(pending[group[0]]["slug"])
+                    print("未确认", missed[-1], error, flush=True)
         profile()
     check_report(ui.build, cases)
+    require(not missed, "悬停或用量详情尚未通过：" + "、".join(missed))
 
 
 if __name__ == "__main__":

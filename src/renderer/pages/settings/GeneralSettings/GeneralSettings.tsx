@@ -54,7 +54,9 @@ import type { OutputFor } from '@shared/ipc/types'
 import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
 
+import { systemOptions } from '../systemOptions'
 import { ContextManagementSettings } from './ContextManagementSettings'
+import { LoginItem } from './LoginItem'
 
 function getRetryFallbackModelsTriggerLabel(
   rawFallbackModelIds: readonly UniqueModelId[],
@@ -85,6 +87,7 @@ function getRetryFallbackModelsTriggerLabel(
 const defaultByPassRules = 'localhost,127.0.0.1,::1'
 
 const GeneralSettings: FC = () => {
+  const system = systemOptions()
   const systemNotice = rsUnavailable('systemOptions')
   const cdpNotice = rsUnavailable('cdp')
   const { t } = useTranslation()
@@ -373,16 +376,19 @@ const GeneralSettings: FC = () => {
       </SettingGroup>
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.general.sections.startup')}</SettingTitle>
-        {systemNotice && <SettingDescription role="status">{systemNotice}</SettingDescription>}
         <SettingDivider />
-        <SettingRow id="setting-general-launch-onboot" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.launch.onboot')}</SettingRowTitle>
-          <Switch
-            disabled={!!systemNotice}
-            checked={launchOnBoot}
-            onCheckedChange={(checked) => void setLaunchOnBoot(checked)}
-          />
-        </SettingRow>
+        {system ? (
+          <LoginItem api={system} />
+        ) : (
+          <SettingRow id="setting-general-launch-onboot" className="scroll-mt-6">
+            <SettingRowTitle>{t('settings.launch.onboot')}</SettingRowTitle>
+            <Switch
+              disabled={!!systemNotice}
+              checked={launchOnBoot}
+              onCheckedChange={(checked) => void setLaunchOnBoot(checked)}
+            />
+          </SettingRow>
+        )}
       </SettingGroup>
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.general.sections.network')}</SettingTitle>
@@ -479,12 +485,13 @@ const GeneralSettings: FC = () => {
       </SettingGroup>
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.general.sections.runtime')}</SettingTitle>
+        {systemNotice && <SettingDescription role="status">{systemNotice}</SettingDescription>}
         <SettingDivider />
         <SettingRow id="setting-general-hardware-acceleration" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.hardware_acceleration.title')}</SettingRowTitle>
           <Switch
             disabled={!!systemNotice}
-            checked={disableHardwareAcceleration}
+            checked={!systemNotice && disableHardwareAcceleration}
             onCheckedChange={handleHardwareAccelerationChange}
           />
         </SettingRow>

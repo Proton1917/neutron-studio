@@ -13,8 +13,10 @@ rs-ax PID choose 下拉框 选项名 [序号]
 rs-ax PID set|replace 目标 文本 [序号]   （文本为 - 时读取标准输入）
 rs-ax PID resize 宽 高
 rs-ax PID fit 宽 高
+NEUTRON_RS_AX_QUICK=1 rs-ax PID tree|press|capture  （仅隔离后台的快捷助手）
+rs-ax PID check-fixtures|pick-fixtures 隔离资料内的公开附件目录
 rs-ax PID capture 工作树内.context下的PNG绝对路径
-rs-ax PID menu 设置…|新建话题|搜索消息…|快捷助手…|文件库|旧版资料（只读）…|重新加载|显示或隐藏侧栏|退出 Neutron Studio RS
+rs-ax PID menu 设置…|新建话题|重命名话题…|搜索消息…|快捷助手…|文件库|旧版资料与导入…|重新加载|显示或隐藏侧栏|退出 Neutron Studio RS
 目标按名称、角色（如 AXTextArea）或 角色=名称 精确匹配。重名时序号从 1 开始。
 """
 
@@ -125,6 +127,7 @@ func capture(_ path: String, _ window: AXUIElement, _ app: NSRunningApplication)
           image.width % w == 0, image.width / w > 0, image.width / w * h == image.height
     else { throw NSError(domain: "RS 截图失败或原生像素尺寸与主窗口不一致", code: 1) }
     let report: [String: Any] = ["viewport": [w, h], "scale": image.width / w,
+                                 "uptimeNs": clock_gettime_nsec_np(CLOCK_UPTIME_RAW),
                                  "pixels": [image.width, image.height], "window": id, "layer": layer,
                                  "onscreen": onscreen, "pid": app.processIdentifier]
     let data = try JSONSerialization.data(withJSONObject: report)
@@ -165,12 +168,17 @@ guard trusted() else { fail("macOS 未允许访问 RS 辅助功能。未请求�
 if args == ["trust"] { print("RS 辅助功能权限检查通过。"); exit(0) }
 guard args.count >= 2, let pid = pid_t(args[0]), pid > 0 else { fail(usage) }
 let command = args[1]
+let quick = ProcessInfo.processInfo.environment["NEUTRON_RS_AX_QUICK"] == "1"
+if quick {
+    guard ProcessInfo.processInfo.environment["NEUTRON_RS_BACKGROUND"] == "1",
+          ["tree", "press", "capture"].contains(command) else { fail(usage) }
+}
 let writing = command == "set" || command == "replace"
 let required = writing || command == "choose" ? 4 : 3
 let query = args.count > 2 ? args[2] : ""
 switch command {
 case "tree": guard args.count <= 3 else { fail(usage) }
-case "capture": guard args.count == 3 else { fail(usage) }
+case "capture", "check-fixtures", "pick-fixtures": guard args.count == 3 else { fail(usage) }
 case "hover-title", "escape": guard args.count == 2 else { fail(usage) }
 case "menu", "resize", "fit": break
 case "increment", "decrement", "press", "timed-press", "select", "scroll", "set", "replace", "focus", "hover", "choose", "show-menu", "rename-topic", "topic-menu":
@@ -188,16 +196,151 @@ func requireSession() {
 requireSession()
 let ax = AXUIElementCreateApplication(pid)
 check(AXUIElementSetMessagingTimeout(ax, 4), "设置测试进程的辅助功能读取超时")
-// AppKit reports windows which cannot become key as AXDialog. Match only the
-// isolated worktree's single mouse-transparent WK window below the normal layer.
-func backgroundStudio(_ element: AXUIElement) -> Bool {
+// The only native dialog this command can operate is the isolated process's open panel.
+if command == "check-fixtures" || command == "pick-fixtures" {
+    let folder = URL(fileURLWithPath: query)
+    let files = ["01.txt", "02.png", "03.pdf"]
+    guard ProcessInfo.processInfo.environment["NEUTRON_RS_BACKGROUND"] == "1",
+          let profile = ProcessInfo.processInfo.environment["NEUTRON_RS_DATA_DIR"],
+          folder.deletingLastPathComponent().path == profile,
+          folder.lastPathComponent.range(of: "^composer-[a-z0-9_]{8}$", options: .regularExpression) != nil,
+          folder.resolvingSymlinksInPath().path == query,
+          (try? FileManager.default.contentsOfDirectory(atPath: query).sorted()) == files,
+          CGPreflightPostEventAccess(), CGPreflightScreenCaptureAccess(),
+          app.activationPolicy == .accessory, !app.isActive, !app.isHidden, !app.isTerminated
+    else { fail("仅允许后台隔离实例选择公开附件，需要已有的发事件和截图权限。") }
+    if command == "check-fixtures" { exit(0) }
+
+    func owned(_ element: AXUIElement) -> Bool {
+        var owner: pid_t = 0
+        return AXUIElementGetPid(element, &owner) == .success && owner == pid
+    }
+    func activeTarget() -> Bool {
+        !app.isActive && !app.isHidden && !app.isTerminated && app.activationPolicy == .accessory
+    }
+    func control(_ parent: AXUIElement, _ key: String) -> AXUIElement? {
+        guard let raw = parent.read(key), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        let element = raw as! AXUIElement
+        return owned(element) ? element : nil
+    }
+    func waitFor(_ test: () -> Bool) -> Bool {
+        for _ in 0..<30 {
+            guard activeTarget() else { return false }
+            if test() { return true }
+            usleep(100000)
+        }
+        return false
+    }
+    func panel() -> AXUIElement? {
+        let windows = ax.read(kAXWindowsAttribute) as? [AXUIElement] ?? []
+        let dialogs = windows.filter { owned($0) && $0.read(kAXModalAttribute) as? Bool == true }
+        guard dialogs.count == 1, let dialog = dialogs.first,
+              let button = control(dialog, kAXDefaultButtonAttribute),
+              let title = button.read(kAXTitleAttribute) as? String, ["打开", "Open"].contains(title),
+              let cancel = control(dialog, kAXCancelButtonAttribute),
+              let back = cancel.read(kAXTitleAttribute) as? String, ["取消", "Cancel"].contains(back)
+        else { return nil }
+        return dialog
+    }
+    guard waitFor({ panel() != nil }), let dialog = panel()
+    else { fail("未能在目标进程内定位唯一的打开面板。") }
+    func samePanel() -> Bool {
+        guard activeTarget(), let current = panel() else { return false }
+        return CFEqual(current, dialog)
+    }
+    func stop(_ reason: String) -> Never {
+        if samePanel(), let cancel = control(dialog, kAXCancelButtonAttribute) {
+            _ = AXUIElementPerformAction(cancel, kAXPressAction as CFString)
+        }
+        fail(reason)
+    }
+    func send(_ key: CGKeyCode, _ flags: CGEventFlags) {
+        requireSession()
+        guard samePanel() else { stop("打开面板已变化。") }
+        for down in [true, false] {
+            guard activeTarget(), let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
+            else { stop("无法将按键发送到隔离面板。") }
+            event.flags = flags
+            event.postToPid(pid)
+        }
+    }
+    // Navigate only by absolute path. Never enumerate the initially displayed directory.
+    send(5, [.maskCommand, .maskShift])
+    func pathField() -> AXUIElement? {
+        guard let field = control(ax, kAXFocusedUIElementAttribute),
+              let role = field.read(kAXRoleAttribute) as? String, [kAXTextFieldRole, kAXComboBoxRole].contains(role),
+              let sheet = control(field, kAXTopLevelUIElementAttribute),
+              sheet.read(kAXRoleAttribute) as? String == kAXSheetRole,
+              let window = control(field, kAXWindowAttribute), CFEqual(dialog, window)
+        else { return nil }
+        return field
+    }
+    guard waitFor({ pathField() != nil }), let field = pathField(),
+          AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, query as CFString) == .success,
+          waitFor({ field.read(kAXValueAttribute) as? String == query }),
+          let sheet = control(field, kAXTopLevelUIElementAttribute),
+          let go = control(sheet, kAXDefaultButtonAttribute),
+          let title = go.read(kAXTitleAttribute) as? String, ["前往", "Go", "打开", "Open"].contains(title),
+          activeTarget(), AXUIElementPerformAction(go, kAXPressAction as CFString) == .success
+    else { stop("无法定位公开附件目录。") }
+
+    func showsPublicFolder(_ element: AXUIElement, depth: Int = 0) -> Bool {
+        guard owned(element), depth < 6, let role = element.read(kAXRoleAttribute) as? String else { return false }
+        if role == kAXPopUpButtonRole {
+            return [kAXValueAttribute, kAXTitleAttribute].contains {
+                element.read($0) as? String == folder.lastPathComponent
+            }
+        }
+        guard [kAXWindowRole, kAXGroupRole, kAXToolbarRole, kAXSplitGroupRole].contains(role) else { return false }
+        let children = element.read(kAXChildrenAttribute) as? [AXUIElement] ?? []
+        return children.contains { showsPublicFolder($0, depth: depth + 1) }
+    }
+    func fileList() -> AXUIElement? {
+        guard let list = control(ax, kAXFocusedUIElementAttribute),
+              let role = list.read(kAXRoleAttribute) as? String,
+              [kAXOutlineRole, kAXListRole, kAXTableRole, kAXBrowserRole, "AXGrid"].contains(role),
+              let window = control(list, kAXWindowAttribute), CFEqual(dialog, window)
+        else { return nil }
+        return list
+    }
+    guard waitFor({ fileList() != nil && showsPublicFolder(dialog) })
+    else { stop("未在目标面板中确认公开附件目录及文件列表。") }
+    send(0, [.maskCommand])
+    func paths(_ element: AXUIElement, depth: Int = 0) -> [String] {
+        guard owned(element), depth <= 4 else { return [] }
+        if let url = element.read(kAXURLAttribute) as? URL, url.isFileURL { return [url.path] }
+        if let path = element.read(kAXFilenameAttribute) as? String, path.hasPrefix("/") { return [path] }
+        return (element.read(kAXChildrenAttribute) as? [AXUIElement] ?? []).flatMap { paths($0, depth: depth+1) }
+    }
+    func publicSelection() -> Bool {
+        guard let list = fileList(),
+              let rows = (list.read(kAXSelectedRowsAttribute) ?? list.read(kAXSelectedChildrenAttribute)) as? [AXUIElement],
+              rows.count == files.count else { return false }
+        let expected = files.map { folder.appendingPathComponent($0).path }
+        return rows.map { Set(paths($0)) } == expected.map { Set([$0]) } && expected.allSatisfy {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: $0)
+            return attrs?[.type] as? FileAttributeType == .typeRegular && attrs?[.referenceCount] as? Int == 1
+        }
+    }
+    guard waitFor(publicSelection), samePanel(), showsPublicFolder(dialog), publicSelection(),
+          let button = control(dialog, kAXDefaultButtonAttribute),
+          button.read(kAXEnabledAttribute) as? Bool == true
+    else { stop("未能逐一验证所选三个文件的绝对路径和顺序。") }
+    requireSession()
+    guard activeTarget() else { stop("目标已激活或退出。") }
+    button.act(kAXPressAction)
+    exit(0)
+}
+
+// AppKit reports non-key background windows as AXDialog.
+func backgroundStudio(_ element: AXUIElement, title: String = "Neutron Studio RS") -> Bool {
     var id = CGWindowID(0)
     guard ProcessInfo.processInfo.environment["NEUTRON_RS_BACKGROUND"] == "1",
           app.activationPolicy == .accessory, !app.isActive, !app.isHidden,
           element.read(kAXRoleAttribute) as? String == kAXWindowRole,
           element.read(kAXSubroleAttribute) as? String == kAXDialogSubrole,
-          element.read(kAXTitleAttribute) as? String == "Neutron Studio RS",
-          (ax.read(kAXWindowsAttribute) as? [AXUIElement])?.count == 1,
+          element.read(kAXTitleAttribute) as? String == title,
+          (ax.read(kAXWindowsAttribute) as? [AXUIElement])?.count == (quick ? 2 : 1),
           windowID(element, &id) == .success, id != 0,
           let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
           info.count == 1, let row = info.first,
@@ -212,10 +355,20 @@ func resolveWindow() -> AXUIElement {
     let deadline = ProcessInfo.processInfo.systemUptime + 18
     repeat {
         requireSession()
-        if let main = ax.read(kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() {
+        if !quick, let main = ax.read(kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() {
             return main as! AXUIElement
         }
         let windows = ax.read(kAXWindowsAttribute) as? [AXUIElement] ?? []
+        if quick {
+            let candidates = windows.filter { $0.read(kAXTitleAttribute) as? String == "快捷助手" }
+            if candidates.count == 1, let assistant = candidates.first,
+               windows.contains(where: { backgroundStudio($0) }),
+               backgroundStudio(assistant, title: "快捷助手"),
+               assistant.read(kAXMinimizedAttribute) as? Bool == false { return assistant }
+            guard windows.count <= 2, !app.isTerminated, !app.isActive, !app.isHidden else { break }
+            usleep(200000)
+            continue
+        }
         if windows.count == 1, windows[0].read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole ||
             backgroundStudio(windows[0]) {
             return windows[0]
@@ -224,14 +377,15 @@ func resolveWindow() -> AXUIElement {
               ProcessInfo.processInfo.environment["NEUTRON_RS_BACKGROUND"] == "1" else { break }
         usleep(200000)
     } while ProcessInfo.processInfo.systemUptime < deadline
-    fail("未找到唯一的 RS 标准窗口。")
+    fail(quick ? "未找到唯一的隔离快捷助手窗口。" : "未找到唯一的 RS 标准窗口。")
 }
 let window = resolveWindow()
 var owner: pid_t = 0
 check(AXUIElementGetPid(window, &owner), "主窗口 PID")
 guard owner == pid else { fail("主窗口归属不符。") }
 if ["capture", "hover", "hover-title", "escape", "choose", "show-menu"].contains(command) {
-    guard window.read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole || backgroundStudio(window)
+    guard window.read(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole ||
+          backgroundStudio(window, title: quick ? "快捷助手" : "Neutron Studio RS")
     else { fail("目标不是 RS 的主窗口。") }
 }
 let children = window.read(kAXChildrenAttribute) as? [AXUIElement] ?? []
@@ -272,7 +426,7 @@ if command == "resize" || command == "fit" {
 
 if command == "menu" {
     let menus = ["设置…": "Neutron Studio RS", "退出 Neutron Studio RS": "Neutron Studio RS",
-                 "文件库": "文件", "旧版资料（只读）…": "文件", "新建话题": "对话", "搜索消息…": "对话",
+                 "文件库": "文件", "旧版资料与导入…": "文件", "新建话题": "对话", "重命名话题…": "对话", "搜索消息…": "对话",
                  "快捷助手…": "对话", "重新加载": "显示", "显示或隐藏侧栏": "窗口"]
     guard args.count == 3, let parent = menus[args[2]] else { fail(usage) }
     let items = ax.child(kAXMenuBarAttribute).read(kAXChildrenAttribute) as? [AXUIElement] ?? []

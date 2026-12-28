@@ -10,6 +10,7 @@ import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreference
 import { useCustomCss } from '@renderer/hooks/useCustomCss'
 import { useLanguageSync } from '@renderer/hooks/useLanguageSync'
 import { useWebSearchFallbackNotice } from '@renderer/hooks/useWebSearchFallbackNotice'
+import { rsUnavailable } from '@renderer/utils/rsAvailability'
 
 import HomeWindow from './home/HomeWindow'
 
@@ -38,7 +39,8 @@ function QuickAssistantRuntime(): null {
  * Why not migrate further to DataApi `useQuery('/assistants/:id')`: see the
  * design note above `currentAssistant` in HomeWindow.
  */
-function QuickAssistantApp(): React.ReactElement {
+function QuickAssistantApp({ children }: { children?: React.ReactNode }) {
+  const voiceAvailable = !rsUnavailable('voice')
   return (
     // Outer boundary: ancestor of the providers, so a provider throwing during render
     // falls back to the context-free fatal fallback instead of white-screening.
@@ -51,13 +53,11 @@ function QuickAssistantApp(): React.ReactElement {
               card while the window runtime and popup/toast hosts (siblings, outside this
               boundary) keep running. This window has no TabRouter, so unlike
               main/subWindow it can't rely on the per-tab RouteErrorFallback here. */}
-          <ErrorBoundary>
-            <HomeWindow />
-          </ErrorBoundary>
+          <ErrorBoundary>{children ?? <HomeWindow />}</ErrorBoundary>
           <PopupHost />
           <ToastHost />
-          <DictationShortcutHost />
-          <VoicePlaybackHost />
+          {voiceAvailable && <DictationShortcutHost />}
+          {voiceAvailable && <VoicePlaybackHost />}
         </CodeStyleProvider>
       </ThemeProvider>
     </ErrorBoundary>

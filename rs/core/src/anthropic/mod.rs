@@ -178,7 +178,7 @@ pub fn build(req: &Request, key: &str) -> Result<WireRequest, String> {
         }
     }
 
-    let mut body = json!({"model":model.model,"stream":true});
+    let mut body = json!({"model":model.model,"stream":!req.non_streaming});
     body["messages"] = Value::Array(messages);
     if !req.system.is_empty() {
         body["system"] = json!(&req.system);

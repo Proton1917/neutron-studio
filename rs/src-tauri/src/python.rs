@@ -20,6 +20,7 @@ pub async fn python_execute(
     id: String,
     args: Value,
 ) -> Result<PythonOutput, String> {
+    let _activity = neutron_core::power::Activity::begin();
     scheduler.execute_manual(id, args).await
 }
 

@@ -10,6 +10,7 @@ import { LocalBackupManager } from '@renderer/components/LocalBackupManager'
 import { LocalBackupModal, useLocalBackupModal } from '@renderer/components/LocalBackupModals'
 import Selector from '@renderer/components/Selector'
 import {
+  SettingDescription,
   SettingDivider,
   SettingGroup,
   SettingRow,
@@ -22,11 +23,96 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { formatFileSize } from '@renderer/utils/file'
+
+import BackupPopup from './BackupPopup'
+import RestorePopup from './RestorePopup'
+import { rsBackup, type RecoveryPoint, type RsBackup } from './rsBackup'
 
 const logger = loggerService.withContext('LocalBackupSettings')
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
 
-const LocalBackupSettings: React.FC = () => {
+function RsLocalBackups({ api }: { api: RsBackup }) {
+  const { t } = useTranslation()
+  const { theme } = useTheme()
+  const [slim, setSlim] = usePreference('data.backup.general.skip_backup_file')
+  const [points, setPoints] = useState<RecoveryPoint[]>([])
+  const [recovering, setRecovering] = useState<string>()
+
+  useEffect(() => {
+    void api.points().then(setPoints, (error) => toast.error(formatErrorMessage(error)))
+  }, [api])
+
+  async function recover(id: string) {
+    setRecovering(id)
+    try {
+      if (await api.restore(id)) window.location.reload()
+    } catch (error) {
+      toast.error(formatErrorMessage(error))
+    } finally {
+      setRecovering(undefined)
+    }
+  }
+
+  return (
+    <>
+      <SettingGroup theme={theme}>
+        <SettingTitle>{t('settings.data.local.title')}</SettingTitle>
+        <SettingDescription>{t(slim ? 'slim' : 'full', { ns: 'rsBackup' })}</SettingDescription>
+        <SettingDescription>{t('privacy', { ns: 'rsBackup' })}</SettingDescription>
+        <SettingDivider />
+        <SettingRow id="setting-data-local-backup-directory" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.general.backup.title')}</SettingRowTitle>
+          <RowFlex className="gap-1.25">
+            <Button variant="outline" disabled={!!recovering} onClick={() => BackupPopup.show()}>
+              <Save size={14} />
+              {t('settings.data.local.backup.button')}
+            </Button>
+            <Button variant="outline" disabled={!!recovering} onClick={() => RestorePopup.show()}>
+              <FolderOpen size={14} />
+              {t('settings.general.restore.button')}
+            </Button>
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow>
+          <SettingRowTitle>{t('settings.data.backup.skip_file_data_title')}</SettingRowTitle>
+          <Switch
+            aria-label={t('settings.data.backup.skip_file_data_title')}
+            checked={slim}
+            onCheckedChange={(value) => void setSlim(value)}
+          />
+        </SettingRow>
+      </SettingGroup>
+      <SettingGroup theme={theme}>
+        <SettingTitle>{t('points', { ns: 'rsBackup' })}</SettingTitle>
+        <SettingDescription>{t('retention', { ns: 'rsBackup' })}</SettingDescription>
+        {points.map(({ id, time, size }) => (
+          <SettingRow key={id}>
+            <SettingRowTitle>
+              {dayjs(time).format('YYYY-MM-DD HH:mm:ss')} · {formatFileSize(size)}
+            </SettingRowTitle>
+            <Button
+              variant="outline"
+              disabled={!!recovering}
+              aria-label={`${t('settings.data.local.backup.manager.restore.text')} ${dayjs(time).format('YYYY-MM-DD HH:mm:ss')}`}
+              loading={recovering === id}
+              onClick={() => void recover(id)}>
+              {t('settings.data.local.backup.manager.restore.text')}
+            </Button>
+          </SettingRow>
+        ))}
+      </SettingGroup>
+    </>
+  )
+}
+
+function LocalBackupSettings() {
+  const api = rsBackup()
+  return api ? <RsLocalBackups api={api} /> : <ElectronLocalBackupSettings />
+}
+
+const ElectronLocalBackupSettings: React.FC = () => {
   const [, setLocalBackupAutoSync] = usePreference('data.backup.local.auto_sync')
   const [localBackupDir, setLocalBackupDir] = usePreference('data.backup.local.dir')
   const [localBackupMaxBackups, setLocalBackupMaxBackups] = usePreference('data.backup.local.max_backups')

@@ -118,6 +118,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
 
     def stream(self, protocol, reply, options, event):
+        if reply.action == "summary" and protocol == "chat":
+            usage = event["usage"]
+            receipt = dict(prompt_tokens=usage["input"], completion_tokens=usage["output"],
+                           completion_tokens_details={"reasoning_tokens": usage["reasoning"]},
+                           prompt_tokens_details={"cached_tokens": usage["cached"]})
+            if "cost" in usage:
+                receipt["cost"] = usage["cost"]
+            return self.json_reply(200, dict(
+                choices=[dict(index=0, message=dict(role="assistant", content=reply.text), finish_reason="stop")],
+                usage=receipt))
         self.headers_for(200, "text/event-stream; charset=utf-8")
         frames = STREAMS[protocol](reply, **options)
         if reply.end == "error":

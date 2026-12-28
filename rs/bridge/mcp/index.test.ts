@@ -16,15 +16,38 @@ const fixture = vi.hoisted(() => ({
   library: {} as Record<string, unknown>,
   servers: [] as unknown[],
   launches: 0,
+  listener: undefined as undefined | ((event: { payload: unknown }) => void),
+  unsubscribed: [] as string[],
+  disconnected: [] as string[],
   purpose: '计算两个整数的最大公约数。',
   decisions: [] as unknown[],
   stopped: [] as string[],
   pending: null as ToolSegment | null
 }))
 
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: async (name: string, fn: typeof fixture.listener) => {
+    if (name === 'mcp-runtime') fixture.listener = fn
+    return () => {}
+  }
+}))
+
 vi.mock('@tauri-apps/api/core', () => ({
   async invoke(cmd: string, input: any) {
     switch (cmd) {
+      case 'mcp_protocol_drain':
+      case 'external_tools':
+        return []
+      case 'mcp_disconnect':
+        fixture.disconnected.push(input.serverId)
+        return
+      case 'mcp_unobserve':
+        fixture.unsubscribed.push(input.id)
+        return
+      case 'mcp_stop':
+        return
+      case 'mcp_observe':
+        return true
       case 'read_records':
         return copyForIpc(fixture.records)
       case 'patch_records':
@@ -91,6 +114,9 @@ beforeEach(() => {
     library: {},
     servers: [],
     launches: 0,
+    unsubscribed: [],
+    disconnected: [],
+    listener: undefined,
     purpose: '计算两个整数的最大公约数。',
     decisions: [],
     stopped: [],
@@ -227,6 +253,9 @@ it('serves the original renderer DataApi and MCP RPC envelopes without opening a
   const { bridge, start } = createBridge()
   install(bridge)
   await start()
+  expect(await window.api.ipcApi.request('mcp.protocol_install.list_pending')).toEqual({ ok: true, data: [] })
+  expect(fixture.servers).toEqual([])
+  expect(fixture.launches).toBe(0)
   const path = '/mcp-servers'
   const response = await window.api.dataApi.request({
     id: 'new',
@@ -501,4 +530,71 @@ it('keeps MCP values out of the renderer catalog and invalidates discovery when 
   expect(local.env?.EXAMPLE).toBe('••••••••')
   await expect(data('PATCH', { args: ['changed'] }, local.id)).rejects.toThrow('连接已变化')
   expect(JSON.stringify([fixture.records, fixture.servers])).not.toContain('private-value')
+})
+
+it('keeps only active server sessions warm and cancels one resource observer without closing a peer', async () => {
+  const { data } = await open()
+  const { id } = await data('POST', {
+    name: 'math',
+    type: 'stdio',
+    command: 'uvx',
+    args: ['math'],
+    registryUrl: 'https://example.invalid/simple',
+    longRunning: true,
+    isActive: true
+  })
+  await data('POST', { name: 'inactive', type: 'stdio', command: 'python3', isActive: false })
+  const { bridge } = createBridge()
+  document.documentElement.dataset.rsWindow = 'quick'
+  try {
+    await new Catalog(bridge, () => {}).load(true)
+    expect(fixture.launches).toBe(0)
+  } finally {
+    delete document.documentElement.dataset.rsWindow
+  }
+  const catalog = new Catalog(bridge, () => {})
+  await catalog.load(true)
+  await vi.waitFor(async () => expect(await catalog.version(id, false)).toBe('1.0.0'))
+  expect(fixture.launches).toBe(1)
+  expect(catalog.get(id).row).toMatchObject({ registryUrl: 'https://example.invalid/simple', longRunning: true })
+  const events: unknown[] = []
+  window.api.ipcApi.on('mcp.resource.changed', (payload) => events.push(payload))
+  const uri = 'math://stats'
+  const a = crypto.randomUUID(),
+    b = crypto.randomUUID()
+  await catalog.observeResource(id, uri, a)
+  await catalog.observeResource(id, uri, b)
+  await catalog.cancel(a)
+  fixture.listener!({ payload: { serverId: id, change: { kind: 'updated', uri } } })
+  expect(events).toMatchObject([
+    { requestId: a, state: 'reconnecting' },
+    { requestId: a, state: 'subscribed' },
+    { requestId: b, state: 'reconnecting' },
+    { requestId: b, state: 'subscribed' },
+    { requestId: b, state: 'updated' }
+  ])
+  await catalog.stop(id)
+  expect(fixture.unsubscribed).toEqual([a, b])
+  expect(events.at(-1)).toMatchObject({ requestId: b, state: 'closed' })
+  expect(fixture.disconnected).toContain(id)
+  expect(await catalog.version(id, false)).toBeNull()
+})
+
+it('imports protocol endpoints disabled, rejects duplicate origins, and requires trust before activation', async () => {
+  const { catalog, data } = await open()
+  const remote = {
+    name: 'remote',
+    type: 'sse' as const,
+    baseUrl: 'http://127.0.0.1:1/events',
+    installSource: 'protocol' as const,
+    isTrusted: false as const,
+    isActive: false as const,
+    installedAt: 1
+  }
+  await expect(catalog.importServers([remote, { ...remote, name: 'other' }])).rejects.toThrow('重复')
+  expect(fixture.servers).toEqual([])
+  const [row] = await catalog.importServers([remote])
+  expect(row).toMatchObject(remote)
+  await expect(data('PATCH', { isActive: true }, row.id)).rejects.toThrow('信任')
+  expect(fixture.launches).toBe(0)
 })

@@ -375,8 +375,9 @@ registerCommand('message.exportMarkdownReason', async ({ actions, messageForExpo
 })
 
 registerCommand('message.exportWord', async ({ actions, messageForExport }) => {
-  const { getMessageTitle, messageToMarkdown } = await import('@renderer/services/ExportService')
-  const markdown = await messageToMarkdown(messageForExport)
+  const { getMessageTitle, messageToMarkdown, wordMarkdown } = await import('@renderer/services/ExportService')
+  const markdown =
+    '__TAURI_INTERNALS__' in window ? await wordMarkdown([messageForExport]) : await messageToMarkdown(messageForExport)
   const title = await getMessageTitle(messageForExport)
   await actions.exportToWord?.(markdown, title)
 })

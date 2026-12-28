@@ -22,7 +22,7 @@ const textExtensions = [
   'rs'
 ]
 export const ACCEPT = [...PHOTO_TYPES, 'application/pdf', 'text/*', ...textExtensions.map((ext) => '.' + ext)].join(',')
-export const MAX_BYTES = 16 * 1024 * 1024
+export const MAX_BYTES = 100 * 1024 * 1024
 
 export interface PreparedFile {
   attachment: Attachment
@@ -98,7 +98,7 @@ async function readBytes(file: File) {
 export async function readAttachment(file: File): Promise<PreparedFile> {
   const { name, type } = file
   if (!file.size) throw new Error('文件为空。')
-  if (file.size > MAX_BYTES) throw new Error('附件总大小不能超过 16 MiB。')
+  if (file.size > MAX_BYTES) throw new Error('附件总大小不能超过 100 MiB。')
   const bytes = await readBytes(file)
   if (bytes.length !== file.size) throw new Error('文件在读取时发生变化，请重新添加。')
   const mime = binaryType(bytes)

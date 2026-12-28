@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { buildToolResponseFromPart, findToolPartByCallId } from '@renderer/components/chat/messages/tools/toolResponse'
 import { getMessageListPartId, toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { providerErrorText } from '@renderer/utils/error'
+import { resolveMessageCitations } from '@renderer/utils/message/citations'
 import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
 import { getTextFromParts, getTranslationFromParts } from '@renderer/utils/message/partsHelpers'
 import { chatProgress } from '@shared/ai/chatProgress'
@@ -71,6 +72,19 @@ function answer(overrides: Partial<RustMessage> = {}): RustMessage {
 
 describe('Rust to 2.3.5 message projection', () => {
   afterEach(() => replaceToolInfo([]))
+
+  it.each(['web_search', 'web_fetch'])('客户端 %s 的原始结果可用于正文引用', (name) => {
+    const source = { id: 'abab1234-1', url: 'https://example.org/theorem', title: '直角三角形', content: '勾股定理' }
+    const call = {
+      id: 'lookup',
+      name,
+      arguments: name === 'web_search' ? { query: '勾股定理' } : { urls: [source.url] }
+    }
+    const parts = toParts(
+      answer({ segments: [{ ...tool, call, status: 'success', approved: true, result: JSON.stringify([source]) }] })
+    )
+    expect(resolveMessageCitations(parts).byId.get(source.id)).toMatchObject({ url: source.url, title: source.title })
+  })
 
   it('keeps the local missing stream marker readable without exposing secrets or provider payloads', () => {
     const source = '聊天流中断，缺少 [DONE] 结束帧'
@@ -259,4 +273,27 @@ describe('Rust to 2.3.5 message projection', () => {
     expect(toGroupId(null)).toBe(0)
     expect(toGroupId(questionId)).not.toBe(toGroupId(messageId))
   })
+})
+
+it('回读聊天用量时分别汇总协作阶段的报价和按价目表计算的费用', () => {
+  const snapshot = {
+    currency: 'CNY' as const,
+    capturedAt: new Date(0).toISOString(),
+    inputPerMillionTokens: 2,
+    outputPerMillionTokens: 8
+  }
+  const msg = answer({
+    usagePricing: { snapshot: null, reportedCurrency: 'USD' },
+    roundUsage: [usage, { ...usage, cost: null }, { ...usage, cost: null }],
+    summaryModels: {
+      1: { id: 'quick::fast', name: '快速', model: 'fast', protocol: 'chat', usagePricing: { snapshot } }
+    }
+  })
+  const stats = MessageSchema.parse(toMessage(msg, { assistant })).stats
+  expect(stats?.unpricedRequestCount).toBe(1)
+  expect(stats?.costs).toMatchObject([
+    { currency: 'CNY', computedRequestCount: 1, providerReportedRequestCount: 0 },
+    { currency: 'USD', amount: 0.002, computedRequestCount: 0, providerReportedRequestCount: 1 }
+  ])
+  expect(stats?.costs?.[0].amount).toBeCloseTo((23 * 2 + 11 * 8) / 1e6, 12)
 })

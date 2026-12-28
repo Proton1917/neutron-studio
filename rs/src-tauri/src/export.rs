@@ -1,13 +1,14 @@
 //! Export destinations are capabilities issued by AppKit in this main window.
 use crate::files;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use neutron_core::store::Store;
-use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSArray, NSString, NSURL};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use block2::RcBlock;
+use neutron_core::{model::Attachment, store::Store};
+use objc2::rc::Retained;
+use objc2_app_kit::{NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
+use objc2_foundation::{NSArray, NSBundle, NSError, NSString, NSURL};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap,
     fs::{self, OpenOptions},
     io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -17,7 +18,10 @@ use std::{
 use tauri::{Manager, WebviewWindow};
 use uuid::Uuid;
 
-#[derive(Clone)]
+pub(crate) const ACCESS_SCOPE: &str = "export-access";
+const MARKDOWN: &str = "markdown";
+
+#[derive(Clone, Serialize, Deserialize)]
 struct Location {
     path: PathBuf,
     device: u64,
@@ -54,7 +58,6 @@ impl Location {
 struct Grants {
     selected: Option<Location>,
     saved: Option<Location>,
-    vaults: BTreeMap<String, Location>,
 }
 
 #[derive(Default)]
@@ -80,6 +83,11 @@ pub(crate) fn saved(window: &WebviewWindow, path: &Path) {
 )]
 pub enum Export {
     ChooseVault,
+    ForgetVault {
+        name: String,
+    },
+    ChooseMarkdown,
+    ForgetMarkdown,
     Vaults,
     VaultFiles {
         name: String,
@@ -96,6 +104,13 @@ pub enum Export {
     },
     MakeAssets {
         path: PathBuf,
+    },
+    AttachmentTargets {
+        mime: String,
+    },
+    OpenAttachment {
+        file: Attachment,
+        target: String,
     },
     Target {
         path: PathBuf,
@@ -131,13 +146,56 @@ fn check_directory(path: &Path, profile: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn vault_root(grants: &Grants, name: &str) -> Result<PathBuf, String> {
-    let loc = grants
-        .vaults
-        .get(name)
+fn remember(db: &Store, key: &str, folder: &Path, profile: &Path) -> Result<(), String> {
+    check_directory(folder, profile)?;
+    let loc = Location::capture(folder)?;
+    db.patch_records(
+        ACCESS_SCOPE,
+        &Map::from_iter([(key.to_owned(), json!(loc))]),
+        &[],
+    )
+}
+
+fn forget(db: &Store, key: &str) -> Result<Value, String> {
+    db.patch_records(ACCESS_SCOPE, &Map::new(), &[key.to_owned()])?;
+    Ok(Value::Null)
+}
+
+fn location(value: Value) -> Result<Location, String> {
+    serde_json::from_value(value).map_err(|_| "导出授权记录无效，请重新选择文件夹。".into())
+}
+
+fn grant(db: &Store, key: &str) -> Result<Option<Location>, String> {
+    db.record(ACCESS_SCOPE, key)?.map(location).transpose()
+}
+
+fn allowed_directory(db: &Store, path: &Path, profile: &Path) -> Result<bool, String> {
+    for (key, value) in db.records(ACCESS_SCOPE)? {
+        if (key == MARKDOWN || key.starts_with("vault:")) && location(value)?.matches(path) {
+            check_directory(path, profile)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn vault_root(db: &Store, name: &str, profile: &Path) -> Result<PathBuf, String> {
+    let loc = grant(db, &format!("vault:{name}"))?
         .filter(|loc| loc.matches(&loc.path))
         .ok_or("请重新选择 Obsidian 仓库。")?;
-    Ok(loc.path.clone())
+    check_directory(&loc.path, profile)?;
+    Ok(loc.path)
+}
+
+fn vaults(db: &Store) -> Result<Value, String> {
+    let mut rows = vec![];
+    for (key, value) in db.records(ACCESS_SCOPE)? {
+        if let Some(name) = key.strip_prefix("vault:") {
+            let loc = location(value)?;
+            rows.push(json!({"name":name,"path":loc.path}));
+        }
+    }
+    Ok(Value::Array(rows))
 }
 
 fn entries(root: &Path) -> Result<Vec<Value>, String> {
@@ -249,42 +307,171 @@ async fn choose(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
     .await
 }
 
+struct Editor {
+    id: String,
+    name: String,
+    app: Retained<NSURL>,
+    default: bool,
+}
+
+fn editors(url: &NSURL) -> Vec<Editor> {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let default = workspace.URLForApplicationToOpenURL(url);
+    let mut items = Vec::new();
+    for app in default
+        .iter()
+        .cloned()
+        .chain(workspace.URLsForApplicationsToOpenURL(url).iter())
+    {
+        let Some(bundle) = NSBundle::bundleWithURL(&app) else {
+            continue;
+        };
+        let Some(identifier) = bundle.bundleIdentifier() else {
+            continue;
+        };
+        let id = format!("native:{identifier}");
+        if items.iter().any(|item: &Editor| item.id == id) {
+            continue;
+        }
+        let Some(path) = app.to_file_path() else {
+            continue;
+        };
+        let name = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        if name.is_empty() {
+            continue;
+        }
+        let is_default = default.as_ref() == Some(&app);
+        items.push(Editor {
+            id,
+            name,
+            app,
+            default: is_default,
+        });
+    }
+    items
+}
+
+fn target_list(editors: &[Editor], can_open: bool) -> Value {
+    let mut items = vec![json!({"kind":"file_manager","id":"file_manager"})];
+    if can_open {
+        let mut system = json!({"kind":"system_default","id":"system_default"});
+        if let Some(editor) = editors.iter().find(|editor| editor.default) {
+            system["name"] = json!(editor.name)
+        }
+        items.insert(0, system);
+    }
+    for editor in editors.iter().filter(|e| !e.default) {
+        items.push(json!({"kind":"application","id":editor.id,"name":editor.name}));
+    }
+    Value::Array(items)
+}
+
+fn resolve_editor(editors: Vec<Editor>, id: &str) -> Result<Editor, String> {
+    editors
+        .into_iter()
+        .find(|app| app.id == id)
+        .ok_or_else(|| "该应用已不再支持此文件，请重新选择。".into())
+}
+
+async fn targets(
+    window: &WebviewWindow,
+    path: PathBuf,
+    directory: bool,
+    can_open: bool,
+) -> Result<Value, String> {
+    if !can_open && !directory {
+        return Ok(target_list(&[], false));
+    }
+    files::panel(window, move |_| {
+        let url = NSURL::from_file_path(path).ok_or("无法定位所选文件。")?;
+        Ok(target_list(&editors(&url), can_open))
+    })
+    .await
+}
+
+async fn open_editor(window: &WebviewWindow, path: PathBuf, id: String) -> Result<Value, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    files::panel(window, move |_| {
+        let url = NSURL::from_file_path(path).ok_or("无法定位所选文件。")?;
+        // Resolve the identifier against current associations, never a renderer-supplied app path.
+        let app = resolve_editor(editors(&url), &id)?;
+        let tx = Mutex::new(Some(tx));
+        let completed = RcBlock::new(
+            move |running: *mut NSRunningApplication, err: *mut NSError| {
+                if let Some(sender) = tx.lock().unwrap().take() {
+                    let _ = sender.send(!running.is_null() && err.is_null());
+                }
+            },
+        );
+        let config = NSWorkspaceOpenConfiguration::configuration();
+        config.setAddsToRecentItems(false);
+        NSWorkspace::sharedWorkspace()
+            .openURLs_withApplicationAtURL_configuration_completionHandler(
+                &NSArray::from_retained_slice(&[url]),
+                &app.app,
+                &config,
+                Some(&completed),
+            );
+        Ok(())
+    })
+    .await?;
+    match tokio::time::timeout(std::time::Duration::from_secs(10), rx).await {
+        Ok(Ok(true)) => Ok(Value::Null),
+        Err(_) => Err("等待外部应用回应超时。".into()),
+        _ => Err("所选应用未能打开文件。".into()),
+    }
+}
+
+fn preview_extension(mime: &str) -> Option<&'static str> {
+    match mime {
+        "application/pdf" => Some("pdf"),
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpeg"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        mime if mime.starts_with("text/") => Some("txt"),
+        _ => None,
+    }
+}
+
 #[tauri::command]
 pub async fn export_action(window: WebviewWindow, input: Export) -> Result<Value, String> {
     files::main_only(&window)?;
     let profile = crate::data_dir(window.app_handle())?;
     let access = window.state::<ExportAccess>();
+    let db = window.state::<Arc<Store>>();
     match input {
+        Export::ChooseMarkdown => {
+            let Some(path) = choose(&window).await? else {
+                return Ok(Value::Null);
+            };
+            remember(&db, MARKDOWN, &path, &profile)?;
+            Ok(json!(path))
+        }
+        Export::ForgetMarkdown => forget(&db, MARKDOWN),
         Export::ChooseVault => {
             let Some(path) = choose(&window).await? else {
                 return Ok(Value::Null);
             };
-            check_directory(&path, &profile)?;
             let name = path
                 .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or("无效的仓库名称。")?
-                .to_string();
-            let loc = Location::capture(&path)?;
-            let mut grants = access.0.lock().unwrap();
-            if grants.vaults.get(&name).is_some_and(|v| v.path != path) {
-                return Err("已有同名仓库，请核对导出目录。".into());
+                .and_then(|n| n.to_str())
+                .ok_or("无效的仓库名称。")?;
+            let key = format!("vault:{name}");
+            if grant(&db, &key)?.is_some_and(|v| v.path != path) {
+                return Err("已有同名仓库，请先在设置中移除旧位置。".into());
             }
-            grants.vaults.insert(name.clone(), loc);
+            remember(&db, &key, &path, &profile)?;
             Ok(json!({"name":name,"path":path}))
         }
-        Export::Vaults => Ok(Value::Array(
-            access
-                .0
-                .lock()
-                .unwrap()
-                .vaults
-                .iter()
-                .map(|(name, loc)| json!({"name":name,"path":loc.path}))
-                .collect(),
-        )),
+        Export::ForgetVault { name } => forget(&db, &format!("vault:{name}")),
+        Export::Vaults => vaults(&db),
         Export::VaultFiles { name } => {
-            let root = vault_root(&access.0.lock().unwrap(), &name)?;
+            let root = vault_root(&db, &name, &profile)?;
             tokio::task::spawn_blocking(move || entries(&root).map(Value::Array))
                 .await
                 .map_err(|_| "读取仓库中断。")?
@@ -295,7 +482,7 @@ pub async fn export_action(window: WebviewWindow, input: Export) -> Result<Value
             method,
             content,
         } => {
-            let root = vault_root(&access.0.lock().unwrap(), &name)?;
+            let root = vault_root(&db, &name, &profile)?;
             tokio::task::spawn_blocking(move || {
                 write_note(&root, &path, &method, content, &profile)
             })
@@ -323,13 +510,7 @@ pub async fn export_action(window: WebviewWindow, input: Export) -> Result<Value
                 {
                     return Err("请在设置中选择 Markdown 导出目录。".into());
                 }
-                let granted = access
-                    .0
-                    .lock()
-                    .unwrap()
-                    .selected
-                    .as_ref()
-                    .is_some_and(|dir| dir.matches(parent));
+                let granted = grant(&db, MARKDOWN)?.is_some_and(|dir| dir.matches(parent));
                 if !granted {
                     let Some(authorized) = choose(&window).await? else {
                         return Err("已取消目录授权。".into());
@@ -337,7 +518,7 @@ pub async fn export_action(window: WebviewWindow, input: Export) -> Result<Value
                     if authorized != parent {
                         return Err("所选位置与导出设置不符，请重新选择。".into());
                     }
-                    selected(&window, &authorized);
+                    remember(&db, MARKDOWN, &authorized, &profile)?;
                 }
             } else {
                 check_assets(&access.0.lock().unwrap(), parent, &profile)?;
@@ -360,6 +541,23 @@ pub async fn export_action(window: WebviewWindow, input: Export) -> Result<Value
             }
             Ok(Value::Null)
         }
+        Export::AttachmentTargets { mime } => {
+            let ext = preview_extension(&mime).ok_or("此附件类型不能交给外部应用。")?;
+            targets(
+                &window,
+                profile.join("attachment").with_extension(ext),
+                false,
+                true,
+            )
+            .await
+        }
+        Export::OpenAttachment { file, target } => {
+            if !target.starts_with("native:") {
+                return Err("不支持的外部应用。".into());
+            }
+            let path = files::preview_for_open(&window, file).await?;
+            open_editor(&window, path, target).await
+        }
         Export::Target {
             path,
             directory,
@@ -374,7 +572,7 @@ pub async fn export_action(window: WebviewWindow, input: Export) -> Result<Value
                 }
                 .is_some_and(|loc| loc.matches(&path))
             };
-            if !allowed {
+            if !allowed && !(directory && allowed_directory(&db, &path, &profile)?) {
                 return Err("请先通过系统面板选定该目录或保存文件。".into());
             }
             let default = !directory
@@ -393,6 +591,9 @@ pub async fn export_action(window: WebviewWindow, input: Export) -> Result<Value
                     )
                 );
             if let Some(target) = open {
+                if (directory || default) && target.starts_with("native:") {
+                    return open_editor(&window, path, target).await;
+                }
                 if target != "file_manager" && !(target == "system_default" && default) {
                     return Err("此打开方式不可用。".into());
                 }
@@ -416,7 +617,7 @@ pub async fn export_action(window: WebviewWindow, input: Export) -> Result<Value
                 })
                 .await
             } else {
-                Ok(Value::Bool(default))
+                targets(&window, path, directory, default).await
             }
         }
     }
@@ -447,6 +648,82 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn grants_survive_reopening_and_only_apply_to_the_original_directory() {
+        let temp = Sandbox::new();
+        let notes = temp.0.join("Notes");
+        let profile = temp.0.join("profile");
+        let database = profile.join("neutron.sqlite3");
+        let target = temp.0.join("中文 导出");
+        fs::create_dir(&target).unwrap();
+        let shortcut = temp.0.join("shortcut");
+        symlink(&notes, &shortcut).unwrap();
+        {
+            let db = Store::open(&database).unwrap();
+            for invalid in [&profile, &temp.0, &shortcut] {
+                assert!(remember(&db, MARKDOWN, invalid, &profile).is_err());
+            }
+            remember(&db, MARKDOWN, &target, &profile).unwrap();
+            remember(&db, "vault:Notes", &notes, &profile).unwrap();
+        }
+
+        let db = Store::open(&database).unwrap();
+        assert!(grant(&db, MARKDOWN).unwrap().unwrap().matches(&target));
+        assert_eq!(vault_root(&db, "Notes", &profile).unwrap(), notes);
+        assert_eq!(
+            vaults(&db).unwrap(),
+            json!([{"name":"Notes", "path":notes}])
+        );
+        assert!(allowed_directory(&db, &target, &profile).unwrap());
+        assert!(allowed_directory(&db, &notes, &profile).unwrap());
+        assert!(!allowed_directory(&db, &shortcut, &profile).unwrap());
+        assert!(!allowed_directory(&db, &profile, &profile).unwrap());
+        let document = target.join("保留.md");
+        fs::write(&document, "内容").unwrap();
+        forget(&db, MARKDOWN).unwrap();
+        assert!(grant(&db, MARKDOWN).unwrap().is_none());
+        assert!(!allowed_directory(&db, &target, &profile).unwrap());
+        assert_eq!(fs::read_to_string(&document).unwrap(), "内容");
+
+        fs::rename(&notes, temp.0.join("moved")).unwrap();
+        fs::create_dir(&notes).unwrap();
+        assert!(!allowed_directory(&db, &notes, &profile).unwrap());
+        assert!(vault_root(&db, "Notes", &profile).is_err());
+        remember(&db, "vault:Notes", &notes, &profile).unwrap();
+        assert_eq!(vault_root(&db, "Notes", &profile).unwrap(), notes);
+        forget(&db, "vault:Notes").unwrap();
+        assert!(vault_root(&db, "Notes", &profile).is_err());
+        assert_eq!(vaults(&db).unwrap(), json!([]));
+        assert!(notes.is_dir());
+    }
+
+    #[test]
+    fn external_editor_targets_hide_paths_and_require_current_associations() {
+        let temp = Sandbox::new();
+        let editor = |name: &str, default| Editor {
+            id: format!("native:{name}"),
+            name: name.into(),
+            app: NSURL::from_file_path(temp.0.join(format!("{name}.app"))).unwrap(),
+            default,
+        };
+        let editors = vec![editor("浏览器", true), editor("编辑器", false)];
+        assert_eq!(
+            target_list(&editors, true),
+            json!([
+                {"kind":"system_default","id":"system_default","name":"浏览器"},
+                {"kind":"file_manager","id":"file_manager"},
+                {"kind":"application","id":"native:编辑器","name":"编辑器"}
+            ])
+        );
+        assert_eq!(target_list(&editors, false).as_array().unwrap().len(), 2);
+        assert_eq!(
+            resolve_editor(editors, "native:编辑器").unwrap().name,
+            "编辑器"
+        );
+        assert!(resolve_editor(vec![editor("浏览器", true)], "native:编辑器").is_err());
+        assert!(resolve_editor(vec![editor("编辑器", false)], "/arbitrary.app").is_err());
     }
 
     #[test]

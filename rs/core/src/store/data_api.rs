@@ -609,6 +609,7 @@ impl Store {
             created_at: i64,
             usage: Usage,
             round_usage: Vec<Usage>,
+            usage_pricing: Option<Value>,
             #[serde(default)]
             summary_models: std::collections::BTreeMap<usize, UsageModel>,
             timings: Option<crate::model::MessageTimings>,
@@ -633,6 +634,9 @@ impl Store {
                     "usage":m.usage,"roundUsage":m.round_usage,
                     "configId":model.id,"modelId":model.model,"name":model.name,"protocol":model.protocol
                 });
+                if let Some(pricing) = m.usage_pricing {
+                    entry["usagePricing"] = pricing;
+                }
                 if !m.summary_models.is_empty() {
                     entry["summaryModels"] = json!(m.summary_models);
                 }

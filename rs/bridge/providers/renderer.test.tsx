@@ -48,6 +48,8 @@ const owners = [
 let keys: ApiKeyEntry[] = []
 const keyWrites: ApiKeyEntry[][] = []
 const checkedKeys: string[] = []
+const storedHeaders: Record<string, string> = {}
+let keyReads = 0
 
 beforeEach(async () => {
   const settings = { models: [defaultModel, alternate], defaultModel: defaultModel.id, proxy: '' }
@@ -65,6 +67,8 @@ beforeEach(async () => {
   keys = []
   keyWrites.length = 0
   checkedKeys.length = 0
+  keyReads = 0
+  for (const name in storedHeaders) delete storedHeaders[name]
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
   vi.stubGlobal(
     'ResizeObserver',
@@ -116,6 +120,19 @@ beforeEach(async () => {
       case 'check_provider_model':
         checkedKeys.push(data.apiKeyOverride)
         data.reply.onmessage({ Ok: { latency: 10 } })
+        return
+      case 'reveal_provider_key':
+        keyReads++
+        return keyWrites.at(-1)?.find((entry) => entry.id === data.id)?.key
+      case 'provider_headers':
+        return Object.fromEntries(
+          Object.entries(storedHeaders).map(([name, value]) => [name, data.reveal ? value : '••••••••'])
+        )
+      case 'update_provider_headers':
+        for (const [name, value] of Object.entries(data.patch as Record<string, string | null>)) {
+          if (value === null) delete storedHeaders[name]
+          else storedHeaders[name] = value
+        }
         return
       case 'provider_keys':
         return data.model.id === alternate.id ? [] : keys
@@ -232,7 +249,17 @@ test('原版自定义服务商编辑器和添加模型表单保存密钥状态�
     await import('@renderer/pages/settings/ProviderSettings/ConnectionSettings/ProviderApiKeyListDrawer')
   const keyDrawer = render(<KeyDrawer providerId={id} open onClose={() => {}} />)
   const edit = await screen.findByRole('button', { name: '编辑' })
-  expect(screen.queryByRole('button', { name: /复制/ })).toBeNull()
+  expect(keyReads).toBe(0)
+  expect(screen.queryByText('synthetic-value')).toBeNull()
+  await user.click(screen.getByRole('button', { name: '显示密钥' }))
+  expect(await screen.findByText('synthetic-value')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: '隐藏密钥' }))
+  expect(screen.queryByText('synthetic-value')).toBeNull()
+  const copied = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+  await user.click(screen.getByRole('button', { name: '复制' }))
+  await waitFor(() => expect(copied).toHaveBeenCalledExactlyOnceWith('synthetic-value'))
+  copied.mockRestore()
+  expect(screen.queryByText('synthetic-value')).toBeNull()
   await user.click(edit)
   const keyInput = screen.getByPlaceholderText<HTMLInputElement>('已保存')
   expect(keyInput.value).toBe('')
@@ -376,3 +403,52 @@ test('切换服务商后新查询完成前不返回上一家的密钥引用', as
   expect(hook.result.current.data).toBeUndefined()
   await waitFor(() => expect(hook.result.current.data?.keys).toEqual([]))
 })
+
+test('请求配置保存后重开只显示头名称，显式查看、隐藏与删除均不向普通设置写入值', async ({ onTestFinished }) => {
+  const { DataApiDevtools } = await import('@data/utils/dataApiDevtools')
+  const recorded = vi.spyOn(DataApiDevtools, 'recordStart')
+  onTestFinished(() => recorded.mockRestore())
+  const user = userEvent.setup()
+  const { default: Drawer } =
+    await import('@renderer/pages/settings/ProviderSettings/ConnectionSettings/ProviderCustomHeaderDrawer')
+  const open = () => {
+    const close = vi.fn()
+    const view = render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <Drawer providerId="openrouter" open onClose={close} />
+      </SWRConfig>
+    )
+    return { close, ...view }
+  }
+  const first = open()
+  await screen.findByDisplayValue(defaultModel.endpoint)
+  const add = screen.getByRole('button', { name: '添加请求头' })
+  await user.click(add)
+  await user.type(screen.getByLabelText('名称'), 'X-Test')
+  await user.type(screen.getByLabelText('值'), 'isolated-value')
+  await user.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(first.close).toHaveBeenCalledTimes(1))
+  expect(storedHeaders['X-Test']).toBe('isolated-value')
+  const edits = recorded.mock.calls.filter(
+    ([request]) => request.method === 'PATCH' && request.path === '/providers/openrouter'
+  )
+  expect(edits).toHaveLength(1)
+  expect(edits[0][0].body).toBeUndefined()
+  expect(JSON.stringify([records, await getProvider('openrouter')])).not.toContain('isolated-value')
+  first.unmount()
+
+  const second = open()
+  await screen.findByDisplayValue('X-Test')
+  expect(screen.queryByDisplayValue('isolated-value')).toBeNull()
+  await user.click(screen.getByRole('button', { name: '显示密钥' }))
+  await screen.findByDisplayValue('isolated-value')
+  await user.click(screen.getByRole('button', { name: '隐藏密钥' }))
+  await waitFor(() => expect(screen.queryByDisplayValue('isolated-value')).toBeNull())
+  await user.click(screen.getByRole('button', { name: '切换为 JSON 编辑' }))
+  const draft = screen.getByLabelText<HTMLTextAreaElement>('自定义请求头')
+  expect(draft.value).not.toContain('isolated-value')
+  await user.clear(draft)
+  await user.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(second.close).toHaveBeenCalledTimes(1))
+  expect(storedHeaders).toEqual({})
+}, 15000)

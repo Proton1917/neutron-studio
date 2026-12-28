@@ -201,21 +201,27 @@ test('截图开关仍可用，单独关闭自动 OCR，打开页面不请求权�
   expect(requests).not.toContain('local_model.get_status')
 })
 
-test('数据页保留应用目录，不能触发尚未提供的迁移和备份', async () => {
+test('数据页可操作，进入页面只检查缓存，取消重置不触发后端操作', async () => {
   const { default: BasicDataSettings } = await import('@renderer/pages/settings/DataSettings/BasicDataSettings')
-  await page(<BasicDataSettings />)
+  const { PopupHost } = await import('@renderer/components/PopupHost')
+  await page(
+    <>
+      <BasicDataSettings />
+      <PopupHost />
+    </>
+  )
   expect(await screen.findByText('/example/data')).toBeTruthy()
-  expect(screen.getByRole('button', { name: '备份' }).matches(':disabled')).toBe(true)
-  expect(screen.getByRole('button', { name: '重置' }).matches(':disabled')).toBe(true)
-})
-
-test('环境依赖清单可读且不主动请求安装或更新', async () => {
-  const { default: EnvironmentDependencies } =
-    await import('@renderer/pages/settings/DependenciesSettings/EnvironmentDependencies')
-  await page(<EnvironmentDependencies />)
-  expect(await screen.findByText(/RS 不管理外部工具/)).toBeTruthy()
-  expect(screen.getByRole('button', { name: '添加工具' }).matches(':disabled')).toBe(true)
-  expect(requests.some((route) => route.startsWith('binary.'))).toBe(false)
+  for (const name of ['备份', '恢复', '修改目录', '重置', '清除缓存']) {
+    expect(screen.getByRole('button', { name }).matches(':disabled')).toBe(false)
+  }
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: '重置' }))
+  expect(await screen.findByText('重置应用数据')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: '取消' }))
+  expect(requests).toContain('app.cache_cleanup.inspect')
+  expect(requests).not.toContain('app.cache_cleanup.run')
+  expect(requests).not.toContain('app.data_reset.request')
+  expect(requests).not.toContain('app.user_data_relocation.request')
 })
 
 test('助手配置保留知识库页签但不可创建，切换语言同步说明', async () => {

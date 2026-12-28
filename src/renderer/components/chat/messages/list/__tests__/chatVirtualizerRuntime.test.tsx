@@ -2033,6 +2033,44 @@ describe('useChatVirtualizerRuntime', () => {
     }
   })
 
+  it.each([
+    { start: 0, height: 137, expected: 73 },
+    { start: 0, height: 520, expected: 200 },
+    { start: 96, height: 137, expected: 0 }
+  ])(
+    'reveals tool output from the live edge without losing its header or a prior reading position ($start, $height)',
+    ({ start, height, expected }) => {
+      const callbacks: ResizeObserverCallback[] = []
+      const restore = installResizeObserverMock(callbacks)
+      try {
+        let runtime: ChatVirtualizerRuntime<string> | undefined
+        render(<RuntimeDomProbe items={['answer']} onRuntime={(value) => (runtime = value)} />)
+        const scroller = runtime!.scrollerRef.current!
+        let growth = 0
+        setElementMetric(scroller, 'clientHeight', () => 500)
+        setElementMetric(scroller, 'scrollHeight', () => Math.max(500, 436 + start + growth))
+        runtime!.vlistHandleRef.current = createHandle(scroller)
+        const item = document.createElement('div')
+        item.dataset.messageKey = 'answer'
+        const card = document.createElement('section')
+        card.dataset.ui = 'chat.tool-call-card'
+        card.getBoundingClientRect = () => new DOMRect(0, 200 - scroller.scrollTop, 580, 33 + growth)
+        setElementLayoutPresence(card)
+        item.append(card)
+        runtime!.contentRef.current!.append(item)
+        act(() => runtime!.takeUserControl('disclosure', card))
+        growth = height
+        act(() => callbacks[0]([], {} as ResizeObserver))
+        expect(scroller.scrollTop).toBe(expected)
+        setElementMetric(scroller, 'scrollHeight', () => 1200)
+        act(() => callbacks[0]([], {} as ResizeObserver))
+        expect(scroller.scrollTop).toBe(expected)
+      } finally {
+        restore()
+      }
+    }
+  )
+
   it('uses the interacted DOM element to survive reflow inside one virtual item', () => {
     const callbacks: ResizeObserverCallback[] = []
     const restoreResizeObserver = installResizeObserverMock(callbacks)

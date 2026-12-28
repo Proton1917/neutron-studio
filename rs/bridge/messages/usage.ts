@@ -17,8 +17,9 @@ import {
 import type { AiUsageRecordEntry as Entry } from '@shared/data/types/aiUsageRecord'
 import type { Currency } from '@shared/data/types/model'
 
-import type { ModelConfig, Protocol, RoundTiming, Usage } from '../../src/types'
+import type { Message, Protocol, RoundTiming, Usage, UsagePricing } from '../../src/types'
 import type { DataHandler } from '../contract'
+import { priceUsage } from '../projection/pricing'
 import { generationMs } from '../projection/timing'
 import { providerId } from '../providers/identity'
 
@@ -34,7 +35,8 @@ interface Receipt {
   protocol: Protocol
   usage: Usage
   roundUsage: Usage[]
-  summaryModels?: Record<number, Pick<ModelConfig, 'id' | 'model' | 'name' | 'protocol'>>
+  usagePricing?: UsagePricing
+  summaryModels?: Message['summaryModels']
   roundTimings?: (RoundTiming | null)[]
 }
 
@@ -50,9 +52,9 @@ export function entries(receipts: Receipt[], from?: number, to?: number): Entry[
   const rows: Entry[] = []
   for (const receipt of receipts) {
     const { configId, modelId, protocol, sourceId, sourceName, id, roundUsage } = receipt
-    const primary = { id: configId, model: modelId, protocol, name: receipt.name }
+    const primary = { id: configId, model: modelId, protocol, name: receipt.name, usagePricing: receipt.usagePricing }
     const rounds = roundUsage.length ? roundUsage : [receipt.usage]
-    rounds.forEach(({ input, output, cached, reasoning, cost }, i) => {
+    rounds.forEach(({ input, output, cached, cacheWritten, reasoning, cost }, i) => {
       const model = receipt.summaryModels?.[i] ?? primary
       const timing = receipt.roundTimings?.[i]
       const completedAt = timing?.completedAt ?? receipt.createdAt
@@ -82,15 +84,16 @@ export function entries(receipts: Receipt[], from?: number, to?: number): Entry[
         outputTokens: output,
         totalTokens: input + output,
         reasoningTokens: reasoning,
-        noCacheTokens: Math.max(0, input - cached),
+        noCacheTokens: Math.max(0, input - cached - (cacheWritten ?? 0)),
         cacheReadTokens: cached,
-        cacheWriteTokens: null,
+        cacheWriteTokens: cacheWritten ?? null,
         imageCount: null,
         cost: cost ?? null,
         costCurrency: cost == null ? null : 'USD',
         costSource: cost == null ? null : 'provider',
         costBreakdown: null,
         pricingSnapshot: null,
+        ...(roundUsage.length && model.usagePricing ? priceUsage(rounds[i], model.usagePricing) : {}),
         timeFirstTokenMs: timing?.timeFirstTokenMs ?? null,
         timeThinkingMs: timing?.timeThinkingMs ?? null,
         timeCompletionMs: timing?.timeCompletionMs ?? null,

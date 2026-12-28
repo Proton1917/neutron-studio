@@ -172,8 +172,11 @@ export function useScrollPositionMemory(inputs: ScrollPositionMemoryInputs): Scr
   useEffect(() => {
     if (didRestoreRef.current || !ready) return
 
+    // A minimized WebKit window can lay out messages without delivering animation frames.
+    const schedule = document.hidden ? (run: () => void) => window.setTimeout(run, 0) : requestAnimationFrame
+    const cancel = document.hidden ? window.clearTimeout : cancelAnimationFrame
     let settleFrame = 0
-    const restoreFrame = requestAnimationFrame(() => {
+    const restoreFrame = schedule(() => {
       didRestoreRef.current = true
       const i = inputsRef.current
       if (!i.shouldRestore()) {
@@ -192,14 +195,14 @@ export function useScrollPositionMemory(inputs: ScrollPositionMemoryInputs): Scr
         handle?.scrollToIndex(target.index, { align: target.align, offset: target.offset - i.topPadding })
       }
       // 等 Virtua 应用滚动目标后，再保存当前阅读位置。
-      settleFrame = requestAnimationFrame(() => {
+      settleFrame = schedule(() => {
         if (target.align === 'start') i.settleReadingRestore()
         suppressSaveRef.current = false
       })
     })
     return () => {
-      cancelAnimationFrame(restoreFrame)
-      cancelAnimationFrame(settleFrame)
+      cancel(restoreFrame)
+      cancel(settleFrame)
     }
   }, [ready])
 

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { generateKeyBetween } from 'fractional-indexing'
 
 import {
@@ -26,6 +26,44 @@ import { list, patch, read } from '../records'
 import { paintingTemplates } from './templates'
 
 const scope = 'paintings'
+
+type DownloadEvent =
+  | { kind: 'confirm'; ticket: string; origin: string; provider: boolean; authenticated: boolean }
+  | { kind: 'partial'; skipped: number; reason: string }
+
+async function handleDownload(requestId: string, event: DownloadEvent, signal: AbortSignal) {
+  if (signal.aborted) return
+  if (event.kind === 'partial') {
+    const { toast } = await import('@renderer/services/toast')
+    toast.warning('有 ' + event.skipped + ' 张图片未能保存。' + event.reason)
+    return
+  }
+  let allow = false
+  try {
+    const { popup } = await import('@renderer/services/popup')
+    if (signal.aborted) return
+    const explanation = event.authenticated
+      ? '该来源要求身份验证。重试时只向原供应商发送当前 API 密钥，不附加自定义请求头。'
+      : event.provider
+        ? '这是当前绘图供应商的地址。本次下载不附加 API 密钥或自定义请求头。'
+        : '这与绘图供应商的地址不同。应用将直接连接该来源，不使用代理，不发送供应商密钥或自定义请求头。'
+    allow = await popup.confirm({
+      title: event.authenticated ? '向原供应商验证身份并下载图片？' : '下载本次绘图的图片？',
+      content:
+        event.origin +
+        '\n\n' +
+        explanation +
+        (event.origin.startsWith('http:') ? ' 连接未加密。' : '') +
+        '\n\n仅对本次绘图中来自此地址的图片有效。图片将保存在本机文件库。',
+      okText: event.authenticated ? '验证并下载' : '下载图片',
+      cancelText: '不下载',
+      autoFocusConfirm: false,
+      centered: true
+    })
+  } finally {
+    if (!signal.aborted) await invoke('painting_download_decision', { requestId, ticket: event.ticket, allow })
+  }
+}
 
 function modelKey(provider: string, model?: string | null) {
   return model && !isUniqueModelId(model) ? createUniqueModelId(provider, model) : (model ?? null)
@@ -200,6 +238,11 @@ export function install(bridge: Bridge) {
       job.signal.throwIfAborted()
       const rows = await invoke<Omit<RecordFile, 'path'>[]>('painting_generate', {
         requestId,
+        events: new Channel<DownloadEvent>((event) => {
+          void handleDownload(requestId, event, job.signal).catch(() => {
+            if (!job.signal.aborted) void invoke('painting_abort', { requestId }).catch(() => {})
+          })
+        }),
         input: {
           modelId: config.id,
           prompt: payload.prompt,
@@ -217,6 +260,7 @@ export function install(bridge: Bridge) {
       ])
       return { files }
     } finally {
+      job.abort()
       jobs.delete(requestId)
     }
   })

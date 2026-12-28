@@ -1,18 +1,26 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createElement } from 'react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { DataRequest } from '@shared/data/api/types'
 import type { Painting } from '@shared/data/types/painting'
 
 import { install as installFiles } from '../files'
 import { otherArchives } from '../library/archives'
+import { install as installPreferences } from '../preferences'
 import { createBridge } from '../runtime'
 import { install } from './index'
 import { paintingTemplates } from './templates'
 
 const records = vi.hoisted(() => new Map<string, Painting>())
 const image = vi.hoisted(() => vi.fn())
+const decide = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({
+  Channel: class {
+    constructor(readonly onmessage: (event: unknown) => void) {}
+  },
   async invoke(command: string, args: any) {
     if (command === 'read_records') {
       if (args.key) return records.has(args.key) ? { ...records.get(args.key) } : null
@@ -24,6 +32,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       return
     }
     if (command === 'painting_generate') return image(args)
+    if (command === 'painting_download_decision') return decide(args)
     throw new Error(command)
   }
 }))
@@ -32,17 +41,23 @@ vi.mock('../providers', () => ({
   getModelConfig: async () => ({ id: 'saved-model' }),
   getProvider: async () => ({ isEnabled: true })
 }))
-vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn: vi.fn() }) } }))
 
 function open() {
   const { bridge } = createBridge()
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
+  installPreferences(bridge)
   installFiles(bridge)
   install(bridge)
 }
 beforeEach(() => {
   image.mockReset()
+  decide.mockReset()
   records.clear()
   open()
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
 })
 
 async function data(method: DataRequest['method'], path: string, body?: unknown, params?: Record<string, unknown>) {
@@ -52,6 +67,40 @@ async function data(method: DataRequest['method'], path: string, body?: unknown,
 }
 
 const draft = { providerId: 'custom', modelId: 'draw', prompt: '春日', files: { input: [], output: [] } }
+
+it.each([true, false])('returns an explicit decision for the requested image source (%s)', async (allow) => {
+  const requestId = crypto.randomUUID()
+  const ticket = crypto.randomUUID()
+  const source = 'https://images.example'
+  const { PopupHost } = await import('@renderer/components/PopupHost')
+  render(createElement(PopupHost))
+  const user = userEvent.setup()
+  image.mockImplementationOnce(
+    ({ events }) =>
+      new Promise((resolve) => {
+        decide.mockImplementationOnce(() => resolve([]))
+        events.onmessage({ kind: 'confirm', ticket, origin: source, provider: false, authenticated: false })
+      })
+  )
+  const pending = window.api.ipcApi.request('ai.image.generate', {
+    requestId,
+    payload: {
+      uniqueModelId: 'custom::draw',
+      prompt: '春日',
+      paramValues: {},
+      cleanupPolicy: 'delete_when_unreferenced'
+    }
+  })
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog.textContent).toContain(source)
+  expect(dialog.textContent).toContain('不发送供应商密钥')
+  expect(decide).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: allow ? '下载图片' : '不下载' }))
+  await pending
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(decide).toHaveBeenCalledExactlyOnceWith({ requestId, ticket, allow })
+  expect(image).toHaveBeenCalledTimes(1)
+})
 
 it('bundles local template prompts and previews without a filesystem or model request', () => {
   const templates = paintingTemplates()

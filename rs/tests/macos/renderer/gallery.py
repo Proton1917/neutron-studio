@@ -142,6 +142,10 @@ def publish(build, probes):
             source = target / "rs" / image
             if source.is_file():
                 meta = read_json(source.with_suffix(".json"))
+                if reference == "供应商待核":
+                    expected = "硅基流动" if slug == "settings-light-1160" else "OpenRouter"
+                    if any(line.startswith("AXHeading ") and expected in line for line in meta.get("controls", [])):
+                        reference = "有原图"
                 kind = "签名窗口" if meta.get("onscreen") else "签名应用离屏"
                 status = "已实拍" if meta.get("onscreen") else "离屏参考"
                 record = str(source.with_suffix(".json").relative_to(RESULTS))

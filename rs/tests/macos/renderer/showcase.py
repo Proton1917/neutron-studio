@@ -1,4 +1,4 @@
-"""在单个签名窗口中演示静态样本、文件和只读旧库。没有可用的模型端点。"""
+"""在隔离签名实例中演示快捷助手、静态样本、文件和只读旧库。没有可用的模型端点。"""
 
 import argparse
 from contextlib import closing
@@ -44,16 +44,28 @@ def initialize(folder):
 
 def quick(ui):
     before = ui.state()
-    ui.ax("menu", "快捷助手…")
-    ui.wait("=~快捷助手", "AXButton=结束临时会话", "AXTextField")
+    require("NEUTRON_RS_AX_QUICK" not in os.environ, "请从主窗口调用快捷助手。")
     path = ui.folder / ("quick-menu-" + uuid4().hex[:10])
     path.mkdir(parents=True)
-    capture = json.loads(ui.ax("capture", path / "window.png"))
-    (path / "window.ax").write_text(ui.tree)
-    ui.press("结束临时会话")
+    main = json.loads(ui.ax("capture", path / "main.png"))
+    ui.ax("menu", "快捷助手…")
+    os.environ["NEUTRON_RS_AX_QUICK"] = "1"
+    try:
+        ui.wait("AXWindow=快捷助手", "AXButton=结束临时会话", "AXTextField", "AXCheckBox=窗口置顶", timeout=16)
+        capture = json.loads(ui.ax("capture", path / "window.png"))
+        (path / "window.ax").write_text(ui.tree)
+        require(capture["window"] != main["window"] and capture["pid"] == main["pid"] == int(ui.pid),
+                "快捷助手应为同一进程中的独立窗口。")
+        for checked in ("1", "0"):
+            ui.press("AXCheckBox=窗口置顶")
+            ui.wait("AXCheckBox=窗口置顶", condition=lambda: f'"{checked}"' in next(ui.lines("AXCheckBox=窗口置顶")))
+        ui.press("结束临时会话")
+    finally:
+        os.environ.pop("NEUTRON_RS_AX_QUICK", None)
     ui.wait(*evidence.HOME, absent=("AXButton=结束临时会话",))
-    require(before == ui.state() and capture["pid"] == int(ui.pid), "快捷助手影响了原话题")
-    (path / "capture.json").write_text(json.dumps(dict(capture, executableMtimeNs=ui.build, selection=before)))
+    require(before == ui.state(), "快捷助手影响了原话题")
+    (path / "capture.json").write_text(json.dumps(dict(capture, executableMtimeNs=ui.build, selection=before,
+                                                       mainWindow=main["window"], actions=ui.actions)))
 
 
 def interact(pid, writer, proc, *, allow_reopen):

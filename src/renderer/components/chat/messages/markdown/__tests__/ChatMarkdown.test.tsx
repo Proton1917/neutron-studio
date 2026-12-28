@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 
+import { MessagePartsScopeProvider } from '../../blocks/MessagePartsContext'
 import ChatMarkdown from '../ChatMarkdownRuntime'
 
 const mocks = vi.hoisted(() => ({
@@ -46,6 +47,25 @@ describe('ChatMarkdown adapter', () => {
     render(<ChatMarkdown block={{ id: 'located', content: '[Source](src/main.ts#L42-L48)', status }} />)
     await userEvent.click(await screen.findByRole('link', { name: 'Source' }))
     expect(opened).toEqual([{ path: 'src/main.ts', line: 42, endLine: 48 }])
+  })
+
+  it('leaves the completed paragraph when stopped live and renders the finished formula after continuation', () => {
+    const prefix = '已有 **7 个矩形**。\n\n$$' + String.raw`\min_{\pi \in S_5} R(`
+    const reply = (status: 'streaming' | 'paused' | 'success', content: string) => (
+      <MessagePartsScopeProvider messageId="paused-reply" parts={[]}>
+        <ChatMarkdown block={{ id: 'reply', content, status }} />
+      </MessagePartsScopeProvider>
+    )
+    const live = render(reply('streaming', prefix))
+    expect(live.container.querySelector('annotation')?.textContent).toContain('R(')
+    live.unmount()
+    const view = render(reply('paused', prefix))
+    expect(view.container).toHaveTextContent('7 个矩形')
+    expect(view.container.textContent).not.toContain('R(')
+    const full = prefix + String.raw`\pi) = 7$$`
+    view.rerender(reply('streaming', full))
+    view.rerender(reply('success', full))
+    expect(view.container.querySelector('annotation')?.textContent).toBe(String.raw`\min_{\pi \in S_5} R(\pi) = 7`)
   })
 
   it.each(['paused', 'error'])('keeps an interrupted display formula visible after reopening (%s)', (status) => {

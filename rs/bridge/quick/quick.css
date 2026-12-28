@@ -1,20 +1,11 @@
-.rs-quick:not([hidden]) {
-  position: fixed;
-  z-index: 80;
-  top: calc(50% + 16px);
-  left: 50%;
-  transform: translate(-50%, -50%);
+.rs-quick {
   display: flex;
   flex-direction: column;
-  width: min(550px, 100vw - 32px);
-  height: min(438px, 100vh - 76px);
+  width: 100vw;
+  height: 100vh;
   overflow: hidden;
-  border-radius: 16px;
   background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow:
-    var(--mac-glass-rim),
-    0 18px 60px var(--mac-glass-shadow);
 }
 
 .rs-quick > header {

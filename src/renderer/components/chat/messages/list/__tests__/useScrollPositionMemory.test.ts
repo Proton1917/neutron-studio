@@ -199,6 +199,24 @@ describe('useScrollPositionMemory', () => {
     expect(enterFollowingAfterRestore).toHaveBeenCalledTimes(1)
   })
 
+  it('opens at the latest reply and saves later navigation while a minimized window has no animation frames', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { result } = renderHook(() => useScrollPositionMemory(buildInputs()))
+      await act(() => vi.runAllTimersAsync())
+      expect(scroller.scrollTop).toBe(600)
+      scroller.scrollTop = 250
+      handle.findItemIndex.mockReturnValue(2)
+      handle.getItemOffset.mockReturnValue(100)
+      act(() => result.current.save(true))
+      expect(cacheService.set).toHaveBeenCalledWith('chat.scroll_anchor.t1', { key: 'g2', offset: 150 })
+    } finally {
+      hidden.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('waits for items before restoring', () => {
     const { rerender } = renderHook((props: ScrollPositionMemoryInputs) => useScrollPositionMemory(props), {
       initialProps: buildInputs({ itemCount: 0 })

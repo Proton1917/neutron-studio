@@ -19,14 +19,16 @@ import {
 import { loggerService } from '@logger'
 
 import { useMessageListActions, useMessageListUi } from '../MessageListProvider'
+import MessageGroupModelList from './MessageGroupModelList'
 
 const logger = loggerService.withContext('SiblingNavigator')
 
 interface Props {
   messageId: string
+  foldDisplayMode?: 'expanded' | 'compact'
 }
 
-const SiblingNavigator: FC<Props> = ({ messageId }) => {
+const SiblingNavigator: FC<Props> = ({ messageId, foldDisplayMode }) => {
   const currentItemRef = useRef<HTMLDivElement>(null)
   const { t } = useTranslation()
   const actions = useMessageListActions()
@@ -57,10 +59,9 @@ const SiblingNavigator: FC<Props> = ({ messageId }) => {
 
   if (!siblings) return null
 
-  const { group, activeIndex } = siblings
-
-  return (
-    <div className="inline-flex items-center gap-0.5 text-[11px] leading-none text-muted-foreground select-none">
+  const { group, activeIndex, regeneratedReplies } = siblings
+  const pager = (
+    <div className="inline-flex shrink-0 items-center gap-0.5 text-[11px] leading-none text-muted-foreground select-none">
       <button
         type="button"
         className="flex size-4.5 items-center justify-center rounded transition-colors hover:bg-muted hover:text-foreground"
@@ -112,6 +113,20 @@ const SiblingNavigator: FC<Props> = ({ messageId }) => {
         aria-label={t('common.next')}>
         <ChevronRight size={12} />
       </button>
+    </div>
+  )
+  if (!regeneratedReplies || !foldDisplayMode) return pager
+  return (
+    <div className="mt-1 flex w-full min-w-0 items-center gap-1 rounded-[10px] border-[0.5px] border-border p-1.5">
+      <MessageGroupModelList
+        messages={regeneratedReplies}
+        selectMessageId={messageId}
+        setSelectedMessage={(message) => {
+          if (message.id !== messageId) void switchTo(message.id)
+        }}
+        displayMode={foldDisplayMode}
+      />
+      {pager}
     </div>
   )
 }

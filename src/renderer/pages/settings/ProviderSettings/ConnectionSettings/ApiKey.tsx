@@ -10,12 +10,12 @@ import { cn } from '@renderer/utils/style'
 
 import { useAuthenticationApiKey } from '../hooks/providerSetting/useAuthenticationApiKey'
 import { useProviderMeta } from '../hooks/providerSetting/useProviderMeta'
-import { useCopyToClipboard } from '../hooks/useCopyToClipboard'
 import { ProviderModelCheck } from '../ModelList'
 import ProviderField from '../primitives/ProviderField'
 import ProviderSection from '../primitives/ProviderSection'
 import { apiKeyListClasses, fieldClasses, ProviderHelpLink } from '../primitives/ProviderSettingsPrimitives'
 import ProviderApiKeyListDrawer from './ProviderApiKeyListDrawer'
+import { useProviderCredential } from './useProviderCredential'
 
 interface ApiKeyProps {
   providerId: string
@@ -43,8 +43,9 @@ export default function ApiKey({
   const [showApiKey, setShowApiKey] = useState(false)
   const [keyListOpen, setKeyListOpen] = useState(false)
   const [apiKeyEdited, setApiKeyEdited] = useState(false)
-  const [apiKeyCopied, copyApiKey] = useCopyToClipboard()
   const apiKeys = apiKeysData?.keys ?? []
+  const primaryApiKey = apiKeys.find((entry) => entry.isEnabled) ?? apiKeys[0]
+  const { keychainOnly, revealed, copied, copy, toggle } = useProviderCredential(providerId, primaryApiKey)
 
   useEffect(() => {
     setShowApiKey(false)
@@ -81,8 +82,6 @@ export default function ApiKey({
     return null
   }
 
-  const primaryApiKey = apiKeys.find((entry) => entry.isEnabled) ?? apiKeys[0]
-  const keychainOnly = primaryApiKey && 'keychainOnly' in primaryApiKey && primaryApiKey.keychainOnly === true
   const requiresApiKey = provider.authOptional !== true
 
   return (
@@ -112,7 +111,7 @@ export default function ApiKey({
                 {t('common.retry')}
               </Button>
             </div>
-          ) : requiresApiKey ? (
+          ) : requiresApiKey || keychainOnly ? (
             isLoadingApiKeys ? (
               <div className={fieldClasses.inputGroupBlock} aria-label={t('common.loading')}>
                 <span className="text-sm text-muted-foreground">{t('common.loading')}</span>
@@ -132,28 +131,22 @@ export default function ApiKey({
                     aria-expanded={keyListOpen}
                     onClick={() => setKeyListOpen(true)}>
                     <span className="min-w-0 truncate font-mono text-sm text-foreground">
-                      {keychainOnly
-                        ? t('common.saved')
-                        : showApiKey
-                          ? primaryApiKey.key
-                          : maskStoredApiKey(primaryApiKey.key)}
+                      {revealed ?? (keychainOnly ? t('common.saved') : maskStoredApiKey(primaryApiKey.key))}
                     </span>
                     {apiKeys.length > 1 ? (
                       <span className="shrink-0 text-xs text-muted-foreground">+{apiKeys.length - 1}</span>
                     ) : null}
                   </button>
                   <div className="pointer-events-none flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/api-key:pointer-events-auto group-focus-within/api-key:opacity-100 group-hover/api-key:pointer-events-auto group-hover/api-key:opacity-100">
-                    {!keychainOnly && (
-                      <Tooltip content={t('settings.provider.api_key.copy')}>
-                        <button
-                          type="button"
-                          className={apiKeyListClasses.keyIconButton}
-                          aria-label={t('settings.provider.api_key.copy')}
-                          onClick={() => void copyApiKey(primaryApiKey.key)}>
-                          {apiKeyCopied ? <Check className="text-success" /> : <Copy />}
-                        </button>
-                      </Tooltip>
-                    )}
+                    <Tooltip content={t('settings.provider.api_key.copy')}>
+                      <button
+                        type="button"
+                        className={apiKeyListClasses.keyIconButton}
+                        aria-label={t('settings.provider.api_key.copy')}
+                        onClick={() => void copy()}>
+                        {copied ? <Check className="text-success" /> : <Copy />}
+                      </button>
+                    </Tooltip>
                     <Tooltip content={t('common.edit')}>
                       <button
                         type="button"
@@ -176,22 +169,20 @@ export default function ApiKey({
                       </Tooltip>
                     ) : null}
                   </div>
-                  {!keychainOnly && (
-                    <Tooltip
-                      content={
-                        showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
-                      }>
-                      <button
-                        type="button"
-                        className={fieldClasses.apiKeyVisibilityToggle}
-                        aria-label={
-                          showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
-                        }
-                        onClick={() => setShowApiKey((value) => !value)}>
-                        {showApiKey ? <EyeOff size={12} /> : <Eye size={12} />}
-                      </button>
-                    </Tooltip>
-                  )}
+                  <Tooltip
+                    content={
+                      revealed ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
+                    }>
+                    <button
+                      type="button"
+                      className={fieldClasses.apiKeyVisibilityToggle}
+                      aria-label={
+                        revealed ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
+                      }
+                      onClick={() => void toggle()}>
+                      {revealed ? <EyeOff size={12} /> : <Eye size={12} />}
+                    </button>
+                  </Tooltip>
                 </div>
                 <Tooltip content={t('settings.provider.api.key.list.title')}>
                   <span className="inline-flex shrink-0">

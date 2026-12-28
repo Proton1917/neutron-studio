@@ -1,5 +1,8 @@
 //! Signed-in model identity and provider credentials stay on the native side.
+mod download;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
+use download::DownloadEvent;
 use neutron_core::{
     chat,
     model::{ModelConfig, Protocol},
@@ -15,11 +18,17 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, ipc::Channel};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
-pub struct PaintingRequests(Mutex<HashMap<String, CancellationToken>>);
+pub struct PaintingRequests(Mutex<HashMap<String, Running>>);
+
+struct Running {
+    token: CancellationToken,
+    pending: Option<(String, oneshot::Sender<bool>)>,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,22 +60,25 @@ struct Image {
 }
 
 impl Image {
+    const LIMIT: usize = 16 * 1024 * 1024;
+
     fn decode(encoded: &str) -> Result<Self, String> {
-        const LIMIT: usize = 16 * 1024 * 1024;
         let data = if encoded.starts_with("data:image/") {
             encoded
                 .split_once(";base64,")
                 .ok_or("需要 Base64 编码的图片")?
                 .1
-        } else if encoded.starts_with("https://") || encoded.starts_with("http://") {
-            return Err("供应商只返回了远程链接，当前绘图接口需要直接返回 Base64 图片。".into());
         } else {
             encoded
         };
-        if data.len() > LIMIT.div_ceil(3) * 4 {
+        if data.len() > Self::LIMIT.div_ceil(3) * 4 {
             return Err("单张图片超过 16 MiB".into());
         }
         let bytes = STANDARD.decode(data).map_err(|_| "图片编码无效")?;
+        Self::from_bytes(bytes)
+    }
+
+    fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
         let ext = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             "png"
         } else if bytes.starts_with(b"\xff\xd8\xff") {
@@ -78,7 +90,7 @@ impl Image {
         } else {
             return Err("未收到有效的 PNG、JPEG、WebP 或 GIF 图片。".into());
         };
-        if bytes.len() > LIMIT {
+        if bytes.len() > Self::LIMIT {
             return Err("单张图片超过 16 MiB".into());
         }
         Ok(Self { bytes, ext })
@@ -239,34 +251,18 @@ fn edit_request(
         .body(bytes))
 }
 
-fn outputs(response: &Value) -> Result<Vec<Image>, String> {
-    let rows = response["data"]
-        .as_array()
-        .filter(|rows| !rows.is_empty())
-        .ok_or("供应商未返回图片，请检查图像模型、提示词及内容限制。")?;
-    rows.iter()
-        .map(|item| {
-            let encoded = item["b64_json"]
-                .as_str()
-                .or_else(|| item["url"].as_str())
-                .ok_or("供应商返回的图片格式无法识别。")?;
-            Image::decode(encoded)
-        })
-        .collect()
-}
-
 async fn generate(
     client: &Client,
-    key: &str,
+    auth: &settings::ProviderAuth,
     model: &ModelConfig,
     input: &ImageInput,
-) -> Result<Vec<Image>, String> {
+) -> Result<Value, String> {
     let edit = !input.input_images.is_empty();
     let url = endpoint(model, edit)?;
     let body = payload(model, input)?;
     let mut request = client.post(url).header("Accept", "application/json");
-    if !key.is_empty() {
-        request = request.bearer_auth(key);
+    if !auth.key.is_empty() {
+        request = request.bearer_auth(&auth.key);
     }
     let router = model.protocol == Protocol::OpenRouter;
     if router {
@@ -280,7 +276,11 @@ async fn generate(
         request.json(&body)
     };
     let network = |error| TransportError::network(error).to_string();
-    let mut response = request.send().await.map_err(network)?;
+    let mut response = request
+        .headers(auth.headers.clone())
+        .send()
+        .await
+        .map_err(network)?;
     if !response.status().is_success() {
         return Err(TransportError::Http(response.status().as_u16()).to_string());
     }
@@ -291,8 +291,7 @@ async fn generate(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let response = serde_json::from_slice(&bytes).map_err(|_| "绘图接口未返回 JSON 数据。")?;
-    outputs(&response)
+    serde_json::from_slice(&bytes).map_err(|_| "绘图接口未返回 JSON 数据。".into())
 }
 
 fn store_images(db: &Store, images: Vec<Image>) -> Result<Vec<Value>, String> {
@@ -310,6 +309,7 @@ struct Job<'a> {
     id: &'a str,
     token: CancellationToken,
     started: Instant,
+    events: Option<Channel<DownloadEvent>>,
 }
 
 impl Drop for Job<'_> {
@@ -325,20 +325,47 @@ impl PaintingRequests {
             return Err("绘图请求编号为空或重复。".into());
         }
         let token = CancellationToken::new();
-        active.insert(id.to_owned(), token.clone());
+        active.insert(
+            id.to_owned(),
+            Running {
+                token: token.clone(),
+                pending: None,
+            },
+        );
         Ok(Job {
             active: self,
             id,
             token,
             started: Instant::now(),
+            events: None,
         })
     }
 
     fn abort(&self, id: &str) {
-        if let Some(token) = self.0.lock().unwrap().get(id) {
-            token.cancel();
+        if let Some(running) = self.0.lock().unwrap().get(id) {
+            running.token.cancel();
         }
     }
+
+    fn decide(&self, id: &str, ticket: &str, allow: bool) -> Result<(), String> {
+        let mut active = self.0.lock().unwrap();
+        let job = active.get_mut(id).ok_or("绘图任务已结束。")?;
+        let (_, sender) = job
+            .pending
+            .take_if(|(expected, _)| expected == ticket)
+            .ok_or("该下载请求已失效。")?;
+        sender.send(allow).map_err(|_| "绘图任务已结束。".into())
+    }
+}
+
+#[tauri::command]
+pub fn painting_download_decision(
+    active: State<'_, PaintingRequests>,
+    request_id: String,
+    ticket: String,
+    allow: bool,
+) -> Result<(), String> {
+    active.decide(&request_id, &ticket, allow)
 }
 
 #[tauri::command]
@@ -353,8 +380,10 @@ pub async fn painting_generate(
     active: State<'_, PaintingRequests>,
     request_id: String,
     input: ImageInput,
+    events: Channel<DownloadEvent>,
 ) -> Result<Vec<Value>, String> {
-    let job = active.start(&request_id)?;
+    let mut job = active.start(&request_id)?;
+    job.events = Some(events);
     let _activity = neutron_core::power::Activity::begin();
     let db = db.inner().clone();
     let dir = crate::data_dir(&app)?;
@@ -375,22 +404,22 @@ pub async fn painting_generate(
             &model.endpoint,
         )
         .map_err(|e| e.to_string())?;
-        let key = settings::api_key(&dir, &model)?;
-        Ok::<_, String>((client, key, model))
+        let auth = settings::provider_auth(&dir, &model, None)?;
+        Ok::<_, String>((client, auth, model))
     });
-    let (client, key, model) = tokio::select! {
+    let (client, auth, model) = tokio::select! {
         biased;
         _ = job.token.cancelled() => return Err("绘图已取消。".into()),
         result = read => result?,
     };
-    execute(&job, db, client, &key, &model, &input).await
+    execute(&job, db, client, &auth, &model, &input).await
 }
 
 async fn execute(
     job: &Job<'_>,
     db: Arc<Store>,
     client: Client,
-    key: &str,
+    auth: &settings::ProviderAuth,
     model: &ModelConfig,
     input: &ImageInput,
 ) -> Result<Vec<Value>, String> {
@@ -398,10 +427,14 @@ async fn execute(
         .timeout()
         .checked_sub(job.started.elapsed())
         .ok_or("绘图准备超时，尚未发送请求。")?;
+    let request = async {
+        let response = generate(&client, auth, model, input).await?;
+        download::outputs(job, &client, &auth.key, model, &response).await
+    };
     let images = tokio::select! {
         biased;
         _ = job.token.cancelled() => return Err("绘图已取消。".into()),
-        result = tokio::time::timeout(timeout, generate(&client, key, model, input)) => {
+        result = tokio::time::timeout(timeout, request) => {
             result.map_err(|_| "绘图超时，请检查供应商的任务状态。")??
         }
     };
@@ -443,6 +476,233 @@ mod tests {
         let mut body = vec![0; size];
         socket.read_exact(&mut body).await.unwrap();
         (socket.into_inner(), head, body)
+    }
+
+    fn subscribe(job: &mut Job<'_>) -> tokio::sync::mpsc::UnboundedReceiver<Value> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        job.events = Some(Channel::new(move |body| {
+            tx.send(body.deserialize::<Value>().unwrap()).unwrap();
+            Ok(())
+        }));
+        rx
+    }
+
+    async fn asset(server: &TcpListener, path: &str, authenticated: bool) -> TcpStream {
+        let mut socket = BufReader::new(server.accept().await.unwrap().0);
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") {
+            assert!(socket.read_line(&mut head).await.unwrap() > 0);
+        }
+        assert!(head.starts_with(&format!("GET {path} HTTP/1.1\r\n")));
+        let head = head.to_ascii_lowercase();
+        assert!(
+            !head.contains("x-art-studio:")
+                && !head.contains("cookie:")
+                && !head.contains("referer:")
+        );
+        assert_eq!(head.contains("authorization:"), authenticated);
+        socket.into_inner()
+    }
+
+    #[tokio::test]
+    async fn url_confirmation_precedes_get_and_only_generation_carries_custom_headers() {
+        let active = PaintingRequests::default();
+        let mut job = active.start("signed-art").unwrap();
+        let mut events = subscribe(&mut job);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let model = ModelConfig {
+            model: "test".into(),
+            endpoint: format!("{base}/v1"),
+            ..Default::default()
+        };
+        let input: ImageInput =
+            serde_json::from_value(json!({"modelId":"demo","prompt":"海边"})).unwrap();
+        let db = Arc::new(Store::open(Path::new(":memory:")).unwrap());
+        let mut auth = settings::ProviderAuth::default();
+        auth.headers
+            .insert("x-art-studio", "fixture".parse().unwrap());
+        let server = async {
+            let (mut socket, headers, _) = receive(&listener).await;
+            assert!(headers.to_lowercase().contains("x-art-studio: fixture"));
+            let payload=json!({"data":[{"url":format!("HTTP://{}/item?signature=private-query",listener.local_addr().unwrap())}]}).to_string();
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{payload}",payload.len()).as_bytes()).await.unwrap();
+            let event = events.recv().await.unwrap();
+            assert_eq!(event["kind"], "confirm");
+            assert_eq!(event["origin"], base);
+            assert_eq!(event["authenticated"], false);
+            assert!(!event.to_string().contains("private-query"));
+            let ticket = event["ticket"].as_str().unwrap();
+            assert!(active.decide("other", ticket, true).is_err());
+            assert!(active.decide("signed-art", "stale", true).is_err());
+            assert!(
+                tokio::time::timeout(Duration::from_millis(75), listener.accept())
+                    .await
+                    .is_err()
+            );
+            active.decide("signed-art", ticket, true).unwrap();
+            assert!(active.decide("signed-art", ticket, true).is_err());
+            let mut first = asset(&listener, "/item?signature=private-query", false).await;
+            first.write_all(b"HTTP/1.1 302 Found\r\nLocation: /final.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            let mut last = asset(&listener, "/final.png", false).await;
+            last.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+                    PNG.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+            last.write_all(PNG).await.unwrap();
+        };
+        let draw = execute(
+            &job,
+            db.clone(),
+            transport::client(Some("")).unwrap(),
+            &auth,
+            &model,
+            &input,
+        );
+        let (_, result) =
+            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(server, draw) })
+                .await
+                .unwrap();
+        let files = result.unwrap();
+        assert_eq!(files.len(), 1);
+        let file = db.read_file_item(files[0]["id"].as_str().unwrap()).unwrap();
+        assert_eq!(file.data, STANDARD.encode(PNG));
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn deny_other_origin_keeps_inline_image_without_contacting_it() {
+        let active = PaintingRequests::default();
+        let mut job = active.start("mixed").unwrap();
+        let mut events = subscribe(&mut job);
+        let model = ModelConfig {
+            endpoint: "https://api.example.invalid/v1".into(),
+            ..Default::default()
+        };
+        let client = transport::client(Some("")).unwrap();
+        let batch = json!({"data":[{"url":"https://images.example.invalid/download?sig=public-fixture"},
+            {"url":"https://images.example.invalid/second"},{"b64_json":STANDARD.encode(PNG)}]});
+        let decide = async {
+            let event = events.recv().await.unwrap();
+            assert_eq!(event["provider"], false);
+            assert_eq!(event["origin"], "https://images.example.invalid");
+            active
+                .decide("mixed", event["ticket"].as_str().unwrap(), false)
+                .unwrap();
+            let partial = events.recv().await.unwrap();
+            assert_eq!(partial["kind"], "partial");
+            assert_eq!(partial["skipped"], 2);
+        };
+        let fetch = download::outputs(&job, &client, "", &model, &batch);
+        let (_, result) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(decide, fetch)
+        })
+        .await
+        .unwrap();
+        let images = result.unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].bytes, PNG);
+    }
+
+    #[tokio::test]
+    async fn authenticated_retry_needs_a_fresh_decision_and_cannot_redirect_to_another_port() {
+        let active = PaintingRequests::default();
+        let mut job = active.start("retry").unwrap();
+        let mut events = subscribe(&mut job);
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let model = ModelConfig {
+            endpoint: format!("http://{}/v1", origin.local_addr().unwrap()),
+            ..Default::default()
+        };
+        let client = transport::client(Some("")).unwrap();
+        let batch = json!({"data":[{"url":format!("{}/image",model.endpoint)}]});
+        let accept = async {
+            let first = events.recv().await.unwrap();
+            active
+                .decide("retry", first["ticket"].as_str().unwrap(), true)
+                .unwrap();
+            let mut socket = asset(&origin, "/v1/image", false).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            let second = events.recv().await.unwrap();
+            assert_eq!(second["authenticated"], true);
+            assert_ne!(first["ticket"], second["ticket"]);
+            active
+                .decide("retry", second["ticket"].as_str().unwrap(), true)
+                .unwrap();
+            let mut socket = asset(&origin, "/v1/image", true).await;
+            socket.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://{}/image\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",other.local_addr().unwrap()).as_bytes()).await.unwrap();
+        };
+        let fetch = download::outputs(&job, &client, "synthetic-only", &model, &batch);
+        let (_, result) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(accept, fetch)
+        })
+        .await
+        .unwrap();
+        assert!(result.is_err_and(|e| e.contains("内部网络")));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(75), other.accept())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_while_waiting_for_approval_does_not_download_or_commit() {
+        let active = PaintingRequests::default();
+        let mut job = active.start("pause").unwrap();
+        let mut events = subscribe(&mut job);
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let model = ModelConfig {
+            endpoint: format!("http://{}/v1", origin.local_addr().unwrap()),
+            ..Default::default()
+        };
+        let input = serde_json::from_value(json!({"modelId":"demo","prompt":"海边"})).unwrap();
+        let store = Arc::new(Store::open(Path::new(":memory:")).unwrap());
+        let serve = async {
+            let (mut socket, _, _) = receive(&origin).await;
+            let answer = json!({"data":[{"url":format!("{}/photo",model.endpoint)}]}).to_string();
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).as_bytes()).await.unwrap();
+            let event = events.recv().await.unwrap();
+            active.abort("pause");
+            event
+        };
+        let auth = settings::ProviderAuth::default();
+        let draw = execute(
+            &job,
+            store.clone(),
+            transport::client(Some("")).unwrap(),
+            &auth,
+            &model,
+            &input,
+        );
+        let (event, result) =
+            tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(serve, draw) })
+                .await
+                .unwrap();
+        assert_eq!(result.unwrap_err(), "绘图已取消。");
+        drop(job);
+        assert!(
+            active
+                .decide("pause", event["ticket"].as_str().unwrap(), true)
+                .is_err()
+        );
+        assert!(store.file_items(None).unwrap().is_empty());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), origin.accept())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -505,11 +765,12 @@ mod tests {
                 }.to_string();
                 socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",response.len(),response).as_bytes()).await.unwrap();
             };
+            let auth = settings::ProviderAuth::default();
             let request = execute(
                 &job,
                 db,
                 transport::client(Some("")).unwrap(),
-                "",
+                &auth,
                 &model,
                 &input,
             );
@@ -554,11 +815,12 @@ mod tests {
             active.abort("draw");
             assert_eq!(socket.read(&mut [0; 1]).await.unwrap(), 0);
         };
+        let auth = settings::ProviderAuth::default();
         let request = execute(
             &job,
             db.clone(),
             transport::client(Some("")).unwrap(),
-            "",
+            &auth,
             &model,
             &input,
         );
@@ -632,7 +894,9 @@ await createOpenRouter(config).imageModel('image-model').doGenerate({...input,as
                         json!({"aspectRatio":"ASPECT_16_9","resolution":"2K","outputFormat":"webp","outputCompression":80})
                     ).unwrap());
                 }
-                generate(&client, "", &model, &input).await.unwrap();
+                generate(&client, &settings::ProviderAuth::default(), &model, &input)
+                    .await
+                    .unwrap();
             }
         };
         let (requests, ()) =
@@ -650,7 +914,7 @@ await createOpenRouter(config).imageModel('image-model').doGenerate({...input,as
     }
 
     #[test]
-    fn unsupported_routes_and_remote_urls_are_never_followed() {
+    fn unsupported_routes_and_invalid_base64_are_rejected() {
         assert!(
             endpoint(
                 &ModelConfig {
@@ -661,10 +925,6 @@ await createOpenRouter(config).imageModel('image-model').doGenerate({...input,as
             )
             .is_err()
         );
-        assert!(
-            outputs(&json!({"data":[{"url":"https://invalid.example/file?token=example"}]}))
-                .is_err()
-        );
-        assert!(outputs(&json!({"data":[{"b64_json":STANDARD.encode("not an image")}]})).is_err());
+        assert!(Image::decode(&STANDARD.encode("not an image")).is_err());
     }
 }

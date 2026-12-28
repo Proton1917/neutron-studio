@@ -14,6 +14,10 @@ impl Decoder {
         self.0.push(frame)
     }
 
+    pub(crate) fn load_message(&mut self, body: Value) -> Result<Vec<Delta>, String> {
+        self.0.load_message(body)
+    }
+
     pub(crate) fn take_error_usage(&mut self) -> Option<Usage> {
         self.0.take_error_usage()
     }
@@ -57,6 +61,7 @@ fn usage(v: &Value) -> Usage {
             .as_u64()
             .or_else(|| v["prompt_tokens_details"]["cached_tokens"].as_u64())
             .unwrap_or_default(),
+        cache_written: None,
         cost: v["cost_in_usd_ticks"]
             .as_f64()
             .map(|ticks| ticks / 10_000_000_000.0)

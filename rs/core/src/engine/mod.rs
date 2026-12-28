@@ -73,13 +73,23 @@ fn now() -> i64 {
 
 fn answer_for(
     question: &Message,
-    model: ModelConfig,
+    mut model: ModelConfig,
     system: String,
     pro: bool,
     summary_model: Option<&ModelConfig>,
     group_id: Option<String>,
 ) -> Message {
+    let usage_pricing = if let Some(serde_json::Value::Object(options)) = &mut model.options {
+        let snapshot = options.remove("usagePricing");
+        if options.is_empty() {
+            model.options = None;
+        }
+        snapshot
+    } else {
+        None
+    };
     Message {
+        usage_pricing,
         id: id(),
         parent_id: Some(question.id.clone()),
         topic_id: question.topic_id.clone(),
@@ -221,7 +231,7 @@ impl Engine {
             .is_some()
             .then(|| settings::load(&self.dir))
             .transpose()?;
-        let answer = answer_for(
+        let mut answer = answer_for(
             &question,
             old.model.ok_or("原回答缺少模型信息")?,
             old.system,
@@ -231,6 +241,7 @@ impl Engine {
                 .and_then(|s| s.models.iter().find(|m| m.id == s.default_model)),
             None,
         );
+        answer.usage_pricing = old.usage_pricing;
         self.store.begin(None, std::slice::from_ref(&answer))?;
         self.launch(answer, false, None)
     }
@@ -379,5 +390,21 @@ impl Engine {
         self.store.save(answer)?;
         (self.emit)(answer);
         Ok(())
+    }
+}
+
+#[test]
+fn pricing_is_saved_on_the_answer_without_changing_the_model_or_wire_parameters() {
+    use serde_json::json;
+    let price = json!({"snapshot":null,"reportedCurrency":"USD"});
+    for options in [None, Some(json!({"serviceTier":"default"}))] {
+        let mut model = ModelConfig {
+            options: options.clone(),
+            ..Default::default()
+        };
+        model.options.get_or_insert_with(|| json!({}))["usagePricing"] = price.clone();
+        let answer = answer_for(&Message::default(), model, String::new(), false, None, None);
+        assert_eq!(answer.model.unwrap().options, options);
+        assert_eq!(answer.usage_pricing.as_ref(), Some(&price));
     }
 }

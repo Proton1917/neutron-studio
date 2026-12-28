@@ -62,6 +62,7 @@ export type Metrics = {
 }
 
 export interface MessageUiState {
+  streamedInWindow?: boolean
   foldSelected?: boolean
   /** Active reply when browsing was saved; ignore the selection after branch navigation. */
   foldSelectedBranchId?: string | null

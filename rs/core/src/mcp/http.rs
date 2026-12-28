@@ -1,7 +1,9 @@
 use super::CLEANUP;
 use reqwest::{Client, header::HeaderMap};
 use rmcp::{
-    model::{ClientJsonRpcMessage, ClientNotification, ServerJsonRpcMessage, ServerResult},
+    model::{
+        ClientJsonRpcMessage, ClientNotification, RequestId, ServerJsonRpcMessage, ServerResult,
+    },
     transport::{
         common::client_side_sse::BoxedSseResponse,
         streamable_http_client::{
@@ -10,7 +12,8 @@ use rmcp::{
     },
 };
 use std::{
-    sync::{Arc, OnceLock},
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -25,6 +28,7 @@ pub(super) struct Http {
     interrupt: CancellationToken,
     limit: Duration,
     custom: HeaderMap,
+    requests: Arc<Mutex<HashMap<RequestId, CancellationToken>>>,
 }
 
 impl Http {
@@ -34,14 +38,24 @@ impl Http {
             interrupt,
             limit,
             custom,
+            requests: Arc::default(),
         }
+    }
+
+    pub fn cancel(&self, id: &RequestId) {
+        self.requests
+            .lock()
+            .unwrap()
+            .entry(id.clone())
+            .or_default()
+            .cancel();
     }
 
     fn client(&self) -> Result<&Client, Error> {
         self.client.get().ok_or(Error::TransportChannelClosed)
     }
 
-    fn build(&self, uri: &str, mut headers: HeaderMap) -> Result<Client, Error> {
+    pub(super) fn build(&self, uri: &str, mut headers: HeaderMap) -> Result<Client, Error> {
         use crate::transport::pool::Pool;
         static CLIENTS: Pool<(bool, Duration, Option<reqwest::header::HeaderValue>)> = Pool::new();
         let direct = reqwest::Url::parse(uri)
@@ -64,7 +78,7 @@ impl Http {
                 .redirect(reqwest::redirect::Policy::none())
                 .retry(reqwest::retry::never())
                 .default_headers(headers)
-                .timeout(self.limit + CLEANUP);
+                .connect_timeout(self.limit.max(Duration::from_secs(180)) + CLEANUP);
             if direct {
                 builder = builder.no_proxy();
             }
@@ -101,6 +115,25 @@ impl StreamableHttpClient for Http {
             notification,
             Some(ClientNotification::CancelledNotification(_))
         );
+        let request = match &message {
+            ClientJsonRpcMessage::Request(req) => Some(req.id.clone()),
+            _ => None,
+        };
+        let stop = {
+            let mut requests = self.requests.lock().unwrap();
+            if let Some(ClientNotification::CancelledNotification(n)) = notification {
+                requests.remove(&n.params.request_id);
+            }
+            request
+                .as_ref()
+                .map(|id| requests.entry(id.clone()).or_default().clone())
+                .unwrap_or_default()
+        };
+        let limit = if self.client.get().is_none() {
+            self.limit.max(Duration::from_secs(180))
+        } else {
+            self.limit
+        };
         let post = async {
             if let Some(client) = self.client.get() {
                 return client
@@ -127,10 +160,15 @@ impl StreamableHttpClient for Http {
         };
         let result = tokio::select! {
             biased;
+            _ = stop.cancelled() => Err(Error::TransportChannelClosed),
             _ = self.interrupt.cancelled(), if !cancelling => Err(Error::TransportChannelClosed),
             result = post => result,
+            _ = tokio::time::sleep(limit + CLEANUP) => Err(Error::TransportChannelClosed),
             _ = tokio::time::sleep(CLEANUP), if cancelling => Err(Error::TransportChannelClosed),
         };
+        if let Some(id) = request {
+            self.requests.lock().unwrap().remove(&id);
+        }
         // The SDK's normal DELETE runs only after notifications/initialized succeeds.
         if initializing
             && !matches!(result, Ok(Response::Accepted))

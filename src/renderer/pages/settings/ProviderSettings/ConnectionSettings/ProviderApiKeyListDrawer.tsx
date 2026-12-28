@@ -1,4 +1,4 @@
-import { Check, Copy, Edit3, Plus, Trash2, X } from 'lucide-react'
+import { Check, Copy, Edit3, Eye, EyeOff, Plus, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { v4 as uuidv4 } from 'uuid'
@@ -11,9 +11,9 @@ import { toast } from '@renderer/services/toast'
 import { maskApiKey } from '@renderer/utils/api'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
-import { useCopyToClipboard } from '../hooks/useCopyToClipboard'
 import ProviderSettingsDrawer from '../primitives/ProviderSettingsDrawer'
 import { apiKeyListClasses } from '../primitives/ProviderSettingsPrimitives'
+import { useProviderCredential } from './useProviderCredential'
 
 interface ProviderApiKeyListDrawerProps {
   providerId: string
@@ -224,6 +224,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
                   />
                 ) : (
                   <ApiKeyDisplayRow
+                    providerId={providerId}
                     entry={entry}
                     saving={saving}
                     onEdit={() => startEdit(entry)}
@@ -326,6 +327,7 @@ function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDra
 }
 
 interface ApiKeyDisplayRowProps {
+  providerId: string
   entry: ApiKeyEntry
   saving: boolean
   onEdit: () => void
@@ -333,44 +335,51 @@ interface ApiKeyDisplayRowProps {
   onToggleEnabled: (enabled: boolean) => void
 }
 
-function ApiKeyDisplayRow({ entry, saving, onEdit, onRemove, onToggleEnabled }: ApiKeyDisplayRowProps) {
+function ApiKeyDisplayRow({ providerId, entry, saving, onEdit, onRemove, onToggleEnabled }: ApiKeyDisplayRowProps) {
   const { t } = useTranslation()
   const maskedKey = maskApiKey(entry.key)
-  const keychainOnly = 'keychainOnly' in entry && entry.keychainOnly === true
-  const [copied, copy] = useCopyToClipboard()
-  const handleCopy = useCallback(() => {
-    void copy(entry.key)
-  }, [copy, entry.key])
+  const { keychainOnly, copied, copy, revealed, toggle } = useProviderCredential(providerId, entry)
+  const visibility = t(revealed ? 'settings.provider.api_key.hide_key' : 'settings.provider.api_key.show_key')
 
   return (
     <div className={apiKeyListClasses.keyDisplayRow}>
       <div className={apiKeyListClasses.keyTextBlock}>
         {entry.label ? <div className={apiKeyListClasses.keyLabel}>{entry.label}</div> : null}
         {keychainOnly ? (
-          <span className={apiKeyListClasses.keyValue}>{t('common.saved')}</span>
+          <span className={apiKeyListClasses.keyValue}>{revealed ?? t('common.saved')}</span>
         ) : (
           <button
             type="button"
             title={t('settings.provider.api_key.copy')}
             className={`${apiKeyListClasses.keyValue} block cursor-pointer text-left transition-colors hover:text-foreground`}
-            onClick={handleCopy}>
+            onClick={() => void copy()}>
             {maskedKey === entry.key ? '••••••••' : maskedKey}
           </button>
         )}
       </div>
       <div className={apiKeyListClasses.keyRowActions}>
-        {!keychainOnly && (
-          <Tooltip content={t('settings.provider.api_key.copy')}>
+        {keychainOnly && (
+          <Tooltip content={visibility}>
             <button
               type="button"
               className={apiKeyListClasses.keyIconButton}
-              aria-label={t('settings.provider.api_key.copy')}
+              aria-label={visibility}
               disabled={saving}
-              onClick={handleCopy}>
-              {copied ? <Check className="text-success" /> : <Copy />}
+              onClick={() => void toggle()}>
+              {revealed ? <EyeOff /> : <Eye />}
             </button>
           </Tooltip>
         )}
+        <Tooltip content={t('settings.provider.api_key.copy')}>
+          <button
+            type="button"
+            className={apiKeyListClasses.keyIconButton}
+            aria-label={t('settings.provider.api_key.copy')}
+            disabled={saving}
+            onClick={() => void copy()}>
+            {copied ? <Check className="text-success" /> : <Copy />}
+          </button>
+        </Tooltip>
         <Tooltip content={t('common.edit')}>
           <button
             type="button"

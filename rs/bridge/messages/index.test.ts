@@ -2,6 +2,7 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { afterEach, expect, test } from 'vitest'
 
+import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import type { BranchMessagesResponse, Message } from '@shared/data/types/message'
 
 import { createBridge } from '../runtime'
@@ -36,7 +37,7 @@ const answer = {
 
 afterEach(clearMocks)
 
-async function connect() {
+async function connect(current = answer) {
   const { bridge } = createBridge()
   const writes: unknown[] = []
   mockIPC((command, args) => {
@@ -65,7 +66,7 @@ async function connect() {
     if (command === 'messages') return [question, answer]
     if (command === 'message_data') {
       const { request } = args as { request: Record<string, unknown> }
-      if (request.kind === 'one') return answer
+      if (request.kind === 'one') return current
       if (request.kind === 'path') return [question, answer]
       if (request.kind === 'page') {
         if (request.nodeId !== questionId || request.includeSiblings !== false) throw Error('消息预览分支错误')
@@ -99,6 +100,28 @@ test('原版检索入口按消息时间分页、过滤回收站，预览和读�
   const path = (await api.get(`/topics/${topicId}/path`, { query: { nodeId: questionId } })) as Message[]
   expect(path.map((r) => r.id)).toEqual([questionId, answerId])
   expect(writes).toEqual([])
+})
+
+test('旧版缺失附件显示在原消息中，编辑后仍是提示，不进入正文或压缩摘要', async () => {
+  const text = '未能导入旧版附件：<图表>.pdf'
+  const { api, writes } = await connect({ ...answer, segments: [...answer.segments, { kind: 'notice', text }] })
+  const old = await api.get(`/messages/${answerId}`)
+  const parts = old.data.parts ?? []
+  expect(getTextFromParts(parts)).toBe('7 个矩形')
+  const status = parts.find((part) => part.type === 'data-imported-status')
+  if (!status) throw Error('未显示缺失的附件')
+  expect(status.data.status).toBe(text)
+  await api.patch(`/messages/${answerId}`, { body: { data: { parts: [{ type: 'text', text: '七个矩形' }, status] } } })
+  expect(writes).toMatchObject([
+    {
+      input: {
+        parts: [
+          { kind: 'text', text: '七个矩形' },
+          { kind: 'notice', text }
+        ]
+      }
+    }
+  ])
 })
 
 test('原版翻译保存只更新附加译文，不重写正文或附件', async () => {

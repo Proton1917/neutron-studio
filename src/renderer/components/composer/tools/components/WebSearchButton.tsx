@@ -13,6 +13,7 @@ import { WEB_SEARCH_TOOLBAR_MANIFEST } from '@renderer/components/composer/tools
 import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import { useAssistant } from '@renderer/hooks/useAssistant'
+import { useClientWeb } from '@renderer/hooks/useClientWeb'
 import { useProviderById } from '@renderer/hooks/useProvider'
 import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import { popup } from '@renderer/services/popup'
@@ -74,35 +75,48 @@ const useWebSearchToolController = ({ assistantId, launcher }: Props) => {
   const [modelToolsPreferred] = usePreference('chat.web_search.model_tools_preferred')
 
   const enableWebSearch = assistant?.settings.enableWebSearch ?? false
-  const effectiveSearchProvider = resolveReadyWebSearchProvider(
-    providers,
-    defaultSearchKeywordsProvider,
-    'searchKeywords'
-  )
-  const effectiveFetchProvider = resolveReadyWebSearchProvider(providers, defaultFetchUrlsProvider, 'fetchUrls')
-  const fallbackSearchProvider = defaultSearchKeywordsProvider
-    ? providers.find(
-        (provider) =>
-          provider.id === getWebSearchFallbackProviderIds(defaultSearchKeywordsProvider.id, 'searchKeywords')[0]
-      )
-    : undefined
+  const access = useClientWeb(defaultSearchKeywordsProvider, defaultFetchUrlsProvider)
+  const effectiveSearchProvider =
+    access.native && !access.search.fallback
+      ? access.search.enabled
+        ? defaultSearchKeywordsProvider
+        : undefined
+      : resolveReadyWebSearchProvider(providers, defaultSearchKeywordsProvider, 'searchKeywords')
+  const effectiveFetchProvider = access.native
+    ? access.fetch.enabled
+      ? defaultFetchUrlsProvider
+      : undefined
+    : resolveReadyWebSearchProvider(providers, defaultFetchUrlsProvider, 'fetchUrls')
+  const fallbackSearchProvider =
+    (!access.native || access.search.fallback) && defaultSearchKeywordsProvider
+      ? providers.find(
+          (provider) =>
+            provider.id === getWebSearchFallbackProviderIds(defaultSearchKeywordsProvider.id, 'searchKeywords')[0]
+        )
+      : undefined
   const clientSearchAvailable = Boolean(effectiveSearchProvider)
   const clientFetchAvailable = Boolean(effectiveFetchProvider)
   // Same resolver as the main process; MCP mode stands in for the request's
   // eventual function tools, which only exist at build time.
-  const { webSearch: webSearchRoute, reasons } =
-    model && assistant
-      ? resolveWebToolRoutes(model, modelProvider, {
-          webSearchEnabled: true,
-          clientSearchAvailable,
-          clientFetchAvailable,
-          modelToolsPreferred,
-          endpointType: model.endpointTypes?.[0] ?? modelProvider?.defaultChatEndpoint ?? undefined,
-          hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled',
-          reasoningEffort: assistant.settings.reasoning_effort
-        })
-      : { webSearch: 'none' as const, reasons: undefined }
-  const searchUnavailableReason = webSearchRoute === 'none' ? (reasons?.webSearch ?? 'no-backend') : undefined
+  const {
+    webSearch: webSearchRoute,
+    webFetch: webFetchRoute,
+    reasons
+  } = model && assistant
+    ? resolveWebToolRoutes(model, access.native && !modelToolsPreferred ? undefined : modelProvider, {
+        webSearchEnabled: true,
+        clientSearchAvailable,
+        clientFetchAvailable,
+        modelToolsPreferred,
+        endpointType: model.endpointTypes?.[0] ?? modelProvider?.defaultChatEndpoint ?? undefined,
+        hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled',
+        reasoningEffort: assistant.settings.reasoning_effort
+      })
+    : { webSearch: 'none' as const, webFetch: 'none' as const, reasons: undefined }
+  const searchUnavailableReason =
+    webSearchRoute === 'none' && !(access.native && webFetchRoute === 'client')
+      ? (reasons?.webSearch ?? 'no-backend')
+      : undefined
   const activeProviderId = effectiveSearchProvider?.id
   const activeProviderName = effectiveSearchProvider?.name
 

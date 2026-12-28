@@ -39,7 +39,7 @@ function asBytes(data: InputBytes) {
 
 function fromDataUrl(data: string, name?: string) {
   const match = /^data:(image\/(?:png|jpeg|webp|gif)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(data)
-  if (!match || match[2].length > Math.ceil(MAX_BYTES / 3) * 4) throw new Error('文件格式不受支持或超过 16 MiB。')
+  if (!match || match[2].length > Math.ceil(MAX_BYTES / 3) * 4) throw new Error('文件格式不受支持或超过 100 MiB。')
   const [, type, payload] = match
   const ext = type.split('/')[1]
   const filename = name ? (name.includes('.') ? name : name + '.' + ext) : 'image.' + ext
@@ -122,7 +122,7 @@ function staged(params: CreateInternalEntryIpcParams) {
     case 'bytes': {
       const suffix = params.ext ? '.' + params.ext : ''
       const name = params.name.endsWith(suffix) ? params.name : params.name + suffix
-      if (params.data.byteLength > MAX_BYTES) throw new Error('文件超过 16 MiB。')
+      if (params.data.byteLength > MAX_BYTES) throw new Error('文件超过 100 MiB。')
       return stage(new File([new Uint8Array(params.data)], name))
     }
     default:
@@ -140,7 +140,7 @@ function write(path: string, content: InputBytes) {
   const file = requireFile(path)
   if (!file.writable) throw new Error('所选文件为只读，请使用另存为。')
   const bytes = asBytes(content)
-  if (bytes.byteLength > MAX_BYTES) throw new Error('文件超过 16 MiB。')
+  if (bytes.byteLength > MAX_BYTES) throw new Error('文件超过 100 MiB。')
   if (file.draftUrl) URL.revokeObjectURL(file.draftUrl)
   file.draftUrl = undefined
   file.draft = new File([new Uint8Array(bytes)], file.name, { type: file.mime })

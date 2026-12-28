@@ -33,12 +33,19 @@ interface S3BackupManagerProps {
   visible: boolean
   onClose: () => void
   s3Config: Partial<S3Config>
+  restoreConfirmContent?: string
   restoreMethod?: (fileName: string) => Promise<void>
 }
 
 const PAGE_SIZE = 5
 
-export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S3BackupManagerProps) {
+export function S3BackupManager({
+  visible,
+  onClose,
+  s3Config,
+  restoreMethod,
+  restoreConfirmContent
+}: S3BackupManagerProps) {
   const [backupFiles, setBackupFiles] = useState<BackupFile[]>([])
   const [loading, setLoading] = useState(false)
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([])
@@ -205,7 +212,7 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
     const confirmed = await popup.confirm({
       title: t('settings.data.s3.restore.confirm.title'),
       icon: <CircleAlert />,
-      content: t('settings.data.s3.restore.confirm.content'),
+      content: restoreConfirmContent ?? t('settings.data.s3.restore.confirm.content'),
       okText: t('settings.data.s3.restore.confirm.ok'),
       cancelText: t('settings.data.s3.restore.confirm.cancel'),
       centered: true

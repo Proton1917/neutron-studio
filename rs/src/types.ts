@@ -1,3 +1,10 @@
+import type { AiUsagePricingSnapshot } from '@shared/data/types/aiUsageRecord'
+
+export interface UsagePricing {
+  snapshot: AiUsagePricingSnapshot | null
+  reportedCurrency?: AiUsagePricingSnapshot['currency']
+}
+
 /** Shared IPC types. The serialized Rust contract is core/src/model.rs. */
 export type Protocol = 'chat' | 'openRouter' | 'deepSeek' | 'responses' | 'anthropic' | 'xai'
 export interface ModelConfig {
@@ -12,12 +19,14 @@ export interface ModelConfig {
   effort: string | null
   provider: Record<string, unknown> | null
   options?: {
+    usagePricing?: UsagePricing
     openRouterProtocol?: 'openai-responses' | 'anthropic-messages'
     topP?: number
     serviceTier?: string
     reasoningSummary?: string
     fastMode?: boolean
     customParameters?: Record<string, unknown>
+    clientWeb?: { search?: string; fetch?: string }
     webSearch?: {
       maxResults: number
       excludedDomains: string[]
@@ -55,6 +64,7 @@ export interface Usage {
   output: number
   reasoning: number
   cached: number
+  cacheWritten?: number
   cost: number | null
 }
 export interface RoundTiming {
@@ -119,6 +129,11 @@ export interface Message {
   finishReason: string | null
   usage: Usage
   roundUsage: Usage[]
+  usagePricing?: UsagePricing
+  summaryModels?: Record<
+    number,
+    Pick<ModelConfig, 'id' | 'model' | 'name' | 'protocol'> & { usagePricing?: UsagePricing }
+  >
   timings?: MessageTimings
   remainingRounds: number
   pro: unknown | null

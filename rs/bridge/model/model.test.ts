@@ -38,6 +38,18 @@ describe('原版模型与用户选项', () => {
     const active = configure(config, model, provider, { webSearch }).config
     expect(active.options?.webSearch).toMatchObject({ maxResults: 12, excludedDomains: ['example.org'], fetch: true })
     expect(configure(active, model, provider, {}).config.options?.webSearch).toBeUndefined()
+    const client = { search: 'approved-search', fetch: 'approved-fetch' }
+    const tools = (modelToolsPreferred: boolean, enabled: Partial<typeof client>) =>
+      configure(active, model, provider, { webSearch: { ...webSearch, modelToolsPreferred, client: enabled } }).config
+    expect(tools(true, client).options?.clientWeb).toBeUndefined()
+    const local = tools(false, client)
+    expect(local.options?.clientWeb).toEqual(client)
+    expect(local.options?.webSearch).toBeUndefined()
+    expect(configure(local, model, provider, {}).config.options?.clientWeb).toBeUndefined()
+    const fetchOnly = tools(false, { fetch: client.fetch })
+    expect(fetchOnly.options?.clientWeb).toEqual({ fetch: client.fetch })
+    expect(fetchOnly.options?.webSearch).toBeUndefined()
+    expect(tools(false, { search: client.search }).options?.clientWeb).toEqual({ search: client.search })
     expect(() =>
       configure(config, model, provider, { webSearch: { ...webSearch, modelToolsPreferred: false } })
     ).toThrow('内置工具')

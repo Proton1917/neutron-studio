@@ -86,7 +86,7 @@ def _delete_dialog(ui, item):
     ui.press("删除", 2)
     try:
         ui.wait(CONFIRM, CANCEL)
-        ui.take(item, CONFIRM, CANCEL, topic="math", verify=lambda: _check(ui, "math"),
+        ui.take(item, CONFIRM, CANCEL, topic="math", visible=(CONFIRM,), verify=lambda: _check(ui, "math"),
                 note="停在删除回答的确认框，未执行删除。")
     finally:
         ui.wait()
@@ -159,7 +159,8 @@ def _code(ui, items):
             ui.press(COLLAPSE)
         ui.wait(EXPAND, absent=(COLLAPSE,))
         if "code-collapsed" in items:
-            ui.take(items["code-collapsed"], EXPAND, COPY, FIRST, RUN, topic="code",
+            flows.reveal_message(ui, FIRST)
+            ui.take(items["code-collapsed"], EXPAND, COPY, FIRST, RUN, topic="code", visible=(FIRST,),
                     verify=lambda: _check(ui, "code"), note="已开启执行和折叠，代码处于折叠状态。")
         if "code-output" in items:
             ui.press(EXPAND)
@@ -170,7 +171,8 @@ def _code(ui, items):
                     "未完整识别排列统计脚本，未执行。")
             ui.press(RUN)
             ui.wait(RESULT, RUN, absent=("AXButton=停止",), timeout=125)
-            ui.take(items["code-output"], COLLAPSE, RUN, LAST, RESULT, topic="code",
+            flows.reveal_message(ui, RESULT)
+            ui.take(items["code-output"], COLLAPSE, RUN, LAST, RESULT, topic="code", visible=(RESULT,),
                     verify=lambda: _check(ui, "code"), note="展开并运行公开排列统计，输出 120。")
     finally:
         _configure(ui, original)

@@ -17,10 +17,9 @@ import webview
 
 # isort: split
 from compare_flow import GCD_QUESTION
-from server import Session
-
-from evidence import manifest, REFERENCE, RESULTS, require
+from evidence import REFERENCE, RESULTS, manifest, require
 from live import body, loopback
+from server import Session
 
 CHAT = ("thinking", "partial", "stop", "resume", "regenerate", "reopen")
 TOOLS = ("approval", "deny", "running", "result", "tool-reopen")
@@ -48,6 +47,8 @@ METRICS = """
  const find=s=>[...document.querySelectorAll(s)].map(count);
  return {theme:document.body.className,viewport:[innerWidth,innerHeight],scale:devicePixelRatio,hidden:document.hidden,
    input:inputs.at(-1)?.innerText.trim(),approval:find('[data-testid=permission-actions] button'),
+   branches:[...document.querySelectorAll('.message-assistant .MessageFooter [role=radio]')].map(e=>({
+     ...count(e),id:e.dataset.glassChoice,selected:e.ariaChecked==='true'})),
    results:find('.message-assistant pre'),pause:find('button[aria-label="暂停"]'),
    tools:find('.message-assistant button').filter(e=>e.raw.includes('gcd')),
    composer:!!query('.composer-tiptap')};
@@ -222,7 +223,11 @@ class Live:
         if stage in ("live-reopen", "live-tool-reopen"):
             differences.append("原版同进程重载，本轮退出后新进程重开")
         if stage == "live-regenerate":
-            differences.append("同模型回答用分支页码切换，原版参考图以折叠标签展示")
+            tabs = [tab for tab in observed["branches"] if tab["visible"]]
+            if len(tabs) == 2:
+                check([tab.get("id") for tab in tabs if tab["selected"]] == [row["id"]], "标签与选定回答不符")
+            else:
+                differences.append("原版参考图可见两个模型标签，本轮可见 " + str(len(tabs)) + " 个")
         if stage == "live-reopen" and len(screen["math"]) == 3:
             differences.append("原版重载图同为 2/2，但公式留白。本轮重开显示三个公式")
         if stage == "live-tool-reopen":

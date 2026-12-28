@@ -1,5 +1,5 @@
 import type { FC } from 'react'
-import { memo, useCallback } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef } from 'react'
 
 import { RowFlex, SegmentedControl, Tooltip } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
@@ -21,6 +21,23 @@ const MessageGroupModelList: FC<MessageGroupModelListProps> = ({
   displayMode
 }) => {
   const isCompact = displayMode === 'compact'
+  const viewport = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const row = viewport.current
+    if (!row) return
+    const revealSelection = () => {
+      const selected = row.querySelector<HTMLElement>('[role=radio][aria-checked=true]')
+      if (!selected || row.scrollWidth <= row.clientWidth) return
+      const bounds = row.getBoundingClientRect()
+      const button = selected.getBoundingClientRect()
+      if (button.left < bounds.left || button.width > bounds.width) row.scrollLeft += button.left - bounds.left
+      else if (button.right > bounds.right) row.scrollLeft += button.right - bounds.right
+    }
+    revealSelection()
+    const observer = new ResizeObserver(revealSelection)
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [selectMessageId, isCompact])
   const renderLabel = useCallback(
     (message: MessageListItem) => {
       const isProcessing = isMessageListItemProcessing(message)
@@ -48,7 +65,7 @@ const MessageGroupModelList: FC<MessageGroupModelListProps> = ({
 
   return (
     <Container>
-      <ModelsContainer>
+      <ModelsContainer ref={viewport}>
         <SegmentedControl
           className="[&_button]:h-6.5 [&_button]:gap-1 [&_button]:px-2"
           value={selectMessageId}
@@ -71,11 +88,11 @@ const Container = ({ className, ...props }: React.ComponentPropsWithoutRef<typeo
   <RowFlex className={['ml-1 flex-1 items-center overflow-hidden', className].filter(Boolean).join(' ')} {...props} />
 )
 
-const ModelsContainer = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => {
+const ModelsContainer = ({ className, ...props }: React.ComponentPropsWithRef<'div'>) => {
   return (
     <div
       className={[
-        'flex flex-1 flex-row items-center justify-start overflow-x-auto px-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        '@container/model-tabs flex flex-1 flex-row items-center justify-start overflow-x-auto px-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
         className
       ]
         .filter(Boolean)
@@ -90,7 +107,10 @@ const SegmentedLabel = ({ className, ...props }: React.ComponentPropsWithoutRef<
 )
 
 const ModelName = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
-  <span className={['font-medium text-xs', className].filter(Boolean).join(' ')} {...props} />
+  <span
+    className={['font-medium text-xs @max-[8rem]/model-tabs:sr-only', className].filter(Boolean).join(' ')}
+    {...props}
+  />
 )
 
 export default memo(MessageGroupModelList)

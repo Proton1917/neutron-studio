@@ -197,6 +197,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             ? await ipcApi.request('mcp.package.upload_mcpb', { buffer: packageBuffer, fileName: packageFile.name })
             : await ipcApi.request('mcp.package.upload_dxt', { buffer: packageBuffer, fileName: packageFile.name })
 
+          if (result.cancelled) return
           if (!result.success) {
             toast.error(
               result.error ||
@@ -207,6 +208,13 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
                 )
             )
             setLoading(false)
+            return
+          }
+
+          if ('__TAURI_INTERNALS__' in window && result.data?.server) {
+            await invalidateCache('/mcp-servers')
+            toast.success(t('settings.mcp.addSuccess'))
+            handleClose()
             return
           }
 
@@ -292,6 +300,18 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
         // Original JSON import logic
         const inputValue = (jsonValues?.serverConfig ?? form.getValues('serverConfig')).trim()
 
+        if ('__TAURI_INTERNALS__' in window && /^(neutron-rs|cherrystudio):\/\//i.test(inputValue)) {
+          try {
+            await (window.api as unknown as { rsMcp: { previewUrl(value: string): Promise<void> } }).rsMcp.previewUrl(
+              inputValue
+            )
+            handleClose()
+          } catch {
+            form.setError('serverConfig', { type: 'manual', message: t('settings.mcp.addServer.importFrom.invalid') })
+          }
+          return
+        }
+
         const { serversToAdd, error } = getServersFromJson(inputValue)
 
         if (error !== null) {
@@ -335,6 +355,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
         form.reset({ serverConfig: '' })
         onClose()
 
+        if ('__TAURI_INTERNALS__' in window) return
         // 在背景非同步檢查伺服器可用性並更新狀態
         for (const createdServer of createdServers) {
           activateImportedServer(createdServer).catch((connError: any) => {
@@ -379,6 +400,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>{t('settings.mcp.addServer.importFrom.tooltip')}</FormLabel>
+                    {'__TAURI_INTERNALS__' in window && <small>也可以粘贴 MCP 安装链接。导入后服务保持停用。</small>}
                     <FormControl>
                       <LazyCodeEditor
                         fontSize={fontSize - 1}

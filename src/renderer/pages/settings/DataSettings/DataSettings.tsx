@@ -16,14 +16,15 @@ import {
   settingsSubmenuSectionTitleClassName
 } from '@renderer/pages/settings/settingsStyles'
 import type { AppRouter } from '@renderer/types/router'
-import { rsUnavailable } from '@renderer/utils/rsAvailability'
 
 import BasicDataSettings from './BasicDataSettings'
 import { JoplinIcon, NotionIcon, NutstoreIcon, ObsidianIcon, SiyuanIcon } from './DataIntegrationIcons'
 import { DATA_PANEL_KEYS, type DataPanelKey, DEFAULT_DATA_PANEL } from './dataPanels'
+import { rsBackup } from './rsBackup'
 
 const dataRouteApi = getRouteApi('/settings/data')
 
+const CloudBackupSettings = lazy(() => import('./CloudBackupSettings'))
 const ExportMenuOptions = lazy(() => import('./ExportMenuSettings'))
 const JoplinSettings = lazy(() => import('./JoplinSettings'))
 const LocalBackupSettings = lazy(() => import('./LocalBackupSettings'))
@@ -52,7 +53,7 @@ const DataSettings: FC = () => {
   const rawPanel = typeof search.panel === 'string' ? search.panel : undefined
   const panelParam = rawPanel && (DATA_PANEL_KEYS as readonly string[]).includes(rawPanel) ? rawPanel : undefined
   const menu = panelParam ?? DEFAULT_DATA_PANEL
-  const backupNotice = ['local_backup', 'webdav', 's3', 'nutstore'].includes(menu) ? rsUnavailable('backup') : undefined
+  const cloud = rsBackup() && (menu === 'webdav' || menu === 'nutstore' || menu === 's3') ? menu : undefined
 
   const menuItems: DataMenuItem[] = [
     { key: 'data', title: t('settings.data.data.title'), icon: <FolderCog size={16} /> },
@@ -113,14 +114,20 @@ const DataSettings: FC = () => {
           </MenuList>
         </ScrollArea>
       </div>
-      <SettingsContentColumn theme={theme} unavailable={backupNotice}>
+      <SettingsContentColumn theme={theme}>
         {menu === 'data' ? (
           <BasicDataSettings />
         ) : (
           <Suspense fallback={null}>
-            {menu === 'webdav' && <WebDavSettings />}
-            {menu === 'nutstore' && <NutstoreSettings />}
-            {menu === 's3' && <S3Settings />}
+            {cloud ? (
+              <CloudBackupSettings key={cloud} service={cloud} />
+            ) : (
+              <>
+                {menu === 'webdav' && <WebDavSettings />}
+                {menu === 'nutstore' && <NutstoreSettings />}
+                {menu === 's3' && <S3Settings />}
+              </>
+            )}
             {menu === 'import_settings' && <ImportMenuOptions />}
             {menu === 'export_menu' && <ExportMenuOptions />}
             {menu === 'markdown_export' && <MarkdownExportSettings />}

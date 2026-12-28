@@ -15,7 +15,7 @@ if __name__ == "__main__":
 import web_legacy as fixture
 from evidence import CONTEXT, ENTRY, RESULTS, require
 
-MENU = "旧版资料（只读）…"
+MENU = "旧版资料与导入…"
 CLOSE = "AXButton=关闭旧版资料"
 REFRESH = "AXButton=刷新旧资料"
 WAL = "=~旧版仍有写入日志"
@@ -132,7 +132,7 @@ def run(ui, legacy_db):
     try:
         ui.wait("AXWebArea", absent=(CLOSE,))
         ui.ax("menu", MENU)
-        _capture(ui, folder, data, "01-catalog", (WAL, "=~数学家", "AXButton=矩形覆盖",
+        _capture(ui, folder, data, "01-catalog", ("=旧版资料与导入", WAL, "=~数学家", "AXButton=矩形覆盖",
                  "AXButton=已归档 · 已归档的独立话题"), (OWNER,))
         ui.press("已归档 · 已归档的独立话题")
         _capture(ui, folder, data, "02-archived", (WAL, "=~这个话题还没有消息", "AXButton=返回话题列表"))

@@ -45,6 +45,21 @@ describe('McpServerCard', () => {
     expect(mocks.request).toHaveBeenCalledWith('mcp.server.get_version', { serverId: 'oauth-server', connect: false })
   })
 
+  it('opens details from the name without toggling the server', async () => {
+    mocks.request.mockReset()
+    const onEdit = vi.fn()
+    const user = userEvent.setup()
+    render(<McpServerCard server={{ id: 'math', name: 'Math', type: 'stdio', isActive: false }} onEdit={onEdit} />)
+    const name = screen.getByRole('button', { name: 'Math' })
+    const toggle = screen.getByRole('switch', { name: 'library.action.enable Math' })
+    await user.click(name)
+    name.focus()
+    await user.keyboard('{Enter}')
+    expect(onEdit).toHaveBeenCalledTimes(2)
+    expect(toggle).not.toBeChecked()
+    expect(mocks.request).not.toHaveBeenCalled()
+  })
+
   it('does not expose a sidebar shortcut action', () => {
     const server: McpServer = {
       id: '11111111-1111-4111-8111-111111111111',

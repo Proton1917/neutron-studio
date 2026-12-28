@@ -2,7 +2,6 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { IpcChannel } from '@shared/IpcChannel'
-import type { ShortcutPreferenceKey } from '@shared/types/shortcut'
 import { resolveCommandByKeybinding } from '@shared/utils/command'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import { getShortcutBindingFromKeyboardEvent } from '@shared/utils/shortcut'
@@ -23,12 +22,12 @@ const mainland = new Set([
 ])
 const commands = {
   'new-topic': 'topic.create',
+  'rename-topic': 'topic.rename',
   'toggle-sidebar': 'app.sidebar.toggle',
   search: 'app.search'
 } as const
 
 type External = string | { url: string; options?: { activate?: boolean } }
-type Conflict = { key: ShortcutPreferenceKey; accelerator?: string; hasConflict: boolean }
 type NativeEvent =
   | { kind: 'focus'; value: boolean }
   | { kind: 'fullscreen'; value: boolean }
@@ -139,13 +138,6 @@ export function install(bridge: Bridge) {
   })
   bridge.expose('system', { getHostname: hostname })
   bridge.expose('quoteToMainWindow', quote)
-  bridge.expose('shortcut', {
-    onRegistrationConflict(callback: (value: Conflict) => void) {
-      return window.electron.ipcRenderer.on(IpcChannel.Shortcut_RegistrationConflict, (_event, value: Conflict) =>
-        callback(value)
-      )
-    }
-  })
   bridge.handle(IpcChannel.NativeCommandPopupMenu_Show, popup)
   bridge.handle(IpcChannel.System_GetHostname, hostname)
   bridge.handle(IpcChannel.App_QuoteToMain, quote)
@@ -166,30 +158,20 @@ export function install(bridge: Bridge) {
   bridge.rpc('system.mac.open_screen_capture_settings', () => windowAction('screenCaptureSettings'))
   bridge.rpc('system.shell.open_external_website', openExternal)
   bridge.rpc('system.shell.open_website', openExternal)
-  // WebKit manages the browsing cache; never point Electron cleanup or relocation at the RS profile.
-  bridge.rpc('app.cache_cleanup.inspect', ({ groups }) => ({
-    results: groups.map((group: string) => ({
-      group,
-      size: { bytes: null, accuracy: 'unavailable', completeness: 'partial' }
-    }))
-  }))
-  bridge.rpc('app.cache_cleanup.run', ({ groups }) => ({
-    results: groups.map((group: string) => ({ group, status: 'skipped' }))
-  }))
-  for (const route of [
-    'app.data_reset.request',
-    'app.user_data_relocation.inspect',
-    'app.user_data_relocation.request'
-  ]) {
-    bridge.rpc(route, () => {
-      throw new Error('RS 使用独立资料目录，暂不支持迁移或重置。')
-    })
-  }
+  const profile = (kind: string, input: Record<string, unknown> = {}) =>
+    invoke('profile_action', { action: { ...input, kind } })
+  bridge.expose('rsProfile', () => profile('notice'))
+  bridge.rpc('app.cache_cleanup.inspect', ({ groups }) => profile('inspectCache', { groups }))
+  bridge.rpc('app.cache_cleanup.run', ({ groups }) => profile('clearCache', { groups }))
+  bridge.rpc('app.user_data_relocation.inspect', ({ path }) => profile('inspect', { path }))
+  bridge.rpc('app.user_data_relocation.request', ({ path, copy }) => profile('relocate', { path, copy }))
+  bridge.rpc('app.data_reset.request', () => profile('reset'))
   bridge.rpc('app.mobile.get_android_download_url', () => {
     throw new Error('此版本仅提供 macOS 客户端。')
   })
 
   bridge.ready(async () => {
+    if (document.documentElement.dataset.rsWindow === 'quick') return
     const off = await Promise.all([
       listen<string>('desktop-action', (event) => {
         void nativeCommand(event.payload, open)

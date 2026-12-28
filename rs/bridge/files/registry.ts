@@ -283,7 +283,7 @@ async function stored(file: RecordFile): Promise<Attachment> {
 
 export async function bytesOf(file: RecordFile) {
   if (file.draft) {
-    if (file.draft.size > MAX_BYTES) throw new Error('附件超过 16 MiB。')
+    if (file.draft.size > MAX_BYTES) throw new Error('附件超过 100 MiB。')
     return new Uint8Array(await file.draft.arrayBuffer())
   }
   const { mime, data } = await stored(file)
@@ -312,7 +312,7 @@ export async function resolveAttachments(
 ): Promise<Attachment[]> {
   const files = parts.filter((part): part is FileUIPart => part.type === 'file').map(forPart)
   const sizes = await Promise.all(files.map(sizeOf))
-  if (sizes.reduce((a, b) => a + b, 0) > MAX_BYTES) throw new Error('每条消息的附件合计不能超过 16 MiB。')
+  if (sizes.reduce((a, b) => a + b, 0) > MAX_BYTES) throw new Error('每条消息的附件合计不能超过 100 MiB。')
   const prepared = await Promise.all(files.map(prepare))
   // Reject unsupported images before asking to convert a PDF for the entire group.
   const images = prepared.filter((file) => file.attachment.mime.startsWith('image/'))

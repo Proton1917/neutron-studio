@@ -115,7 +115,7 @@ const McpServersList: FC = () => {
       void navigate({
         to: '/settings/mcp/settings/$serverId',
         params: { serverId },
-        search: { autoEnable: 'true' }
+        search: '__TAURI_INTERNALS__' in window ? {} : { autoEnable: 'true' }
       })
     },
     [navigate]

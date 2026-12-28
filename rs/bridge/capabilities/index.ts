@@ -6,12 +6,9 @@ import type { Bridge } from '../contract'
 
 const messages: Record<string, Record<RsFeature, string>> = {
   'zh-CN': {
-    clipboard: 'RS 打开快捷助手时不会读取剪贴板。',
-    dependencies: 'RS 不管理外部工具的安装和更新。MCP 可以使用已安装的程序。',
-    systemOptions: 'RS 暂不支持开机自启或切换硬件加速。',
+    dependencies: 'MCP 可使用本机已有的命令。安装或更新请使用系统包管理器。',
+    systemOptions: '硬件加速由 macOS 的 WKWebView 管理。',
     cdp: '当前窗口使用 macOS 的 WKWebView，不支持 CDP。未开放调试端口。',
-    dataManagement: 'RS 暂不支持备份恢复、迁移、重置或清理应用缓存。',
-    backup: 'RS 暂不支持此备份方式。',
     voice: 'RS 暂不支持本地听写和语音朗读。',
     knowledge: 'RS 暂不支持创建、检索或写入知识库。可在对话中直接添加附件。',
     ocr: 'RS 暂不支持从图片中提取文字（OCR）。',
@@ -21,12 +18,9 @@ const messages: Record<string, Record<RsFeature, string>> = {
     localModels: 'RS 暂不支持下载或运行本地语音、OCR 和嵌入模型。'
   },
   'zh-TW': {
-    clipboard: 'RS 開啟快捷助手時不會讀取剪貼簿。',
-    dependencies: 'RS 不管理外部工具的安裝和更新。MCP 可以使用已安裝的程式。',
-    systemOptions: 'RS 目前不支援開機自動啟動或切換硬體加速。',
+    dependencies: 'MCP 可使用本機已有的指令。安裝或更新請使用系統套件管理器。',
+    systemOptions: '硬體加速由 macOS 的 WKWebView 管理。',
     cdp: '目前視窗使用 macOS 的 WKWebView，不支援 CDP。未開放偵錯連接埠。',
-    dataManagement: 'RS 目前不支援備份還原、移轉、重設或清除應用程式快取。',
-    backup: 'RS 目前不支援此備份方式。',
     voice: 'RS 目前不支援本機聽寫和語音朗讀。',
     knowledge: 'RS 目前不支援建立、搜尋或寫入知識庫。可在對話中直接加入附件。',
     ocr: 'RS 目前不支援從圖片中擷取文字（OCR）。',
@@ -36,12 +30,9 @@ const messages: Record<string, Record<RsFeature, string>> = {
     localModels: 'RS 目前不支援下載或執行本機語音、OCR 和嵌入模型。'
   },
   'en-US': {
-    clipboard: 'RS does not read the clipboard when Quick Assistant opens.',
-    dependencies: 'RS does not install or update external tools. MCP can use programs that are already installed.',
-    systemOptions: 'Launch at login and changing hardware acceleration are unavailable in RS.',
+    dependencies: 'MCP can use local commands. Use your package manager to install or update them.',
+    systemOptions: 'macOS WKWebView manages hardware acceleration.',
     cdp: 'This window uses macOS WKWebView, which does not support CDP. No debugging port is open.',
-    dataManagement: 'Backup, restore, migration, reset and clearing the application cache are unavailable in RS.',
-    backup: 'This backup method is unavailable in RS.',
     voice: 'Local dictation and read-aloud are unavailable in RS.',
     knowledge: 'RS cannot create, search or save to knowledge bases. You can attach files directly in chat.',
     ocr: 'Image text extraction (OCR) is unavailable in RS.',

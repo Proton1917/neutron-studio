@@ -1,8 +1,8 @@
 //! Provider catalog and health checks use the same transport and isolated credentials as chat.
 use neutron_core::{
-    chat, invoke_model,
+    chat, invoke_with_auth,
     model::{ModelConfig, Protocol, Request, Turn},
-    settings,
+    settings::{self, ProviderAuth},
     store::Store,
     transport::{self, TransportError},
 };
@@ -25,7 +25,7 @@ async fn connection(
     model: ModelConfig,
     selected: Option<String>,
     limit: Duration,
-) -> Result<(Client, String, ModelConfig), String> {
+) -> Result<(Client, ProviderAuth, ModelConfig), String> {
     let dir = crate::data_dir(&app)?;
     crate::settings::read_provider(limit.min(Duration::from_secs(30)), move || {
         let settings = settings::load(&dir)?;
@@ -36,8 +36,8 @@ async fn connection(
             &model.endpoint,
         )
         .map_err(|e| e.to_string())?;
-        let key = settings::probe_key(&dir, &model, selected.as_deref())?;
-        Ok((client, key, model))
+        let auth = settings::provider_auth(&dir, &model, selected.as_deref())?;
+        Ok((client, auth, model))
     })
     .await
 }
@@ -91,16 +91,17 @@ fn network(error: reqwest::Error) -> String {
 
 async fn catalog(
     client: &Client,
-    key: &str,
+    auth: &ProviderAuth,
     model: &ModelConfig,
     source: CatalogSource,
 ) -> Result<Value, String> {
+    let key = &auth.key;
     let url = catalog_url(model, &source)?;
     let mut request = client.get(url).header("Accept", "application/json");
     if model.protocol == Protocol::Anthropic {
         request = request.header("anthropic-version", "2023-06-01");
         if !key.is_empty() {
-            request = request.header("x-api-key", key);
+            request = request.header("x-api-key", key.as_str());
         }
     } else {
         if !key.is_empty() {
@@ -112,7 +113,11 @@ async fn catalog(
             }
         }
     }
-    let mut response = request.send().await.map_err(network)?;
+    let mut response = request
+        .headers(auth.headers.clone())
+        .send()
+        .await
+        .map_err(network)?;
     if !response.status().is_success() {
         return Err(TransportError::Http(response.status().as_u16()).to_string());
     }
@@ -194,18 +199,18 @@ pub async fn list_provider_models(
 ) -> Result<Value, String> {
     let started = Instant::now();
     let limit = Duration::from_millis(timeout_ms.unwrap_or(15_000).min(15_000));
-    let (client, key, model) = connection(app, db.inner().clone(), model, None, limit).await?;
+    let (client, auth, model) = connection(app, db.inner().clone(), model, None, limit).await?;
     let remaining = limit
         .checked_sub(started.elapsed())
         .ok_or("获取模型目录超时")?;
-    timeout(remaining, catalog(&client, &key, &model, source))
+    timeout(remaining, catalog(&client, &auth, &model, source))
         .await
         .map_err(|_| "获取模型目录超时，请检查网络和代理")?
 }
 
 async fn probe(
     client: &Client,
-    key: &str,
+    auth: &ProviderAuth,
     mut model: ModelConfig,
     duration: Duration,
 ) -> Result<u128, String> {
@@ -225,7 +230,7 @@ async fn probe(
     let _guard = token.clone().drop_guard();
     let reply = timeout(
         duration,
-        invoke_model(client, key, &request, token, |_| Ok(())),
+        invoke_with_auth(client, auth, &request, token, |_| Ok(())),
     )
     .await
     .map_err(|_| "检测模型超时，请检查网络和代理")?
@@ -261,10 +266,10 @@ pub fn check_provider_model(
             biased;
             _ = token.cancelled() => Err("模型检测已取消".into()),
             result = async {
-                let (client, key, model) = connection(app, store, model, api_key_override, duration).await?;
+                let (client, auth, model) = connection(app, store, model, api_key_override, duration).await?;
                 let remaining = duration.checked_sub(started.elapsed()).ok_or("检测模型超时")?;
                 if token.is_cancelled() { return Err("模型检测已取消".into()); }
-                let latency = probe(&client, &key, model, remaining).await?;
+                let latency = probe(&client, &auth, model, remaining).await?;
                 Ok(json!({"latency":latency}))
             } => result,
         };
@@ -359,6 +364,7 @@ mod tests {
     async fn lists_protocol_specific_models_and_keeps_only_catalog_fields() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = transport::client(Some("")).unwrap();
+        let auth = ProviderAuth::default();
         for (protocol, suffix, path) in [
             (Protocol::Anthropic, "/messages", "/v1/models?limit=1000"),
             (Protocol::Chat, "/chat/completions", "/v1/models"),
@@ -374,7 +380,7 @@ mod tests {
                 r#"{"data":[{"id":"local","display_name":"本地","secret":"do not forward"}]}"#;
             let ((head, _), result) = tokio::join!(
                 exchange(&listener, 200, "application/json", response),
-                catalog(&client, "", &model, CatalogSource::Models)
+                catalog(&client, &auth, &model, CatalogSource::Models)
             );
             assert!(head.starts_with(&format!("get {path} http/1.1")));
             assert_eq!(
@@ -396,6 +402,7 @@ mod tests {
     async fn checks_real_response_and_reports_failures_and_timeout() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = transport::client(Some("")).unwrap();
+        let auth = ProviderAuth::default();
         let model = ModelConfig {
             protocol: Protocol::OpenRouter,
             model: "openai/gpt-6.3-astra".into(),
@@ -410,7 +417,7 @@ mod tests {
         );
         let ((head, body), result) = tokio::join!(
             exchange(&listener, 200, "text/event-stream", &reply),
-            probe(&client, "", model.clone(), Duration::from_secs(5))
+            probe(&client, &auth, model.clone(), Duration::from_secs(5))
         );
         assert!(head.starts_with("post /v1/responses "));
         assert_eq!(body["input"][0]["content"][0]["text"], "hi");
@@ -426,13 +433,13 @@ mod tests {
                 "application/json",
                 r#"{"error":{"message":"private-value"}}"#
             ),
-            probe(&client, "", model.clone(), Duration::from_secs(5))
+            probe(&client, &auth, model.clone(), Duration::from_secs(5))
         );
         let error = result.unwrap_err();
         assert!(error.contains("401") && !error.contains("private-value"));
         let (_, result) = tokio::join!(
             listener.accept(),
-            probe(&client, "", model, Duration::from_millis(250))
+            probe(&client, &auth, model, Duration::from_millis(250))
         );
         assert!(result.unwrap_err().contains("超时"));
     }
@@ -451,6 +458,7 @@ mod tests {
             ..Default::default()
         };
         let client = transport::client(Some("")).unwrap();
+        let auth = ProviderAuth::default();
         let reply=[
             json!({"type":"message_start","message":{"role":"assistant"}}),
             json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"hi"}}),
@@ -460,7 +468,7 @@ mod tests {
         ].into_iter().map(|part|format!("data: {part}\n\n")).collect::<String>();
         let ((headers, body), result) = tokio::join!(
             exchange(&listener, 200, "text/event-stream", &reply),
-            probe(&client, "", model.clone(), Duration::from_secs(5))
+            probe(&client, &auth, model.clone(), Duration::from_secs(5))
         );
         result.unwrap();
         assert!(headers.starts_with("post /api/v1/messages "));
@@ -480,13 +488,14 @@ mod tests {
             ..Default::default()
         };
         let client = transport::client(Some("")).unwrap();
+        let auth = ProviderAuth::default();
         let src = CatalogSource::Endpoints {
             id: "openai/text?name#id".into(),
         };
         let reply = r#"{"data":{"endpoints":[{"provider_name":"Upstream","tag":"a","status":0,"unused":"omit"}]}}"#;
         let ((headers, _), result) = tokio::join!(
             exchange(&listener, 200, "application/json", reply),
-            catalog(&client, "", &model, src)
+            catalog(&client, &auth, &model, src)
         );
         assert!(headers.starts_with("get /api/v1/models/openai/text%3fname%23id/endpoints "));
         assert_eq!(
@@ -497,6 +506,71 @@ mod tests {
             id: "../not-a-model".into(),
         };
         assert!(catalog_url(&model, &src).is_err());
+    }
+
+    #[tokio::test]
+    async fn configured_headers_override_defaults_and_do_not_follow_the_client_to_another_site() {
+        let client = transport::client(Some("")).unwrap();
+        let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut model = ModelConfig {
+            protocol: Protocol::OpenRouter,
+            model: "local".into(),
+            endpoint: format!("http://{}/v1", first.local_addr().unwrap()),
+            ..Default::default()
+        };
+        let mut auth = ProviderAuth {
+            key: "test-base".into(),
+            ..Default::default()
+        };
+        auth.headers
+            .insert("authorization", "Bearer test-override".parse().unwrap());
+        auth.headers
+            .insert("accept", "text/event-stream".parse().unwrap());
+        auth.headers
+            .insert("x-title", "test-title".parse().unwrap());
+        auth.headers
+            .insert("x-custom", "test-input".parse().unwrap());
+        let ((head, _), result) = tokio::join!(
+            exchange(&first, 200, "application/json", "[]"),
+            catalog(&client, &auth, &model, CatalogSource::Models)
+        );
+        result.unwrap();
+        assert_eq!(head.matches("x-title:").count(), 1);
+        assert_eq!(head.matches("accept:").count(), 1);
+        assert_eq!(head.matches("authorization:").count(), 1);
+        assert!(
+            head.contains("authorization: bearer test-override") && !head.contains("test-base")
+        );
+        assert!(head.contains("x-title: test-title") && head.contains("x-custom: test-input"));
+
+        let reply = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        let ((head, body), result) = tokio::join!(
+            exchange(&first, 200, "text/event-stream", reply),
+            probe(&client, &auth, model.clone(), Duration::from_secs(5))
+        );
+        result.unwrap();
+        assert_eq!(head.matches("x-title:").count(), 1);
+        assert_eq!(head.matches("accept:").count(), 1);
+        assert_eq!(head.matches("authorization:").count(), 1);
+        assert!(
+            head.contains("authorization: bearer test-override") && !head.contains("test-base")
+        );
+        assert!(head.contains("x-title: test-title") && head.contains("x-custom: test-input"));
+        assert!(!body.to_string().contains("test-input"));
+
+        model.endpoint = format!("http://{}/v1", other.local_addr().unwrap());
+        let empty = ProviderAuth::default();
+        let ((head, _), result) = tokio::join!(
+            exchange(&other, 200, "text/event-stream", reply),
+            probe(&client, &empty, model, Duration::from_secs(5))
+        );
+        result.unwrap();
+        assert!(
+            !head.contains("test-input")
+                && !head.contains("test-title")
+                && !head.contains("test-override")
+        );
     }
 
     #[tokio::test]

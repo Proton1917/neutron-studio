@@ -17,6 +17,9 @@ import {
 } from '@shared/utils/model'
 import { getProModeEffort, resolveProMode } from '@shared/utils/proMode'
 import { isSupportFastMode, resolveWebToolRoutes } from '@shared/utils/provider'
+import { resolveProviderBilling } from '@shared/utils/providerBilling'
+import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
+import { createAiUsagePricingSnapshot, hasFreeVariantModelId } from '@shared/utils/usagePricing'
 
 import type { ModelConfig } from '../../src/types'
 
@@ -29,7 +32,12 @@ export interface Selection {
   reasoningEffort?: ReasoningEffortOption
   serviceTier?: ServiceTierSelection
   fastMode?: boolean
-  webSearch?: { maxResults: number; excludeDomains: string[]; modelToolsPreferred: boolean }
+  webSearch?: {
+    maxResults: number
+    excludeDomains: string[]
+    modelToolsPreferred: boolean
+    client?: { search?: string; fetch?: string }
+  }
 }
 
 function effortFor(model: Model, requested: ReasoningEffortOption | undefined) {
@@ -88,30 +96,56 @@ export function configure(
   const effort =
     mode?.kind === 'request' || (mode?.kind === 'model' && !mode.enabled) ? 'pro' : effortFor(model, requested)
   const options = { ...config.options }
+  const started = new Date()
+  const rates = resolveProviderBilling(
+    model.pricing,
+    provider.settings.billing ?? getDefaultProviderBilling(provider, model, config.endpoint),
+    config.model,
+    started
+  )
+  const snapshot = createAiUsagePricingSnapshot(rates.pricing, started.toISOString())
+  if (snapshot && rates.billing) snapshot.billing = rates.billing
+  if (snapshot && hasFreeVariantModelId(config.model)) snapshot.isFreeQuota = !model.hasCustomPricing
+  options.usagePricing = {
+    snapshot,
+    reportedCurrency: provider.reportsActualCost ? (provider.reportedCostCurrency ?? 'USD') : undefined
+  }
   delete options.webSearch
+  delete options.clientWeb
   if (input.webSearch && !pro) {
-    const { maxResults, excludeDomains, modelToolsPreferred } = input.webSearch
+    const { maxResults, excludeDomains, modelToolsPreferred, client } = input.webSearch
     const preset = provider.presetProviderId ?? provider.id
-    const routes = resolveWebToolRoutes(model, provider, {
+    const local = config.tools && config.maxToolRounds > 0
+    const server =
+      ['openrouter', 'openai', 'openai-chat', 'anthropic', 'deepseek', 'grok'].includes(preset) &&
+      (config.protocol !== 'chat' || isOpenAIWebSearchChatCompletionOnlyModel(model))
+    const routes = resolveWebToolRoutes(model, server && modelToolsPreferred ? provider : undefined, {
       webSearchEnabled: true,
-      clientSearchAvailable: false,
-      clientFetchAvailable: false,
+      clientSearchAvailable: local && Boolean(client?.search),
+      clientFetchAvailable: local && Boolean(client?.fetch),
       modelToolsPreferred,
+      endpointType: model.endpointTypes?.[0] ?? provider.defaultChatEndpoint ?? undefined,
       reasoningEffort: effort ?? undefined
     })
-    if (!modelToolsPreferred) throw new Error('请先在网络搜索设置中优先使用模型内置工具，或关闭网络搜索。')
-    if (
-      routes.webSearch !== 'server' ||
-      !['openrouter', 'openai', 'openai-chat', 'anthropic', 'deepseek', 'grok'].includes(preset) ||
-      (config.protocol === 'chat' && !isOpenAIWebSearchChatCompletionOnlyModel(model))
-    ) {
-      throw new Error(model.name + ' 的当前接口或推理档位不支持内置网络搜索，请切换模型或关闭网络搜索。')
+    if (!modelToolsPreferred && !client?.search && !client?.fetch) {
+      throw new Error('请先在网络搜索设置中允许客户端服务，或优先使用模型内置工具。')
     }
-    options.webSearch = {
-      maxResults,
-      excludedDomains: mapRegexToPatterns(excludeDomains),
-      fetch: routes.webFetch === 'server',
-      contextSize: preset === 'deepseek' ? undefined : searchContextSize(model, maxResults)
+    if (routes.webSearch === 'none' && routes.webFetch !== 'client') {
+      throw new Error(model.name + ' 的当前接口或推理档位不支持网络搜索，请配置客户端服务或切换模型。')
+    }
+    if (routes.webSearch === 'server') {
+      options.webSearch = {
+        maxResults,
+        excludedDomains: mapRegexToPatterns(excludeDomains),
+        fetch: routes.webFetch === 'server',
+        contextSize: preset === 'deepseek' ? undefined : searchContextSize(model, maxResults)
+      }
+    }
+    if (routes.webSearch === 'client' || routes.webFetch === 'client') {
+      options.clientWeb = {
+        ...(routes.webSearch === 'client' && { search: client?.search }),
+        ...(routes.webFetch === 'client' && { fetch: client?.fetch })
+      }
     }
   }
   const tier = model.requestControls?.serviceTier

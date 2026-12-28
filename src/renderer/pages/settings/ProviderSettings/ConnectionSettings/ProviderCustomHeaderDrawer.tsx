@@ -1,5 +1,5 @@
 import { isEmpty, trim } from 'es-toolkit/compat'
-import { Braces, List, Plus, Trash2 } from 'lucide-react'
+import { Braces, Eye, EyeOff, List, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { v4 as uuidv4 } from 'uuid'
@@ -39,6 +39,7 @@ import {
   type ProviderImageEndpointDraftField,
   readProviderImageEndpointDraft
 } from '../utils/providerImageEndpoints'
+import { providerCredentials } from './useProviderCredential'
 
 const logger = loggerService.withContext('ProviderCustomHeaderDrawer')
 
@@ -219,11 +220,18 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
   const primaryEndpoint = topology.primaryEndpoint
   const endpointTypes = useMemo(() => resolveEndpointTypes(provider, primaryEndpoint), [provider, primaryEndpoint])
 
-  const sourceHeaders = useMemo<Record<string, string>>(
+  const credentials = providerCredentials()
+  const [storedHeaders, setStoredHeaders] = useState<Record<string, string>>({})
+  const [readError, setReadError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [revealed, setRevealed] = useState(false)
+  const generation = useRef<symbol | null>(null)
+  const originalHeaders = useMemo<Record<string, string>>(
     () => ({ ...provider?.settings?.extraHeaders }),
     [provider?.settings?.extraHeaders]
   )
 
+  const sourceHeaders = credentials ? storedHeaders : originalHeaders
   const [rows, setRows] = useState<HeaderRow[]>([])
   const [endpointDrafts, setEndpointDrafts] = useState<Record<string, EndpointDraft>>({})
   const [defaultChatEndpoint, setDefaultChatEndpoint] = useState<EndpointType>(primaryEndpoint)
@@ -240,6 +248,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
   const wasOpenRef = useRef(false)
 
   useEffect(() => {
+    if (open && !provider) return
     const justOpened = open && !wasOpenRef.current
     wasOpenRef.current = open
 
@@ -262,7 +271,54 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
     setRows(headersObjectToRows(sourceHeaders))
     setJsonDraft(JSON.stringify(sourceHeaders, null, 2))
     setHeadersUiMode('list')
-  }, [open, sourceHeaders, endpointTypes, primaryEndpoint, provider?.endpointConfigs])
+  }, [open, sourceHeaders, endpointTypes, primaryEndpoint, provider])
+
+  const readHeaders = useCallback(
+    async (show: boolean, edited?: Record<string, string>, source?: Record<string, string>) => {
+      if (!credentials) return
+      const current = (generation.current = Symbol())
+      setBusy(true)
+      try {
+        const saved =
+          !show && source
+            ? Object.fromEntries(Object.keys(source).map((name) => [name, '••••••••']))
+            : await credentials.headers(providerId, show)
+        if (current !== generation.current) return
+        const draft = edited ?? { ...saved }
+        if (source) {
+          for (const [name, value] of Object.entries(source)) {
+            if (draft[name] === value) {
+              if (Object.hasOwn(saved, name)) draft[name] = saved[name]
+              else delete draft[name]
+            }
+          }
+        }
+        setStoredHeaders(saved)
+        setRows(headersObjectToRows(draft))
+        setJsonDraft(JSON.stringify(draft, null, 2))
+        setRevealed(show)
+        setReadError(undefined)
+      } catch (error) {
+        if (current === generation.current) setReadError(error instanceof Error ? error.message : String(error))
+      } finally {
+        if (current === generation.current) setBusy(false)
+      }
+    },
+    [credentials, providerId]
+  )
+
+  useEffect(() => {
+    if (!open || !credentials) return
+    void readHeaders(false)
+    return () => {
+      generation.current = null
+      setStoredHeaders({})
+      setRows([])
+      setJsonDraft('')
+      setReadError(undefined)
+      setRevealed(false)
+    }
+  }, [open, credentials, readHeaders])
 
   const syncListToJson = useCallback(() => {
     setJsonDraft(JSON.stringify(rowsToHeadersObject(rows), null, 2))
@@ -338,6 +394,20 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
       parsedHeaders = rowsToHeadersObject(rows)
     }
 
+    const extraHeaders = buildExtraHeadersReplacementPatch(sourceHeaders, parsedHeaders)
+    if (credentials) {
+      const switching = defaultEndpointChanged || defaultEndpointDraft !== previousDefaultBaseUrl
+      for (const [name, value] of Object.entries(extraHeaders)) {
+        if (
+          value === sourceHeaders[name] ||
+          (switching && (value === null || Object.values(sourceHeaders).includes(value)))
+        ) {
+          delete extraHeaders[name]
+        }
+      }
+    }
+
+    setBusy(true)
     try {
       await updateProvider({
         endpointConfigs: nextEndpointConfigs,
@@ -346,15 +416,17 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
         defaultChatEndpoint: defaultEndpointIsImage ? provider.defaultChatEndpoint : defaultChatEndpoint,
         providerSettings: {
           ...provider.settings,
-          extraHeaders: buildExtraHeadersReplacementPatch(sourceHeaders, parsedHeaders)
+          extraHeaders
         }
       })
     } catch (error) {
       // Surface the failure and keep the drawer open so the user can retry
       // instead of silently losing their edits.
-      logger.error('Failed to save provider request config', error as Error, { providerId })
-      toast.error(t('settings.provider.save_failed'))
+      logger.error('Failed to save provider request config', { providerId })
+      toast.error(credentials && error instanceof Error ? error.message : t('settings.provider.save_failed'))
       return
+    } finally {
+      setBusy(false)
     }
 
     if (defaultEndpointChanged || defaultEndpointDraft !== previousDefaultBaseUrl) {
@@ -370,6 +442,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
     toast.success(t('message.save.success.title'))
     onClose()
   }, [
+    credentials,
     defaultChatEndpoint,
     endpointDrafts,
     headersUiMode,
@@ -391,11 +464,24 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
       <Button type="button" variant="outline" onClick={onClose}>
         {t('common.cancel')}
       </Button>
-      <Button type="button" onClick={() => void handleSave()}>
+      <Button type="button" disabled={busy || !!readError} onClick={() => void handleSave()}>
         {t('common.save')}
       </Button>
     </ProviderActions>
   )
+
+  const visibilityLabel = t(revealed ? 'settings.provider.api_key.hide_key' : 'settings.provider.api_key.show_key')
+  const toggleVisibility = () => {
+    const draft =
+      headersUiMode === 'json'
+        ? parseHeadersJsonDraft(jsonDraft)
+        : ({ ok: true, headers: rowsToHeadersObject(rows) } as const)
+    if (!draft.ok) {
+      toast.error(t('settings.provider.headers.invalid_json'))
+      return
+    }
+    void readHeaders(!revealed, draft.headers, sourceHeaders)
+  }
 
   const toggleLabel =
     headersUiMode === 'list'
@@ -504,10 +590,29 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
           }}
         />
 
-        <div className="space-y-2.5">
+        <fieldset disabled={busy} className="min-w-0 space-y-2.5">
+          {readError && (
+            <div role="alert" className="flex items-center gap-2 text-sm">
+              <span>{readError}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => void readHeaders(false)}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          )}
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <span className="text-xs text-muted-foreground">{t('settings.provider.headers.custom_headers')}</span>
             {headersUiMode === 'json' && <HelpTooltip content={t('settings.provider.headers.headers_description')} />}
+            {credentials && Object.keys(sourceHeaders).length > 0 && (
+              <Tooltip content={visibilityLabel}>
+                <button
+                  type="button"
+                  aria-label={visibilityLabel}
+                  className={fieldClasses.iconButton}
+                  onClick={toggleVisibility}>
+                  {revealed ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                </button>
+              </Tooltip>
+            )}
             <Tooltip content={toggleLabel}>
               <button
                 type="button"
@@ -599,7 +704,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
               />
             </div>
           )}
-        </div>
+        </fieldset>
       </div>
     </ProviderSettingsDrawer>
   )

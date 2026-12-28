@@ -12,7 +12,6 @@ pub struct Decoder {
     usage: Usage,
     error_usage: Option<Usage>,
     uncached: u64,
-    written: u64,
 }
 
 impl Decoder {
@@ -164,6 +163,22 @@ impl Decoder {
         Ok(out)
     }
 
+    pub(crate) fn load_message(&mut self, mut body: Value) -> Result<Vec<Delta>, String> {
+        let mut out = Vec::new();
+        self.update_usage(&body["usage"], &mut out);
+        if body["type"] != "message" || !body["error"].is_null() {
+            self.error_usage = body["usage"].is_object().then_some(self.usage);
+            return Err(stream_error(&body["error"]));
+        }
+        self.blocks = body["content"]
+            .as_array_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        self.reason = body["stop_reason"].as_str().map(String::from);
+        self.stopped = true;
+        Ok(out)
+    }
+
     fn update_usage(&mut self, data: &Value, out: &mut Vec<Delta>) {
         if !data.is_object() {
             return;
@@ -174,11 +189,13 @@ impl Decoder {
             }
         };
         update(&mut self.uncached, &data["input_tokens"]);
-        update(&mut self.written, &data["cache_creation_input_tokens"]);
+        self.usage.cache_written = data["cache_creation_input_tokens"]
+            .as_u64()
+            .or(self.usage.cache_written);
         update(&mut self.usage.cached, &data["cache_read_input_tokens"]);
         self.usage.input = self
             .uncached
-            .saturating_add(self.written)
+            .saturating_add(self.usage.cache_written.unwrap_or_default())
             .saturating_add(self.usage.cached);
         update(&mut self.usage.output, &data["output_tokens"]);
         update(

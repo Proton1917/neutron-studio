@@ -28,6 +28,7 @@ fn req() -> Request {
         }],
         system: "数学家".into(),
         continuation: false,
+        non_streaming: false,
     }
 }
 
@@ -95,6 +96,7 @@ fn native_requests_and_encrypted_tool_history() {
             output: 119,
             cached: 8,
             reasoning: 110,
+            cache_written: None,
             cost: Some(0.0015)
         }
     );
@@ -152,6 +154,7 @@ fn legacy_usage_in_the_grok_rest_reference_counts_reasoning_separately() {
         output: 119,
         reasoning: 110,
         cached: 8,
+        cache_written: None,
         cost: None,
     };
     let mut decoder = Decoder::new(&req());
@@ -371,6 +374,7 @@ async fn follow_up_after_sqlite_reopen_preserves_native_history() {
                 Usage {
                     input: 125,
                     output: 37,
+                    cache_written: Some(5),
                     cached: 20,
                     ..Default::default()
                 }
@@ -380,6 +384,7 @@ async fn follow_up_after_sqlite_reopen_preserves_native_history() {
                     output: 294,
                     cached: 1152,
                     reasoning: 252,
+                    cache_written: None,
                     cost: Some(0.002576),
                 }
             }

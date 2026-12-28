@@ -757,6 +757,19 @@ export const exportMessagesAsMarkdown = async (
   }
 }
 
+export async function wordMarkdown(source: ExportableMessage[] | Topic) {
+  const messages = Array.isArray(source) ? source : ((await getTopicMessages(source.id)) ?? [])
+  const { messages: hydrated, unresolvedCount: deferred } = await hydrateDeferredImageOutputs(messages)
+  const { refs, unresolvedCount } = await collectExportableImages(hydrated)
+  const serialized = refs.length ? await serializeMessagesWithImages(hydrated, 'word', refs) : undefined
+  const skipped = deferred + unresolvedCount + (serialized?.skippedCount ?? 0)
+  if (skipped > 0) toast.warning(i18n.t('chat.topics.export.image_mode.skipped', { count: skipped }))
+  const overrides = serialized?.overrides
+  return Array.isArray(source)
+    ? messagesToMarkdown(hydrated, false, undefined, overrides)
+    : topicToMarkdown(source, false, undefined, overrides, hydrated)
+}
+
 export async function exportMessagesToTarget(
   messages: MessageExportView[],
   target: MessageExportTarget,
@@ -770,7 +783,7 @@ export async function exportMessagesToTarget(
   switch (target) {
     case 'word':
       return ipcApi.request('export.word.from_markdown', {
-        markdown: await messagesToMarkdown(messages),
+        markdown: '__TAURI_INTERNALS__' in window ? await wordMarkdown(messages) : await messagesToMarkdown(messages),
         fileName: removeSpecialCharactersForFileName(title)
       })
     case 'notion':

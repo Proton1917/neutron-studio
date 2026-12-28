@@ -45,3 +45,52 @@ pub async fn legacy_messages(
     })
     .await
 }
+
+#[tauri::command]
+pub async fn legacy_attachment(
+    window: tauri::WebviewWindow,
+    topic_id: String,
+    message_id: String,
+    index: u32,
+) -> Result<neutron_core::model::Attachment, String> {
+    if window.label() != "main" {
+        return Err("请在主窗口预览旧版附件。".into());
+    }
+    load(window.app_handle().clone(), move |path| {
+        legacy::files::preview(path, &topic_id, &message_id, index)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn legacy_import(
+    window: tauri::WebviewWindow,
+    topic_id: Option<String>,
+    assistant_id: Option<String>,
+    branch_id: Option<String>,
+) -> Result<neutron_core::store::ImportReport, String> {
+    if window.label() != "main" {
+        return Err("请在主窗口导入旧版对话。".into());
+    }
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = crate::profile::MAINTENANCE
+            .try_lock()
+            .map_err(|_| "资料维护正在进行，请稍后再试。")?;
+        let _activity = neutron_core::power::Activity::begin();
+        let dir = crate::data_dir(&app)?;
+        crate::profile::ensure_available(&dir)?;
+        let settings = neutron_core::settings::load(&dir)?;
+        let store = app.state::<std::sync::Arc<neutron_core::store::Store>>();
+        store.import_legacy(
+            &database(&app)?,
+            &dir,
+            &settings,
+            topic_id.as_deref(),
+            assistant_id.as_deref(),
+            branch_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|_| "旧资料导入中断。")?
+}

@@ -24,10 +24,10 @@ impl SseFrame {
 }
 
 // Bound one unfinished event from an untrusted endpoint, not the size of a generation.
-const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Default)]
-pub(super) struct SseDecoder {
+pub(crate) struct SseDecoder {
     line: Vec<u8>,
     data: String,
     event: Option<String>,

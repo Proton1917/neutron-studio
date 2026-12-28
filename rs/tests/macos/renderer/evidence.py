@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 import time
 from uuid import uuid4
 
+import frame_check
+
 from driver import Driver, EXE, Missing, verify_sample
 from electron import model_id
 from report import capture, render
@@ -192,11 +194,11 @@ class Renderer(Driver):
     def ax(self, action, *args, text=None):
         require(not self.replay or action in ("tree", "capture"), "回放观察不发送任何窗口事件。")
         if action == "menu":
-            require(args in (("旧版资料（只读）…",), ("文件库",), ("快捷助手…",)), "不支持的展示菜单。")
+            require(args in (("旧版资料与导入…",), ("重命名话题…",), ("文件库",), ("快捷助手…",)), "不支持的展示菜单。")
         else:
             require(action in ("tree", "capture", "resize", "press", "hover", "hover-title", "scroll",
                                "escape", "set", "replace", "increment", "decrement", "focus", "rename-topic",
-                               "select", "choose"), "该动作不在对照流程中。")
+                               "select", "choose", "check-fixtures", "pick-fixtures"), "该动作不在对照流程中。")
         value = super().ax(action, *args, text=text)
         if action not in ("tree", "capture"):
             self.actions.append([action, *args, *([text] if text is not None else [])])
@@ -205,7 +207,7 @@ class Renderer(Driver):
     def state(self):
         return snapshot(self.db, self.replay)
 
-    def take(self, item, *markers, topic=None, absent=(), note="", verify=None, verify_image=None):
+    def take(self, item, *markers, topic=None, absent=(), note="", verify=None, verify_image=None, visible=()):
         def ready():
             state = self.state()
             prefs = state["preferences"]
@@ -226,19 +228,21 @@ class Renderer(Driver):
         output.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=self.folder) as work:
             image = Path(work) / (slug + ".png")
-            info = json.loads(self.ax("capture", image))
-            require(info.get("pid") == int(self.pid) and info.get("window") and
-                    info["window"] == (self.window or info["window"]), "应用窗口或 PID 已变化。")
+            try:
+                info = frame_check.capture(self, item, image, lambda path: json.loads(self.ax("capture", path)),
+                                           visible, verify_image)
+            except Missing:
+                if image.is_file():
+                    failed = self.folder / f"frame-unconfirmed-{time.time_ns()}"
+                    failed.mkdir()
+                    image.replace(failed / image.name)
+                    (failed / (slug + ".ax")).write_text(self.tree)
+                raise
+            require(self.window in (None, info["window"]), "应用窗口已变化。")
             self.window = info["window"]
-            require(info["viewport"] == item["viewport"], "截图尺寸与任务要求不符。")
             self.wait(*markers, absent=absent, timeout=0)
             require(state == ready(), "截图期间话题、回答或设置已变化。")
-            if verify_image:
-                verify_image(image, info)
             info["controls"] = [next(self.lines(marker)) for marker in markers]
-            if info.get("onscreen") is not True:
-                info["comparable"] = False
-                note += "离屏窗口仅供诊断，仍需屏幕实测。"
             info.update(entry=ENTRY, entryControls=self.entry_controls, executableMtimeNs=self.build,
                         actions=self.actions, observed=state, input=item["input"], theme=item["theme"],
                         note=f"2.3.5 React · WKWebView · PID {self.pid}。{note}")

@@ -5,7 +5,8 @@ use objc2_foundation::NSData;
 use objc2_pdf_kit::PDFDocument;
 use serde::Serialize;
 
-const LIMIT: usize = 16 * 1024 * 1024;
+pub const MAX_ATTACHMENT_BYTES: usize = 100 * 1024 * 1024;
+const MAX_EXTRACTED_TEXT: usize = 16 * 1024 * 1024;
 
 /// Validate all destinations before committing a question, including edits with saved files.
 pub fn validate_model(model: &ModelConfig, files: &[Attachment]) -> Result<(), String> {
@@ -51,8 +52,8 @@ pub struct PdfResult {
 
 pub fn read_pdf(data: &str, extract: bool) -> Result<PdfResult, String> {
     let bytes = STANDARD.decode(data).map_err(|_| "PDF 数据不完整。")?;
-    if bytes.len() > LIMIT {
-        return Err("附件总大小不能超过 16 MiB。".into());
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err("PDF 不能超过 100 MiB。".into());
     }
     autoreleasepool(|_| {
         let source = NSData::with_bytes(&bytes);
@@ -89,7 +90,7 @@ pub fn read_pdf(data: &str, extract: bool) -> Result<PdfResult, String> {
             if index > 0 {
                 result.text.push_str("\n\n");
             }
-            if result.text.len() + text.len() > LIMIT {
+            if result.text.len() + text.len() > MAX_EXTRACTED_TEXT {
                 return Err("提取的文字超过 16 MiB，请拆分 PDF。".into());
             }
             result.text.push_str(&text);

@@ -36,6 +36,7 @@ import {
 } from './mutations'
 import {
   configs,
+  credentials,
   getModel,
   getProvider,
   initialize,
@@ -137,7 +138,10 @@ async function providers(request: DataRequest & { readDeadline?: number }, id?: 
     }
     if (method === 'POST') {
       const dto = parse(CreateProviderSchema, body)
-      return transact((s) => createProvider(s, dto), !!dto.apiKeys?.length)
+      return transact(
+        (s) => createProvider(s, dto),
+        !!dto.apiKeys?.length || dto.providerSettings?.extraHeaders !== undefined
+      )
     }
     throw new Error('不支持的供应商操作')
   }
@@ -145,7 +149,10 @@ async function providers(request: DataRequest & { readDeadline?: number }, id?: 
     if (id === 'order:batch' && method === 'PATCH')
       return transact((s) => reorder(s, parse(OrderBatchRequestSchema, body).moves))
     if (method === 'GET') return getProvider(id)
-    if (method === 'PATCH') return transact((s) => updateProvider(s, id, parse(UpdateProviderSchema, body)))
+    if (method === 'PATCH') {
+      const patch = parse(UpdateProviderSchema, body)
+      return transact((s) => updateProvider(s, id, patch), patch.providerSettings?.extraHeaders !== undefined)
+    }
     if (method === 'DELETE') return transact((s) => removeProvider(s, id))
   }
   if (path === 'order' && method === 'PATCH')
@@ -212,6 +219,7 @@ async function providers(request: DataRequest & { readDeadline?: number }, id?: 
 
 export function install(bridge: Bridge) {
   initialize(bridge)
+  bridge.expose('rsProviderCredentials', credentials)
   bridge.data(/^\/models(?:\/(.+))?$/, (request, [, item]) => models(request, item && decodeURIComponent(item)))
   bridge.data(/^\/providers(?:\/([^/]+)(?:\/(.+))?)?$/, (request, [, id, path]) =>
     providers(request, id && decodeURIComponent(id), path && decodeURIComponent(path))

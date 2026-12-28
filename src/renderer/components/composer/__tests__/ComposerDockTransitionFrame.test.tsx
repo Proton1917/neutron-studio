@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
@@ -73,6 +73,26 @@ describe('ComposerDockTransitionFrame', () => {
       expect(screen.getByTestId('content-bottom-padding')).toHaveTextContent('236')
       expect(screen.getByTestId('scroller-bottom-margin')).toHaveTextContent('80')
     })
+  })
+
+  it('reserves space for the wrapped toolbar even when minimized WebKit suspends animations', async () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
+    const { container } = render(
+      <ComposerDockTransitionFrame
+        placement="docked"
+        main={<InsetProbe />}
+        composer={<div data-composer-inputbar="" />}
+      />
+    )
+    const surface = container.querySelector<HTMLElement>('[data-composer-dock-surface]')!
+    const bar = container.querySelector<HTMLElement>('[data-composer-inputbar]')!
+    surface.getBoundingClientRect = () => rect(566, 820)
+    bar.getBoundingClientRect = () => rect(586, 820)
+    await act(async () => {
+      surface.dataset.composerActiveOverride = 'approval'
+    })
+    expect(screen.getByTestId('content-bottom-padding')).toHaveTextContent('270')
   })
 
   it('keeps the last good insets while the composer measures as a zero rect', async () => {

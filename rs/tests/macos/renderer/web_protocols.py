@@ -301,6 +301,8 @@ class Run:
             dict(e["usage"], cost=None) for e in (events[-1:] if stage == "followup" else events) if "usage" in e
         ]
         totals = {k: sum(u[k] for u in receipts) for k in ("input", "output", "cached", "reasoning")}
+        if any("cacheWritten" in u for u in receipts):
+            totals["cacheWritten"] = sum(u.get("cacheWritten", 0) for u in receipts)
         require(answer["roundUsage"] == receipts and answer["usage"] == dict(totals, cost=None), "用量与回环记录不符")
         if receipts:
             require(THOUGHT in body(answer, "thinking") and THOUGHT not in text, "思考与正文未分开")

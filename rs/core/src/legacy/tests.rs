@@ -371,3 +371,194 @@ fn pro_history_keeps_the_public_summary_and_saved_measurements_only() {
     assert_eq!(earlier["parts"][0]["thinkingMs"].as_f64(), Some(11000.));
     assert_eq!(p.files(), before);
 }
+
+#[test]
+fn editable_import_preserves_log_branches_attachments_and_local_progress() {
+    use crate::{
+        model::{Message as Row, Role, Segment, ToolStatus},
+        settings::Settings,
+        store::Store,
+    };
+    use serde_json::json;
+    let p = Profile::new();
+    let path = p.0.join(DATABASE);
+    let db = p.database();
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        INSERT INTO pin(id,entity_type,entity_id,order_key,created_at,updated_at)
+        VALUES('pin1','topic','topic','a0',1,1);
+        INSERT INTO tag(id,name,color,created_at,updated_at) VALUES('tag1','组合数学','#224433',1,1);
+        INSERT INTO entity_tag(entity_type,entity_id,tag_id,created_at,updated_at) VALUES('topic','topic','tag1',1,1);
+        UPDATE topic SET name='已提交的日志标题' WHERE id='topic';
+        UPDATE assistant SET prompt='核实结论',settings='{\"enableTemperature\":true,\"temperature\":0.3,\"mcpMode\":\"auto\",\"apiKey\":\"private\"}';
+    ").unwrap();
+    let file = Uuid::new_v4().to_string();
+    let filename = "排列.txt";
+    let data = "5! = 120";
+    fs::create_dir(p.0.join("Data/Files")).unwrap();
+    fs::write(p.0.join(format!("Data/Files/{file}.txt")), data).unwrap();
+    db.execute(
+        "INSERT INTO file_entry(id,origin,name,ext,size,cleanup_policy,created_at,updated_at)
+        VALUES(?1,'internal','排列','txt',?2,'delete_when_unreferenced',1,1)",
+        (&file, data.len() as i64),
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO chat_message_file_ref(id,file_entry_id,source_id,role,created_at,updated_at)
+        VALUES(?1,?2,'question','attachment',1,1)",
+        (Uuid::new_v4().to_string(), &file),
+    )
+    .unwrap();
+    let question = json!({"parts":[{"type":"text","text":"矩形覆盖最少几个？"},{"type":"file","filename":filename,"mediaType":"text/plain","providerMetadata":{"cherry":{"fileEntryId":file}}}]});
+    db.execute(
+        "UPDATE message SET data=?1 WHERE id='question'",
+        [question.to_string()],
+    )
+    .unwrap();
+    let before = p.files();
+    let dest = p.0.join("neutron.sqlite3");
+    let settings = Settings::default();
+    let store = Store::open(&dest).unwrap();
+    let initial = store
+        .library_index(None, None, None, false)
+        .unwrap()
+        .revision;
+    let imported = store
+        .import_legacy(&path, &p.0, &settings, Some("topic"), None, Some("answer"))
+        .unwrap();
+    assert!(imported.wal);
+    assert_eq!(
+        (
+            imported.imported,
+            imported.messages,
+            imported.attachments,
+            imported.missing_attachments
+        ),
+        (1, 4, 1, 0)
+    );
+    let id = imported.topic_id.unwrap();
+    let branch = store.topic(&id).unwrap();
+    assert_eq!(branch.title, "已提交的日志标题");
+    let author = store.assistant(&branch.assistant_id).unwrap();
+    assert_eq!(author.prompt, "核实结论");
+    let catalog = store
+        .library_index(None, None, Some(initial), false)
+        .unwrap();
+    assert!(!catalog.unchanged);
+    assert!(catalog.revision > initial);
+    assert!(catalog.records.keys().any(|key| key.starts_with("pin:")));
+    assert!(catalog.records.keys().any(|key| key.starts_with("tag:")));
+    let meta = &catalog.records[&format!("assistant:{}", author.id)];
+    assert_eq!(meta["settings"]["temperature"], 0.3);
+    assert!(meta["settings"]["mcpMode"].is_null());
+    assert!(!meta.to_string().contains("private"));
+    let answer = branch.active_leaf_id.as_deref().unwrap();
+    let rows = store.path(answer).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].attachments[0].data, data);
+    assert_eq!(rows[1].model.as_ref().unwrap().name, "旧模型");
+    assert!(
+        matches!(&rows[1].segments[1],Segment::Tool{status:ToolStatus::Success,call,result:Some(content),..} if call.id=="call-1" && content.contains('7'))
+    );
+    let follow = Row {
+        id: Uuid::new_v4().to_string(),
+        topic_id: id.clone(),
+        role: Role::User,
+        created_at: 37,
+        parent_id: Some(answer.into()),
+        segments: vec![Segment::Text {
+            text: "详细解释".into(),
+        }],
+        ..Default::default()
+    };
+    let reply = Row {
+        id: Uuid::new_v4().to_string(),
+        topic_id: id.clone(),
+        role: Role::Assistant,
+        created_at: 38,
+        parent_id: Some(follow.id.clone()),
+        segments: vec![Segment::Text {
+            text: "追加正文".into(),
+        }],
+        ..Default::default()
+    };
+    store
+        .begin(Some(&follow), std::slice::from_ref(&reply))
+        .unwrap();
+    let ctx = store.history(&follow.id, &settings.models[0]).unwrap();
+    assert_eq!(ctx.len(), 3);
+    assert_eq!(ctx[0].attachments[0].name, filename);
+    assert_eq!(ctx[1].text, "最少需要 $7$ 个。");
+    assert!(ctx[1].calls.is_empty());
+    drop(store);
+    let store = Store::open(&dest).unwrap();
+    let bulk = store
+        .import_legacy(&path, &p.0, &settings, None, None, None)
+        .unwrap();
+    assert_eq!((bulk.imported, bulk.existing), (1, 1));
+    assert_eq!(bulk.topic_id.as_ref(), Some(&id));
+    assert_eq!(
+        store.topic(&id).unwrap().active_leaf_id,
+        Some(reply.id.clone())
+    );
+    assert_eq!(store.messages(&id).unwrap().len(), 6);
+    assert_eq!(store.path(&reply.id).unwrap().len(), 4);
+    let archived = store
+        .topics()
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.archived)
+        .count();
+    assert_eq!(archived, 1);
+    assert_eq!(before, p.files());
+    assert!(!fs::read_dir(&p.0).unwrap().any(|item| {
+        item.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".legacy-")
+    }));
+}
+
+#[test]
+fn picks_the_requested_branch_rolls_back_invalid_imports_and_never_runs_tools() {
+    use crate::{
+        model::{Segment, ToolStatus},
+        settings::Settings,
+        store::Store,
+    };
+    let p = Profile::new();
+    let db = p.database();
+    let path = p.0.join(DATABASE);
+    let store = Store::open(Path::new(":memory:")).unwrap();
+    let settings = Settings::default();
+    let read = |branch| store.import_legacy(&path, &p.0, &settings, Some("topic"), None, branch);
+    assert!(read(Some("unrelated-id")).is_err());
+    assert_eq!(store.assistants().unwrap().len(), 1);
+    assert!(store.records("legacy-import").unwrap().is_empty());
+    db.execute(
+        "UPDATE message SET parent_id='more' WHERE id='question'",
+        [],
+    )
+    .unwrap();
+    assert!(read(None).is_err());
+    assert_eq!(store.topics().unwrap().len(), 1);
+    db.execute(
+        "UPDATE message SET parent_id='root' WHERE id='question'",
+        [],
+    )
+    .unwrap();
+    let result = read(Some("more")).unwrap();
+    assert_eq!(result.missing_attachments, 1);
+    let topic = store.topic(&result.topic_id.unwrap()).unwrap();
+    let path = store.path(&topic.active_leaf_id.unwrap()).unwrap();
+    assert_eq!(path.len(), 3);
+    assert_eq!(path[2].text(), "请解释。");
+    assert!(matches!(&path[0].segments[1],Segment::Notice{text} if text.contains("方格.txt")));
+    assert!(matches!(
+        &path[1].segments[0],
+        Segment::Tool {
+            status: ToolStatus::Failed,
+            ..
+        }
+    ));
+    assert!(path.iter().all(|m| !m.status.is_active()));
+}

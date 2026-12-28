@@ -8,6 +8,7 @@ import { toast } from '@renderer/services/toast'
 import { ImageCaptureEvent, waitForCaptureAssets } from '@renderer/utils/image'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import { useRequestScrollReadingControl } from '../list/ScrollOwnershipContext'
 import { extractPreviewContent } from '../tools/mcp/extractPreviewContent'
 import { DeferredToolDetails } from '../tools/shared/DeferredToolDetails'
 import { getEffectiveStatus, ToolStatusIndicator, TruncatedIndicator } from '../tools/shared/GenericTools'
@@ -26,6 +27,8 @@ export const ToolCallCard = memo(function ToolCallCard({
 }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useMessageDisclosureState(`tool-call:${tool.id}`)
+  const cardRef = useRef<HTMLElement>(null)
+  const anchorCard = useRequestScrollReadingControl(cardRef)
   const bodyId = useId()
   const deferredOutput = useToolOutputReference(tool.response, tool.toolCallId)
   const server = 'serverName' in tool.tool ? tool.tool.serverName : undefined
@@ -45,6 +48,7 @@ export const ToolCallCard = memo(function ToolCallCard({
   }
   return (
     <section
+      ref={cardRef}
       data-ui="chat.tool-call-card"
       className="group/tool min-w-0 overflow-hidden rounded-[12px] border-[0.5px] border-border bg-background-subtle/60 text-[13px]">
       <header className="flex items-center pr-3 transition-colors duration-150 hover:bg-accent/50">
@@ -52,7 +56,10 @@ export const ToolCallCard = memo(function ToolCallCard({
           type="button"
           aria-expanded={expanded}
           aria-controls={bodyId}
-          onClick={() => setExpanded((value) => !value)}
+          onClick={() => {
+            if (!expanded) anchorCard()
+            setExpanded((value) => !value)
+          }}
           className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-3 py-1 text-left hover:text-foreground">
           <ChevronRight
             size={13}

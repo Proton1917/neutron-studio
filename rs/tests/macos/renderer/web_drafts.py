@@ -6,10 +6,9 @@ import json
 import shutil
 import sqlite3
 import struct
-import subprocess
 import time
 
-from webview import CONTEXT, ROOT, RUNNER, WebView
+from webview import CONTEXT, RUNNER, WebView
 from web_files import NAMES, drop, wait_ui
 from web_messages import open_topic
 from evidence import manifest, ENTRY, IDS, REFERENCE, RESULTS, prepare, require, snapshot
@@ -69,30 +68,6 @@ METRICS = r"""
    scroller:{top:scroll.scrollTop,bottom:scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight,...describe(scroll)}};
 })()
 """.replace("\n", " ")
-
-# Count visible pixels only inside glyph, chip and media bounds on the unmodified screenshot.
-INK = r"""
-const sharp=require('sharp')
-const items=JSON.parse(require('fs').readFileSync(0,'utf8'))
-;(async()=>{
- for(const {path,scale,regions} of items){
-  const {data,info}=await sharp(path).ensureAlpha().raw().toBuffer({resolveWithObject:true})
-  const measured=regions.map(([x,y,w,h])=>{
-   const bins=new Array(256).fill(0)
-   for(let i=Math.max(0,Math.ceil(y*scale));i<Math.min(info.height,Math.floor((y+h)*scale));i++)
-    for(let j=Math.max(0,Math.ceil(x*scale));j<Math.min(info.width,Math.floor((x+w)*scale));j++){
-     const k=4*(i*info.width+j)
-     if(data[k+3]>128) bins[(data[k]+2*data[k+1]+data[k+2])>>2]++
-    }
-   const mode=bins.indexOf(Math.max(...bins))
-   const ink=bins.reduce((n,c,i)=>n+(Math.abs(i-mode)>40?c:0),0)
-   return {background:mode,ink}
-  })
-  console.log(JSON.stringify(measured))
- }
-})()
-"""
-
 
 @contextmanager
 def isolated(theme):
@@ -239,12 +214,12 @@ def classify(out):
         elements = targets(slug.rsplit("-",2)[0], info["observed"])
         rows.append((path,info,elements))
         jobs.append(dict(path=str(path.with_suffix(".png")),scale=info["scale"],regions=[t["clip"] for t in elements]))
-    call = subprocess.run(["node","-e",INK], input=json.dumps(jobs), text=True, cwd=ROOT, capture_output=True, check=True)
-    lines = call.stdout.splitlines()
+    from frame_check import measure
+    lines = measure(jobs)
     require(len(lines)==len(rows), "像素记录数量不匹配")
     clipped = []
     for (path,info,elements), line in zip(rows,lines):
-        info["paint"] = json.loads(line)
+        info["paint"] = line
         painted = bool(elements) and all(e["visibility"]=="visible" and e["opacity"]>.95 and
             e["clip"][2]>8 and e["clip"][3]>6 and p["ink"]>30 for e,p in zip(elements,info["paint"]))
         if info["slug"].startswith("draft-multiline-"):

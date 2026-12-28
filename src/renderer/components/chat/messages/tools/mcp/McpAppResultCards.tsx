@@ -42,6 +42,13 @@ function McpAppResultView({ open, messageId, toolCallId }: ResultCardProps) {
   const activeRequest = useRef<string | undefined>(undefined)
   const acquireMountLease = useOptionalMessageMountLease()?.acquireMessageMountLease
   const hasGuest = state.kind === 'mounted'
+  const localGuest = useCallback((frame: HTMLIFrameElement | null) => {
+    if (frame && activeRequest.current) {
+      const host = (window.api as unknown as { rsMcpApp: { mount(id: string, frame: HTMLIFrameElement): void } })
+        .rsMcpApp
+      host.mount(activeRequest.current, frame)
+    }
+  }, [])
 
   useEffect(() => (hasGuest ? acquireMountLease?.(messageId) : undefined), [acquireMountLease, hasGuest, messageId])
 
@@ -94,7 +101,9 @@ function McpAppResultView({ open, messageId, toolCallId }: ResultCardProps) {
       {state.kind === 'error' && (
         <>
           <p role="alert" className="mb-2 text-sm text-muted-foreground">
-            {t('message.tools.mcp_app.failed')}
+            {'__TAURI_INTERNALS__' in window
+              ? 'MCP 应用未能在隔离环境中打开。此视图不允许访问外部网络，仍可查看工具的原始结果。'
+              : t('message.tools.mcp_app.failed')}
           </p>
           <Button size="sm" variant="outline" onClick={() => void launch()}>
             {t('common.retry')}
@@ -119,27 +128,40 @@ function McpAppResultView({ open, messageId, toolCallId }: ResultCardProps) {
           {t('common.loading')}
         </p>
       )}
-      {state.kind === 'mounted' && (
-        <webview
-          key={state.view.id}
-          src={state.view.src}
-          partition={state.view.partition}
-          aria-label={t('message.tools.mcp_app.open')}
-          className="flex w-full overflow-hidden rounded-sm"
-          style={{ height }}
-        />
-      )}
+      {state.kind === 'mounted' &&
+        ('__TAURI_INTERNALS__' in window ? (
+          <iframe
+            key={state.view.id}
+            ref={localGuest}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            title={t('message.tools.mcp_app.open')}
+            className="w-full rounded-sm border-0"
+            style={{ height }}
+          />
+        ) : (
+          <webview
+            key={state.view.id}
+            src={state.view.src}
+            partition={state.view.partition}
+            aria-label={t('message.tools.mcp_app.open')}
+            className="flex w-full overflow-hidden rounded-sm"
+            style={{ height }}
+          />
+        ))}
     </>
   )
 }
 
 function McpAppResultCard(props: ResultCardProps) {
+  const { t } = useTranslation()
+  const native = '__TAURI_INTERNALS__' in window
   const slot = useRef<HTMLDivElement>(null)
   const [hasEnteredView, setHasEnteredView] = useState(false)
 
   useEffect(() => {
     const element = slot.current
-    if (!element) return
+    if (native || !element) return
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) {
         observer.disconnect()
@@ -148,10 +170,15 @@ function McpAppResultCard(props: ResultCardProps) {
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [native])
 
   return (
     <div ref={slot} className="my-2 min-h-8 min-w-0">
+      {native && (
+        <Button size="sm" variant="outline" onClick={() => setHasEnteredView((open) => !open)}>
+          {hasEnteredView ? t('common.close') : t('message.tools.mcp_app.open')}
+        </Button>
+      )}
       {hasEnteredView && <McpAppResultView {...props} />}
     </div>
   )

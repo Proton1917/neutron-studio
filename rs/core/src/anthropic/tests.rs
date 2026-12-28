@@ -106,9 +106,10 @@ fn signed_tool_round_preserves_order_and_cumulative_usage() {
             done.usage.input,
             done.usage.output,
             done.usage.cached,
+            done.usage.cache_written,
             done.usage.reasoning
         ),
-        (19, 14, 5, 4)
+        (19, 14, 5, Some(2), 4)
     );
     assert_eq!(done.text, "交给工具");
     assert_eq!(done.thinking, "先枚举");
@@ -269,6 +270,7 @@ fn request() -> Request {
             parameters: json!({"type":"object"}),
         }],
         continuation: false,
+        non_streaming: false,
     }
 }
 

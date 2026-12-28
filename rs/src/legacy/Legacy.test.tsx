@@ -1,18 +1,32 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createInstance } from 'i18next'
-import { I18nextProvider } from 'react-i18next'
-import { afterEach, expect, test } from 'vitest'
+import i18next, { createInstance } from 'i18next'
+import { I18nextProvider, initReactI18next } from 'react-i18next'
+import { afterEach, beforeAll, expect, test } from 'vitest'
 
+import { ImportedStatusBlock } from '@renderer/components/chat/messages/blocks/ImportedStatusBlock'
 import translations from '@renderer/i18n/locales/zh-cn.json'
 
+import { registerImportMessages } from './importMessages'
 import { Legacy } from './Legacy'
+
+beforeAll(async () => {
+  await i18next.use(initReactI18next).init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: translations } } })
+  registerImportMessages()
+})
 
 afterEach(() => {
   cleanup()
   clearMocks()
+})
+
+test('主聊天直接显示旧版缺失附件的文件名，文件名中的标签不解释为 HTML', () => {
+  const status = '未能导入旧版附件：<img src=x>.pdf'
+  const { container } = render(<ImportedStatusBlock status={status} />)
+  expect(screen.getByText(status)).toBeTruthy()
+  expect(container.querySelector('img')).toBeNull()
 })
 
 test('旧消息只读显示工具、模型和数学内容，选择其他分支不会继续执行记录中的代码', async () => {
@@ -97,6 +111,67 @@ test('旧消息只读显示工具、模型和数学内容，选择其他分支�
   await user.click(screen.getByRole('button', { name: '刷新旧资料' }))
   await screen.findByText(/工具 · python/)
   expect(screen.getByLabelText<HTMLSelectElement>('历史分支').value).toBe('answer')
+})
+
+test('预览只读所点的原始附件位置，收起后释放内容，损坏和缺失时可重试', async () => {
+  const user = userEvent.setup()
+  const reads: unknown[] = []
+  mockIPC((command, args) => {
+    if (command === 'legacy_assistants') return { data: [] }
+    if (command === 'legacy_topics') return { data: [{ id: 't', name: '旧对话' }] }
+    if (command === 'legacy_messages')
+      return {
+        data: {
+          branches: [],
+          total: 1,
+          pages: 1,
+          messages: [
+            {
+              id: 'm',
+              role: 'user',
+              status: 'success',
+              createdAt: 1,
+              parts: [
+                { kind: 'attachment', index: 1, name: '同名.txt' },
+                { kind: 'attachment', index: 4, name: '同名.txt' },
+                { kind: 'attachment', index: 7, name: '图.png' }
+              ]
+            }
+          ]
+        }
+      }
+    if (command !== 'legacy_attachment') throw new Error('未授权的操作')
+    reads.push(args)
+    const { index } = args as { index: number }
+    if (index === 1) throw new Error('旧版附件缺失')
+    if (index === 7) return { name: '图.png', mime: 'image/png', data: 'iVBORw0KGgo=' }
+    return { name: '同名.txt', mime: 'text/plain', data: '<img src="https://example.invalid">' }
+  })
+  const { container } = render(<Legacy />)
+  await user.selectOptions(await screen.findByLabelText('旧版话题'), 't')
+  const [first, second] = await screen.findAllByRole('button', { name: '同名.txt' })
+  expect(reads).toHaveLength(0)
+  await user.click(second)
+  await screen.findByText('<img src="https://example.invalid">')
+  expect(container.querySelector('img, a[href]')).toBeNull()
+  expect(reads).toEqual([{ topicId: 't', messageId: 'm', index: 4 }])
+  await user.click(second)
+  expect(screen.queryByText(/https:/)).toBeNull()
+  await user.click(first)
+  expect((await screen.findByRole('alert')).textContent).toContain('缺失')
+  await user.click(first)
+  const image = screen.getByRole('button', { name: '图.png' })
+  image.focus()
+  await user.keyboard('{Enter}')
+  const img = await screen.findByRole('img', { name: '图.png' })
+  expect(img.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=')
+  fireEvent.error(img)
+  expect(screen.getByRole('alert').textContent).toContain('损坏')
+  await user.click(image)
+  await user.click(image)
+  await screen.findByRole('img', { name: '图.png' })
+  await user.click(screen.getByRole('button', { name: '返回话题列表' }))
+  expect(screen.queryByRole('img', { name: '图.png' })).toBeNull()
 })
 
 test('缺失旧库时只读面板可刷新重试', async () => {

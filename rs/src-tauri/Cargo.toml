@@ -18,11 +18,16 @@ uuid.workspace = true
 
 reqwest = { version = "0.12.28", default-features = false }
 base64 = "0.22"
+quick-xml = { version = "0.42", features = ["serialize"] }
+ring = "0.17"
+chrono = "0.4"
+percent-encoding = "2.3"
+objc2-web-kit = { version = "0.3", default-features = false, features = ["objc2-app-kit", "block2", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
 libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray", "NSData"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSWindow", "NSPanel", "NSResponder", "NSSavePanel", "NSOpenPanel", "NSWorkspace", "NSFontManager", "NSAlert", "NSButton", "NSMenu", "NSMenuItem", "NSView", "NSEvent", "NSPasteboard", "NSPasteboardItem"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSWindow", "NSPanel", "NSResponder", "NSSavePanel", "NSOpenPanel", "NSWorkspace", "NSFontManager", "NSAlert", "NSButton", "NSMenu", "NSMenuItem", "NSView", "NSEvent", "NSPasteboard", "NSPasteboardItem", "NSRunningApplication", "block2"] }
 
 [dev-dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSBitmapImageRep", "NSImageRep", "NSImage"] }
