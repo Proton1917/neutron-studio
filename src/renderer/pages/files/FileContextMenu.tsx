@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { loggerService } from '@logger'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
+import { loadOpenTargetMenuItems } from '@renderer/components/OpenTarget'
 import { toast } from '@renderer/services/toast'
 import { isMac } from '@renderer/utils/platform'
 
@@ -98,12 +99,27 @@ export function FileContextMenu({
     })
   }
 
+  const getExtraItems =
+    file.origin === 'internal' &&
+    !file.isMissing &&
+    !file.trashed &&
+    sourcePath?.startsWith(`/NeutronFiles/${file.id}/`)
+      ? async () => {
+          const targets = await loadOpenTargetMenuItems({ targetPath: sourcePath, pathKind: 'file', t })
+          const applications = targets.filter(
+            (item) => item.type !== 'item' || item.id !== 'external-open-target.file_manager'
+          )
+          return [...applications, ...items]
+        }
+      : undefined
+
   return (
     <CommandContextMenu
       location="webcontents.context"
       nativeOnMac
       presentationMode={isMac ? undefined : 'cherry'}
       extraItems={items}
+      getExtraItems={getExtraItems}
       contentClassName="min-w-32">
       {children}
     </CommandContextMenu>

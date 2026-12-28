@@ -14,6 +14,7 @@ async fn fixture(server: TcpListener, s3: bool) {
     };
     let mut paths = vec![];
     if !s3 {
+        paths.push(("PROPFIND", "/rs/"));
         paths.push(("MKCOL", "/rs/"));
     }
     paths.push(("PUT", key));
@@ -67,6 +68,7 @@ async fn fixture(server: TcpListener, s3: bool) {
                 archive = data;
                 vec![]
             }
+            "PROPFIND" if headers.contains("depth: 0") => vec![],
             "PROPFIND" => {
                 assert!(headers.contains("depth: 1"));
                 format!(
@@ -100,6 +102,7 @@ async fn fixture(server: TcpListener, s3: bool) {
             _ => vec![],
         };
         let status = match method {
+            "PROPFIND" if headers.contains("depth: 0") => "404 Not Found",
             "PROPFIND" => "207 Multi-Status",
             "DELETE" if expected.ends_with("unavailable.nsrs") => {
                 "307 Temporary Redirect\r\nLocation: /ignored"

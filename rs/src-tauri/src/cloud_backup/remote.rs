@@ -205,25 +205,54 @@ impl Remote {
             .header("x-amz-date", stamp))
     }
 
+    fn properties(&self, client: &Client, url: Url, depth: &str) -> Result<RequestBuilder, String> {
+        let method = Method::from_bytes(b"PROPFIND").unwrap();
+        Ok(self
+            .request(client, method, url)?
+            .header("Depth", depth)
+            .header(CONTENT_TYPE, "application/xml; charset=utf-8")
+            .body(DAV_PROPERTIES))
+    }
+
+    async fn ensure_folder(&self, client: &Client) -> Result<(), String> {
+        // A shared collection can permit file uploads without granting MKCOL on its parents.
+        let mut missing = Vec::new();
+        let mut path = self.prefix.as_str();
+        while !path.is_empty() {
+            let url = self.path(path);
+            let response = self
+                .properties(client, url.clone(), "0")?
+                .send()
+                .await
+                .map_err(network)?;
+            match response.status() {
+                StatusCode::OK | StatusCode::MULTI_STATUS => break,
+                StatusCode::NOT_FOUND => missing.push(url),
+                _ => return checked(response).map(drop),
+            }
+            path = path
+                .trim_end_matches('/')
+                .rfind('/')
+                .map_or("", |index| &path[..=index]);
+        }
+        for url in missing.into_iter().rev() {
+            let method = Method::from_bytes(b"MKCOL").unwrap();
+            let response = self
+                .request(client, method, url)?
+                .send()
+                .await
+                .map_err(network)?;
+            checked(response)?;
+        }
+        Ok(())
+    }
+
     pub async fn upload(&self, client: &Client, name: &str, source: &Path) -> Result<(), String> {
         let url = self.file_url(name)?;
         let file = File::open(source).await.map_err(|_| DISK)?;
         let len = file.metadata().await.map_err(|_| DISK)?.len();
         if self.config.s3.is_none() {
-            let mut path = String::new();
-            for segment in self.prefix.split_terminator('/') {
-                path.push_str(segment);
-                path.push('/');
-                let method = Method::from_bytes(b"MKCOL").unwrap();
-                let result = self
-                    .request(client, method, self.path(&path))?
-                    .send()
-                    .await
-                    .map_err(network)?;
-                if result.status() != StatusCode::METHOD_NOT_ALLOWED {
-                    checked(result)?;
-                }
-            }
+            self.ensure_folder(client).await?;
         }
         let response = self
             .request(client, Method::PUT, url)?
@@ -285,11 +314,7 @@ impl Remote {
                 url.set_query(Some(&query));
                 self.request(client, Method::GET, url)?
             } else {
-                let method = Method::from_bytes(b"PROPFIND").unwrap();
-                self.request(client, method, self.path(&self.prefix))?
-                    .header("Depth", "1")
-                    .header(CONTENT_TYPE, "application/xml; charset=utf-8")
-                    .body(DAV_PROPERTIES)
+                self.properties(client, self.path(&self.prefix), "1")?
             };
             let mut response = request.send().await.map_err(network)?;
             if self.config.s3.is_some() || response.status() != StatusCode::MULTI_STATUS {

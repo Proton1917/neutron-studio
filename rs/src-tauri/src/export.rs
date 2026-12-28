@@ -3,7 +3,7 @@ use crate::files;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use block2::RcBlock;
 use neutron_core::{model::Attachment, store::Store};
-use objc2::rc::Retained;
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{NSArray, NSBundle, NSError, NSString, NSURL};
 use serde::{Deserialize, Serialize};
@@ -314,15 +314,36 @@ struct Editor {
     default: bool,
 }
 
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {}
+
+fn attachment_editors(ext: &str) -> Result<Vec<Editor>, String> {
+    // The preview file does not exist until the user chooses an application.
+    let workspace = NSWorkspace::sharedWorkspace();
+    let extension = NSString::from_str(ext);
+    // SAFETY: UTType and the NSWorkspace content-type methods are available on macOS 12+.
+    unsafe {
+        let ty: Option<Retained<AnyObject>> =
+            msg_send![class!(UTType), typeWithFilenameExtension: &*extension];
+        let ty = ty.ok_or("无法识别附件类型。")?;
+        let default = msg_send![&*workspace, URLForApplicationToOpenContentType: &*ty];
+        let apps: Retained<NSArray<NSURL>> =
+            msg_send![&*workspace, URLsForApplicationsToOpenContentType: &*ty];
+        Ok(editor_list(default, &apps))
+    }
+}
+
 fn editors(url: &NSURL) -> Vec<Editor> {
     let workspace = NSWorkspace::sharedWorkspace();
-    let default = workspace.URLForApplicationToOpenURL(url);
+    editor_list(
+        workspace.URLForApplicationToOpenURL(url),
+        &workspace.URLsForApplicationsToOpenURL(url),
+    )
+}
+
+fn editor_list(default: Option<Retained<NSURL>>, apps: &NSArray<NSURL>) -> Vec<Editor> {
     let mut items = Vec::new();
-    for app in default
-        .iter()
-        .cloned()
-        .chain(workspace.URLsForApplicationsToOpenURL(url).iter())
-    {
+    for app in default.iter().cloned().chain(apps.iter()) {
         let Some(bundle) = NSBundle::bundleWithURL(&app) else {
             continue;
         };
@@ -544,12 +565,9 @@ pub async fn export_action(window: WebviewWindow, input: Export) -> Result<Value
         }
         Export::AttachmentTargets { mime } => {
             let ext = preview_extension(&mime).ok_or("此附件类型不能交给外部应用。")?;
-            targets(
-                &window,
-                profile.join("attachment").with_extension(ext),
-                false,
-                true,
-            )
+            files::panel(&window, move |_| {
+                Ok(target_list(&attachment_editors(ext)?, true))
+            })
             .await
         }
         Export::OpenAttachment { file, target } => {
@@ -698,6 +716,24 @@ mod tests {
         assert!(vault_root(&db, "Notes", &profile).is_err());
         assert_eq!(vaults(&db).unwrap(), json!([]));
         assert!(notes.is_dir());
+    }
+
+    #[test]
+    fn attachment_menu_finds_the_system_reader_before_creating_a_preview() {
+        objc2::rc::autoreleasepool(|_| {
+            for mime in ["text/plain", "application/pdf", "image/png"] {
+                let ext = preview_extension(mime).unwrap();
+                let apps = attachment_editors(ext).unwrap();
+                let targets = target_list(&apps, true);
+                assert!(
+                    targets[0]["name"]
+                        .as_str()
+                        .is_some_and(|name| !name.is_empty()),
+                    "{mime}"
+                );
+                assert_eq!(targets[1]["kind"], "file_manager");
+            }
+        });
     }
 
     #[test]

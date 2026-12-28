@@ -104,6 +104,42 @@ describe('FileList', () => {
     expect(toast.success).toHaveBeenCalledWith('common.copied')
   })
 
+  it('lists associated applications for a managed file and opens only the chosen target', async () => {
+    const user = userEvent.setup()
+    const sourcePath = '/NeutronFiles/file-1/report.md'
+    const request = vi.mocked(window.api.ipcApi.request)
+    request
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          pathKind: 'file',
+          recommendedTargetId: 'system_default',
+          targets: [
+            { kind: 'system_default', id: 'system_default', name: 'Reader' },
+            { kind: 'file_manager', id: 'file_manager' },
+            { kind: 'application', id: 'native:editor', name: 'Editor' }
+          ]
+        }
+      })
+      .mockResolvedValueOnce({ ok: true, data: undefined })
+    render(<FileList {...fileListProps(null)} files={[{ ...file, sourcePath }]} />)
+
+    fireEvent.contextMenu(screen.getByText(file.name))
+    const apps = await screen.findByRole('menuitem', { name: 'chat.input.tools.open_with' })
+    expect(screen.getByRole('menuitem', { name: 'common.open_in' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'files.show_in_folder' })).toBeVisible()
+    expect(request).not.toHaveBeenCalledWith('external_app.target.open', expect.anything())
+    await user.hover(apps)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Editor' }))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('external_app.target.open', {
+        targetPath: sourcePath,
+        pathKind: 'file',
+        targetId: 'native:editor'
+      })
+    )
+  })
+
   it('does not offer to copy a file path before the path is available', async () => {
     render(<FileList {...fileListProps(null)} />)
 

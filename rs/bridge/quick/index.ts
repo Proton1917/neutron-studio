@@ -54,7 +54,7 @@ export function install(bridge: Bridge) {
     return
   }
 
-  let globalQuick = false
+  let localQuick = false
   let conflicts: ShortcutPreferenceKey[] = []
   bridge.expose('shortcut', {
     onRegistrationConflict(callback: (value: Conflict) => void) {
@@ -67,10 +67,11 @@ export function install(bridge: Bridge) {
   })
   let revision = 0
   async function sync() {
+    localQuick = false
     const requested = ++revision
     const next = await quick<Registrations>('sync')
     if (revision !== requested) return
-    globalQuick = next.active.includes(shortcut)
+    localQuick = !next.active.includes(shortcut) && !next.conflicts.includes(shortcut)
     for (const key of new Set([...conflicts, ...next.conflicts])) {
       const hasConflict = next.conflicts.includes(key)
       if (hasConflict !== conflicts.includes(key))
@@ -81,7 +82,7 @@ export function install(bridge: Bridge) {
 
   function local(event: KeyboardEvent) {
     if (
-      globalQuick ||
+      !localQuick ||
       event.repeat ||
       event.isComposing ||
       event.keyCode === 229 ||

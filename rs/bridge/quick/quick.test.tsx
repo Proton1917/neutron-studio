@@ -144,7 +144,9 @@ test('热键关闭或录制时不唤起，系统注册成功后不重复处理�
   expect(shortcut()).toBe(true)
   await setPreference('feature.quick_assistant.enabled', true)
   expect(shortcut()).toBe(true)
-  await setPreference('shortcut.quick_assistant.toggle', { binding: ['CommandOrControl', 'E'], enabled: true })
+  await act(async () => {
+    await setPreference('shortcut.quick_assistant.toggle', { binding: ['CommandOrControl', 'E'], enabled: true })
+  })
   expect(shortcut({ repeat: true })).toBe(true)
   expect(shortcut({ isComposing: true })).toBe(true)
   main.id = 'setting-shortcut-quick_assistant.toggle'
@@ -169,7 +171,7 @@ test('热键关闭或录制时不唤起，系统注册成功后不重复处理�
 })
 
 test('启动时已被占用的热键会在打开设置后显示冲突，换键后清除提示', async () => {
-  const { runtime, setConflicts } = setup('main')
+  const { runtime, setConflicts, actions } = setup('main')
   const key = 'shortcut.quick_assistant.toggle'
   setConflicts([key])
   await runtime.start()
@@ -178,6 +180,12 @@ test('启动时已被占用的热键会在打开设置后显示冲突，换键�
     if (event.key === key) events.push(event.hasConflict)
   })
   expect(events).toEqual([true])
+  await act(async () => {
+    await setPreference('feature.quick_assistant.enabled', true)
+    await setPreference(key, { binding: ['CommandOrControl', 'E'], enabled: true })
+  })
+  fireEvent.keyDown(document.body, { code: 'KeyE', key: 'e', metaKey: true })
+  expect(actions).toEqual([])
   setConflicts([])
   await setPreference(key, { binding: ['CommandOrControl', 'Shift', 'J'], enabled: true })
   await waitFor(() => expect(events).toEqual([true, false]))
