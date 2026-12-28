@@ -421,10 +421,11 @@ def collect(ui, group, items):
         ui.action("focus", row)
         ui.wait(row, condition=lambda: "[焦点]" in next(ui.lines(row)) and "[已选]" in next(ui.lines(row)))
         ui.ax("menu", "重命名话题…")
-        ui.wait("AXTextField", condition=lambda: any("[焦点]" in line and "搜索对话" not in line
-                                                     for line in ui.lines("AXTextField")))
+        # The listbox flattens its active inline editor into the selected option in WKWebView.
+        editor = "AXStaticText=编辑对话名"
+        ui.wait(editor, absent=(row,), condition=lambda: "[已选]" in next(ui.lines(editor)))
         try:
-            shot(key, "AXTextField", note="选中话题后用「对话 → 重命名话题」进入行内编辑，未改名。")
+            shot(key, editor, visible=(editor,), note="选中话题后用「对话 → 重命名话题」进入行内编辑，未改名。")
         finally:
             ui.ax("focus", "AXTextArea")
             ui.wait(row)

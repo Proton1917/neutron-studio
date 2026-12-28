@@ -367,9 +367,11 @@ const McpServersList: FC = () => {
                     restrictions={{ scrollableAncestor: true }}
                     useDragOverlay
                     showGhost
-                    renderItem={(server) => (
+                    dragHandle
+                    renderItem={(server, state) => (
                       <McpServerCard
                         server={server}
+                        dragHandleProps={state?.dragHandleProps}
                         onEdit={() => navigate({ to: `/settings/mcp/settings/${server.id}` })}
                       />
                     )}

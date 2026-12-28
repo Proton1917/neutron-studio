@@ -49,7 +49,15 @@ describe('McpServerCard', () => {
     mocks.request.mockReset()
     const onEdit = vi.fn()
     const user = userEvent.setup()
-    render(<McpServerCard server={{ id: 'math', name: 'Math', type: 'stdio', isActive: false }} onEdit={onEdit} />)
+    const handle = vi.fn()
+    render(
+      <McpServerCard
+        server={{ id: 'math', name: 'Math', type: 'stdio', isActive: false }}
+        onEdit={onEdit}
+        dragHandleProps={{ ref: handle }}
+      />
+    )
+    expect(handle).toHaveBeenCalledWith(screen.getByRole('group'))
     const name = screen.getByRole('button', { name: 'Math' })
     const toggle = screen.getByRole('switch', { name: 'library.action.enable Math' })
     await user.click(name)

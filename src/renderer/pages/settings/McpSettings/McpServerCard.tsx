@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FallbackProps } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
+import { Alert, Badge, Button, type SortableDragHandleProps, Switch, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
@@ -28,10 +28,11 @@ const logger = loggerService.withContext('McpServerCard')
 
 interface McpServerCardProps {
   server: McpServer
+  dragHandleProps?: SortableDragHandleProps
   onEdit: () => void
 }
 
-const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
+const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit, dragHandleProps }) => {
   const { updateMcpServer, removeMcpServer } = useMcpServerMutations(server.id)
   const [loading, setLoading] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
@@ -207,7 +208,12 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
   return (
     <ErrorBoundary fallbackComponent={Fallback}>
-      <CardContainer onClick={handleRowClick} data-slot="mcp-server-row">
+      <CardContainer
+        ref={dragHandleProps?.ref}
+        role="group"
+        aria-label={t('chat.input.toolbar.drag_handle', { name: server.name })}
+        onClick={handleRowClick}
+        data-slot="mcp-server-row">
         <ServerNameCell aria-label={server.name}>
           {runtimeStatus.state === 'error' && server.isActive ? (
             <Tooltip content={runtimeStatus.lastError || t('settings.mcp.runtimeStatus.error', 'Error')}>
@@ -256,7 +262,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   )
 }
 
-const CardContainer = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
+const CardContainer = ({ className, ...props }: React.ComponentProps<'div'>) => (
   <div
     className={cn(
       'flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 border-b border-border-subtle px-0 py-1.5 text-sm transition-colors',
