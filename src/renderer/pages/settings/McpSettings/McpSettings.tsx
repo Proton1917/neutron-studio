@@ -87,7 +87,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     defaultValues: initialFormValues
   })
   const [loading, setLoading] = useState(false)
-  const [isFormChanged, setIsFormChanged] = useState(false)
+  const isFormChanged = form.formState.isDirty
   const [loadingServer, setLoadingServer] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<TabKey>('settings')
   const [toolSearchText, setToolSearchText] = useState('')
@@ -98,7 +98,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const [prompts, setPrompts] = useState<McpPrompt[]>([])
   const [resources, setResources] = useState<McpResource[]>([])
   const [templates, setTemplates] = useState<McpResourceTemplate[]>([])
-  const registryState = useMcpRegistryState(form, () => setIsFormChanged(true), server)
+  const registryState = useMcpRegistryState(form, server)
 
   const [serverVersion, setServerVersion] = useState<string | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
@@ -282,9 +282,10 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         const updated = await updateMcpServer({ body: { ...mcpServerDto, isActive } })
         if ('__TAURI_INTERNALS__' in window && updated) {
           const masked = toMcpFormDefaultValues(updated)
-          form.setValue('headers', masked.headers)
-          form.setValue('env', masked.env)
+          values.headers = masked.headers
+          values.env = masked.env
         }
+        form.reset(values)
       }
 
       if (server.isActive) {
@@ -292,14 +293,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           await save(true)
           await ipcApi.request('mcp.server.restart', { serverId: server.id })
           toast.success(t('settings.mcp.updateSuccess'))
-          setIsFormChanged(false)
         } catch (error: any) {
           toast.errorFromException(error, { category: 'mcp', mcpServer: server })
         }
       } else {
         await save(false)
         toast.success(t('settings.mcp.updateSuccess'))
-        setIsFormChanged(false)
       }
       setLoading(false)
     } catch (error: any) {
@@ -387,7 +386,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         setServerVersion(null)
         loadedCapabilityTabsRef.current = null
       }
-      form.setValue('isActive', active)
+      form.reset({ ...form.formState.defaultValues, isActive: active }, { keepDirtyValues: true })
     } catch (error: any) {
       void popup.error({
         title: active ? t('settings.mcp.startError') : t('settings.mcp.updateError'),
@@ -514,7 +513,6 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       children: (
         <Form {...form}>
           <form
-            onChange={() => setIsFormChanged(true)}
             className="flex w-full min-w-0 flex-col gap-4 pb-6 [&_[data-slot=select-trigger]]:bg-background [&_input[data-slot=form-control]]:bg-background [&_textarea[data-slot=form-control]]:bg-background"
             id="mcp-settings-form">
             <McpFormSection>

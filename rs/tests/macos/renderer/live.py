@@ -387,10 +387,14 @@ class Suite(Driver):
     def hold(self):
         print("等待命令", *self.selected, "all tree status stop escape light ax-only reload reopen review quit", flush=True)
         pending = b""
+        last_action = time.monotonic()
         while True:
             self.guard()
             if b"\n" not in pending:
                 if not select.select([sys.stdin], [], [], 2)[0]:
+                    if time.monotonic() - last_action > 120:
+                        print("联调会话已空闲两分钟，关闭本次隔离实例。", flush=True)
+                        return
                     continue
                 chunk = os.read(sys.stdin.fileno(), 4096)
                 if not chunk:
@@ -409,6 +413,7 @@ class Suite(Driver):
             except Exception as error:
                 print("未通过", type(error).__name__, str(error), file=sys.stderr, flush=True)
                 self.guard()
+            last_action = time.monotonic()
             print("等待命令", flush=True)
 
 

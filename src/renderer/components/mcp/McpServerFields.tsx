@@ -140,11 +140,7 @@ const getInitialRegistryState = (server?: Pick<McpServer, 'command' | 'registryU
 }
 
 /** Registry picker state shared by the detail page and the quick-create dialog. */
-export function useMcpRegistryState(
-  form: McpForm,
-  onChanged?: () => void,
-  initialServer?: Pick<McpServer, 'command' | 'registryUrl'>
-) {
+export function useMcpRegistryState(form: McpForm, initialServer?: Pick<McpServer, 'command' | 'registryUrl'>) {
   const initialState = getInitialRegistryState(initialServer)
   const [registry, setRegistry] = useState<Registry[] | undefined>(initialState.registry)
   const [selectedRegistryType, setSelectedRegistryType] = useState(initialState.selectedRegistryType)
@@ -155,16 +151,14 @@ export function useMcpRegistryState(
       const nextRegistry = registryForCommand(command)
 
       if (registry !== nextRegistry) {
-        const registryUrl = form.getValues('registryUrl')
         setSelectedRegistryType('')
         setCustomRegistryUrl('')
-        form.setValue('registryUrl', '')
-        if (registryUrl) onChanged?.()
+        form.setValue('registryUrl', '', { shouldDirty: true })
       }
 
       setRegistry(nextRegistry)
     },
-    [form, onChanged, registry]
+    [form, registry]
   )
 
   const reset = useCallback(() => {
@@ -183,20 +177,18 @@ export function useMcpRegistryState(
       setSelectedRegistryType('')
       setCustomRegistryUrl('')
       if (registryForCommand(form.getValues('command') || '')) {
-        form.setValue('registryUrl', url)
+        form.setValue('registryUrl', url, { shouldDirty: true })
       }
-      onChanged?.()
     },
-    [form, onChanged]
+    [form]
   )
 
   const onCustomRegistryChange = useCallback(
     (url: string) => {
       setCustomRegistryUrl(url)
-      form.setValue('registryUrl', url)
-      onChanged?.()
+      form.setValue('registryUrl', url, { shouldDirty: true })
     },
-    [form, onChanged]
+    [form]
   )
 
   return {
@@ -343,7 +335,7 @@ export function McpIdentityFields({ form, onServerTypeChange, isBuiltin, singleC
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="stdio">{t('settings.mcp.stdio')}</SelectItem>
-                    {!('__TAURI_INTERNALS__' in window) && <SelectItem value="sse">{t('settings.mcp.sse')}</SelectItem>}
+                    <SelectItem value="sse">{t('settings.mcp.sse')}</SelectItem>
                     <SelectItem value="streamableHttp">{t('settings.mcp.streamableHttp')}</SelectItem>
                   </SelectContent>
                 </Select>
@@ -497,7 +489,7 @@ export function McpTransportFields({
           )}
         />
       )}
-      {!native && serverType === 'stdio' && registry && (
+      {serverType === 'stdio' && registry && (
         <FormField
           control={form.control}
           name="registryUrl"
@@ -576,23 +568,21 @@ export function McpRuntimeFields({ form, serverType, singleColumn, inlineCards =
 
   return (
     <McpFormGrid className={singleColumn ? singleColumnGridClassName : undefined}>
-      {!native && (
-        <FormField
-          control={form.control}
-          name="longRunning"
-          render={({ field }) => (
-            <FormItem className={rowClassName}>
-              <FormLabel className="flex items-center gap-1">
-                {t('settings.mcp.longRunning')}
-                <InfoTooltip content={t('settings.mcp.longRunningTooltip')} />
-              </FormLabel>
-              <FormControl>
-                <Switch size="sm" checked={!!field.value} onCheckedChange={field.onChange} />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-      )}
+      <FormField
+        control={form.control}
+        name="longRunning"
+        render={({ field }) => (
+          <FormItem className={rowClassName}>
+            <FormLabel className="flex items-center gap-1">
+              {t('settings.mcp.longRunning')}
+              <InfoTooltip content={t('settings.mcp.longRunningTooltip')} />
+            </FormLabel>
+            <FormControl>
+              <Switch size="sm" checked={!!field.value} onCheckedChange={field.onChange} />
+            </FormControl>
+          </FormItem>
+        )}
+      />
       <FormField
         control={form.control}
         name="timeout"
@@ -611,6 +601,7 @@ export function McpRuntimeFields({ form, serverType, singleColumn, inlineCards =
                   step={1}
                   placeholder="60"
                   value={field.value ?? null}
+                  onValueChange={(value) => field.onChange(value ?? undefined)}
                   onBlur={(value) => field.onChange(value ?? undefined)}
                   className="h-8 w-24 py-0"
                 />

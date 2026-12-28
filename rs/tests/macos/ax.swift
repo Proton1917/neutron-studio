@@ -575,7 +575,25 @@ case "set", "replace":
     if node.read(kAXRoleAttribute) as? String == kAXIncrementorRole {
         guard command == "set", let number = Int(text), (1...3600).contains(number)
         else { fail("请输入有效的正整数。") }
-        node.write(kAXValueAttribute, NSNumber(value: number))
+        guard let current = (node.read(kAXValueAttribute) as? NSNumber)?.intValue else { fail("未能读取初始数值。") }
+        // WebKit exposes a spinbutton as an incrementor. Its AXValue write can succeed without changing the field.
+        if query == "AXIncrementor", node.read(kAXTitleAttribute) as? String == "超时" ||
+            node.read(kAXDescriptionAttribute) as? String == "超时" {
+            guard current == 60, number == 3, backgroundStudio(window) else { fail("请核对隔离样本的超时字段。") }
+            var remaining = current
+            while remaining > number {
+                guard !app.isActive, !app.isTerminated else { fail("隔离窗口已激活或退出。") }
+                node.act(kAXDecrementAction)
+                remaining -= 1
+                for _ in 0..<16 {
+                    if (node.read(kAXValueAttribute) as? NSNumber)?.intValue == remaining { break }
+                    usleep(12000)
+                }
+                guard (node.read(kAXValueAttribute) as? NSNumber)?.intValue == remaining else { fail("单步修改超时后数值未同步。") }
+            }
+        } else {
+            node.write(kAXValueAttribute, NSNumber(value: number))
+        }
         guard (node.read(kAXValueAttribute) as? NSNumber)?.intValue == number else { fail("回读数值与目标不一致。") }
         exit(0)
     } else if command == "set" {

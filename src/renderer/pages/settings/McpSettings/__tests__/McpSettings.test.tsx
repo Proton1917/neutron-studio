@@ -95,7 +95,6 @@ vi.mock('@renderer/components/mcp/McpServerFields', async (importOriginal) => {
         <input {...form.register('name')} />
       </label>
     ),
-    McpRuntimeFields: () => null,
     McpTransportFields: () => null
   }
 })
@@ -148,6 +147,25 @@ describe('McpSettings', () => {
       replace: true
     })
     expect(mocks.updateMcpServer).not.toHaveBeenCalled()
+  })
+
+  it('enables saving a keyboard-only timeout change and persists the new value once', async () => {
+    currentSearch = {}
+    currentServer = { ...currentServer, timeout: 60, isTrusted: true, installSource: 'manual' }
+    const user = userEvent.setup()
+    render(<McpSettings />)
+    const input = screen.getByRole('spinbutton')
+    const save = screen.getByRole('button', { name: 'common.save' })
+    expect(save).toBeDisabled()
+    await user.click(input)
+    await user.keyboard('{ArrowDown}')
+    expect(input).toHaveValue('59')
+    await user.tab()
+    expect(save).toBeEnabled()
+    await user.click(save)
+    await waitFor(() => expect(mocks.updateMcpServer).toHaveBeenCalledTimes(1))
+    expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: expect.objectContaining({ timeout: 59 }) })
+    await waitFor(() => expect(save).toBeDisabled())
   })
 
   it('preserves edits for the same server ID and loads defaults for a different server ID', async () => {

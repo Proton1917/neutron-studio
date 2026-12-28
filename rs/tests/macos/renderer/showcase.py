@@ -12,6 +12,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import time
 from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
@@ -73,10 +74,19 @@ def interact(pid, writer, proc, *, allow_reopen):
     print("命令 legacy、files、quick、settings、reopen、tree、quit。静态对照可用 --run PID 操作此后台实例。", flush=True)
     initial = EXE.stat()
     settings = None
+    evidence_dir = evidence.directory(initial.st_mtime_ns)
+    last_action = time.time()
     while proc.poll() is None:
         if not select.select([sys.stdin], [], [], 2)[0]:
+            # A separate capture driver writes a PNG and JSON after each UI action.
+            captures = evidence_dir / "rs"
+            latest = max(last_action, captures.stat().st_mtime if captures.is_dir() else 0)
+            if time.time() - latest > 120:
+                print("静态会话已空闲两分钟，关闭本次隔离实例。", flush=True)
+                return
             continue
         line = sys.stdin.readline()
+        last_action = time.time()
         if not line or line.strip() == "quit":
             return
         current = EXE.stat()
